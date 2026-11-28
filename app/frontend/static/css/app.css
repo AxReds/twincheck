@@ -56,24 +56,20 @@ h3 { font-size: 1.05rem; margin-block: 1rem 0.4rem; }
 .header-actions { display: flex; grid-column: 3; grid-row: 1; margin-inline-start: auto; gap: 0.5rem; align-items: start; min-inline-size: 0; }
 .usermenu { position: relative; min-inline-size: 0; max-inline-size: min(22vw, 14rem); }
 .jobs-pill { max-inline-size: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.usermenu:has(.menu-panel:not([hidden])) { max-inline-size: none; }
 .usermenu .user-btn { display: block; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: var(--chip); color: var(--topbar-fg); border-color: var(--line); }
-.menu-panel { position: static; margin-block-start: 4px; background: var(--card); color: var(--fg); border: 1px solid var(--line);
-  border-radius: var(--radius); padding: 0.5rem; display: grid; gap: 0.4rem; min-inline-size: 15rem; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.menu-panel { position: absolute; inset-block-start: calc(100% + 4px); inset-inline-end: 0; z-index: 50;
+  inline-size: min(22rem, calc(100vw - 1.5rem)); max-block-size: calc(100dvh - 5rem); overflow: auto;
+  background: var(--card); color: var(--fg); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 0.5rem; display: grid; gap: 0.4rem; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
 .menu-who { display: grid; } .menu-row { display: flex; align-items: center; gap: 0.4rem; text-align: start; }
 .menu-row select { margin-inline-start: auto; min-inline-size: 0; }
 @media (max-width: 1200px) {
   .brand-name { display: none; }
 }
-@media (max-width: 600px) {
-  .header-actions:has(.menu-panel:not([hidden])) { grid-column: 1 / -1; grid-row: 2; }
-  .usermenu:has(.menu-panel:not([hidden])) { max-inline-size: 100%; }
-}
 
 /* --- navigation --- */
 .mainnav, .subnav, .tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; padding-block: 0.4rem; padding-inline: 0.75rem; border-block-end: 1px solid var(--line); background: var(--card); }
-.topbar:has(.menu-panel:not([hidden])) + .mainnav { position: sticky; inset-block-start: var(--menu-header-height); z-index: 19; }
 .step-guide { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.4rem; list-style: none; margin-block-end: 1rem; padding: 0; }
 .step-guide li { min-inline-size: 0; padding: 0.45rem 0.55rem; border: 1px solid var(--line); border-radius: 6px; background: var(--card); font-size: 0.88rem; }
 .step-guide li a { display: block; overflow-wrap: anywhere; color: inherit; }
@@ -169,7 +165,7 @@ tr.is-missing th, tr.is-missing td { background: color-mix(in srgb, var(--warn) 
 .dashboard { display: grid; gap: 1rem; }
 .dashboard-four, .dashboard-two { display: grid; gap: 1rem; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .dashboard-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.dashboard-kpi { position: relative; padding: 1rem; border-radius: var(--radius); color: #fff; min-inline-size: 0; }
+.dashboard-kpi { position: relative; padding: 1rem; border-radius: var(--radius); color: #fff; min-inline-size: 0; overflow-wrap: anywhere; }
 .dashboard-kpi.blue { background: #1555a2; }
 .dashboard-kpi.red { background: #ab2432; }
 .dashboard-kpi.amber { background: #806000; }
@@ -188,13 +184,17 @@ tr.is-missing th, tr.is-missing td { background: color-mix(in srgb, var(--warn) 
 .analysis-needed p { margin-block: 0.5rem; }
 .dashboard-counters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); font-size: 0.85rem; }
 .dashboard-counters dd { grid-row: 2; margin: 0; font-size: 1.4rem; }
-.dashboard-chart { inline-size: 100%; max-block-size: 20rem; }
-.dashboard-donut { inline-size: 100%; max-block-size: 13rem; }
+.chart-scroll { max-inline-size: 100%; overflow-x: auto; }
+.dashboard-chart { display: block; inline-size: 100%; block-size: 240px; }
+.dashboard-donut { display: block; inline-size: 100%; block-size: 195px; }
+.dashboard-donut circle { fill: none; stroke: #2874c5; stroke-width: 35; }
+.chart-grid { stroke: var(--line); }
 .chart-image, .chart-type-0 { fill: #2874c5; }
 .chart-video, .chart-type-1 { fill: #bc6520; }
 .chart-type-2 { fill: #38834b; }
 .chart-type-3 { fill: #8b64ba; }
 .chart-label { fill: var(--fg); font-size: 12px; }
+.chart-axis-label { fill: var(--muted); font-size: 11px; }
 .legend-image { color: var(--info); } .legend-video { color: var(--warn); }
 .chart-legend { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; list-style: none; padding: 0; }
 .type-swatch { display: inline-block; inline-size: 0.8rem; block-size: 0.8rem; background: #2874c5; }

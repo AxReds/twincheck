@@ -41,6 +41,22 @@ Container-level tests (permissions, network, kill/resume): `bash docker/tests/ru
 
 ## Frontend regressions
 
+rc.15 retains all scenarios and adds five dashboard regressions: exact unchanged
+header/navigation/content geometry with the user overlay open, keyboard/dismissal
+and focus restoration, ten-locale rendered Jobs plurals without adjacent repeated
+words, library-versus-instance scope labels, role-specific source notices, corrected
+needs-recheck counts and real empty Jobs counters. Single/15/40-year charts and
+single-type donuts are bounded, scaled and readable, including zero categories;
+Libraries Details with a long path remains inside its card. Contextual empty
+messages, undated counts and large KPI number wrapping are also checked.
+Run all 80 scenarios in Light/Dark at 1600/1280/900/375 px. Interactive embedded
+fixtures run only the synthetic app, never regression scenarios during user input.
+`runRc15Regressions(page, role)` adds native keyboard/mouse menu tests, both roles,
+all ten dashboard locales, single/many-year scaling and complete 100% donut rings.
+Retain `runLiveRegressions`, `runRc13Regressions` and `runRc14Regressions` in the
+native publication gate. `test_i18n.py` checks every completion plural form;
+`test_rc14.py` extends the all-library/private/no-source API regression.
+
 rc.14 adds `test_rc14.py` for dashboard/target count scoping, current metadata subsets,
 no-source availability, empty-plan rejection and admin-only per-user/all-user reset on both
 engines. Reset tests compare every library file's SHA-256 before/after, preserve other users,

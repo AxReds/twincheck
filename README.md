@@ -232,8 +232,9 @@ at most every 30 seconds. Ordinary users see only their libraries, jobs and oper
 administrators see labelled **All libraries** results. Dashboard links carry the matching
 scope/filter. **All libraries** duplicates sum within-user groups across assigned folders;
 **Global** compares different users and requires its own completed global analysis.
-Without a source, the user's assignment guidance remains visible, even when an administrator
-can read all-library results. Missing/legacy analysis uses one **Analysis needed** notice.
+Without a source, the user's assignment guidance remains visible on private tools.
+On Home, an administrator sees it only when no account in the instance has source
+folders. Missing/legacy analysis uses one **Analysis needed** notice.
 Empty duplicate previews cannot execute. Metadata file subsets share the current analysed
 population; queue reasons are explicitly counted as items.
 
@@ -251,6 +252,15 @@ also require recomputation. Unchanged polling data never replaces DOM nodes.
 History & Undo lists operations newest first and links moved-file results to their operation.
 Per-operation undo is deferred to #110; existing global undo previews and confirmations remain.
 History does not require a private analysis to inspect a manifest or undo operations.
+
+### Upgrade to 1.0.1-rc.15
+
+Deploy the exact pre-release `ghcr.io/axreds/twincheck:1.0.1-rc.15` or the moving `rc`
+alias. From rc.14 there is **no migration**: schema remains 6 and user decisions are
+unchanged. This hotfix restores the user menu as an overlay without shifting the
+header or page, corrects dashboard text/scopes/counters and bounds the year/type
+charts. Users/System are instance-wide, not library-scoped. All rc.14 owner
+verification remains pending and must be performed on rc.15.
 
 From an older version, stop the container and back up `/state` (and the operational MariaDB database, if used).
 After upgrading, an administrator must open **Settings → Database → Migrate schema**

@@ -60,6 +60,7 @@ class Rc14(unittest.TestCase):
                             queue = client.get("/api/review?scope=" + scope).json()
                             self.assertEqual(data["metadata"]["pending"], queue["review_counts"]["pending"])
                             self.assertFalse(data["analysis_status"]["no_sources"])
+                            self.assertEqual(data["analysis_status"]["own_no_sources"], client is admin)
                             if client is not admin:
                                 self.assertIsNone(data["users"])
                                 self.assertIsNone(data["system"])
@@ -75,6 +76,10 @@ class Rc14(unittest.TestCase):
                     self.assertEqual(admin.get("/api/metadata/results?scope=all").json()["summary"]["fills"], 1)
                     self.assertEqual(foreign.get("/api/metadata/results").json()["summary"]["fills"], 1)
                     self.assertTrue(admin.get("/api/duplicates?scope=user").json()["analysis_status"]["no_sources"])
+                    self.assertTrue(admin.get("/api/metadata/results?scope=user").json()["analysis_status"]["no_sources"])
+                    _, empty = make_user(admin, "empty", [])
+                    self.assertTrue(empty.get("/api/dashboard").json()["analysis_status"]["no_sources"])
+                    self.assertFalse(admin.get("/api/dashboard").json()["analysis_status"]["no_sources"])
                     global_data = admin.get("/api/duplicates?scope=global").json()
                     self.assertTrue(global_data["analysis_status"]["empty"])
                     self.assertFalse(global_data["analysis_status"]["no_sources"])

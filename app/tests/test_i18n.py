@@ -2,6 +2,7 @@
 plurals, RTL metadata, English-only logs."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,17 @@ REQUIRED = ["en", "it", "es", "fr", "de", "pt-BR", "zh-Hans", "ja", "ru", "ar"]
 
 
 class Catalogue(unittest.TestCase):
+    def test_dashboard_completed_jobs_have_no_repeated_adjacent_words(self):
+        for code in REQUIRED:
+            messages = json.loads((LOCALES / f"{code}.json").read_text())["messages"]
+            outer = messages["dashboard.completed_24h"]
+            inner = messages["dashboard.completed_24h.count"]
+            for form in check_locales.plural_categories(code):
+                with self.subTest(locale=code, form=form):
+                    text = outer[form].replace("{count}", inner[form].replace("{count}", "2"))
+                    words = re.findall(r"[^\W\d_]+", text.casefold())
+                    self.assertFalse(any(a == b for a, b in zip(words, words[1:])), text)
+
     def test_every_count_message_has_all_required_plural_forms(self):
         for code in REQUIRED:
             messages = json.loads((LOCALES / f"{code}.json").read_text())["messages"]

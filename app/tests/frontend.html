@@ -31,6 +31,7 @@ let planKind = 'review_plan';
 let planItemsFixture = [];
 let savedPreviewFixture = null;
 let operationsFixture = [];
+let dashboardFixture = null;
 let dimensionsFixture = false;
 let exclusionsFixture = null;
 let groupsFixture = [];
@@ -126,6 +127,7 @@ window.fetch = async (url, opts = {}) => {
     years: [{ year: '2001', media_kind: 'image', n: 50 }, { year: '2001', media_kind: 'video', n: 4 }],
     undated: 0, types: [{ type: 'JPG', n: 50 }, { type: 'MP4/MOV', n: 4 }], cameras: [{ make: 'Synthetic', model: 'Camera', n: 50 }],
     operations: operationsFixture.map((row) => ({ job_id: row.id, action: row.type, n: row.count, user: row.user, date: row.date })),
+    ...dashboardFixture,
   };
   else if (path === '/api/me/theme') {
     user.theme = JSON.parse(opts.body).theme;
@@ -1901,7 +1903,6 @@ await test('U48: Edit rejects duplicate/empty/invalid patterns and Restore defau
 });
 if (app.state.view?.destroy) app.state.view.destroy();
 if (app.state.stopMetrics) app.state.stopMetrics();
-}
 await test('U50/P7: scoped dashboard tiles, SVG text alternatives, responsive cards and menu bounds', async () => {
   await go('#/home');
   const tiles = [...document.querySelectorAll('.dashboard-kpi')];
@@ -1918,8 +1919,11 @@ await test('U50/P7: scoped dashboard tiles, SVG text alternatives, responsive ca
     assert(rect.left >= 0 && rect.right <= innerWidth, 'dashboard card leaves viewport');
   }
   document.querySelector('.user-btn').click();
-  assert(document.querySelector('.menu-panel').getBoundingClientRect().bottom <= document.querySelector('.mainnav').getBoundingClientRect().top,
-    'user menu covers navigation');
+  const panel = document.querySelector('.menu-panel').getBoundingClientRect();
+  const button = document.querySelector('.user-btn').getBoundingClientRect();
+  assert(getComputedStyle(document.querySelector('.menu-panel')).position === 'absolute' &&
+    panel.top >= button.bottom && panel.left >= 0 && panel.right <= innerWidth,
+    'user menu is not an anchored viewport-bounded overlay');
   await go('#/jobs');
   assert(!visible(document.querySelector('.menu-panel')), 'menu survives navigation');
 });
@@ -1989,6 +1993,132 @@ await test('P8: connection test outcomes lead clearly and never repeat absent St
     if (result.type === 'sqlite' && !result.database_missing) assert(node.textContent.includes(t('reset.test_empty_sqlite')), 'existing empty SQLite file is described as missing');
   }
 });
+await test('B40: opening the overlay preserves header navigation and content geometry', async () => {
+  await go('#/home');
+  const geometry = () => ['.topbar', '.mainnav', 'main'].map((selector) => {
+    const rect = document.querySelector(selector).getBoundingClientRect();
+    return [rect.top, rect.left, rect.width, rect.height];
+  });
+  const before = geometry();
+  const btn = document.querySelector('.user-btn');
+  btn.click(); await sleep();
+  assert(JSON.stringify(geometry()) === JSON.stringify(before), 'menu moved or resized header/navigation/content');
+  const panel = document.querySelector('.menu-panel');
+  assert(Number(getComputedStyle(panel).zIndex) > 20, 'overlay lacks high z-index');
+  btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  assert(document.activeElement === panel.querySelector('select'), 'ArrowDown does not enter menu');
+  panel.querySelector('a').focus();
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+  assert(document.activeElement === panel.querySelector('button'), 'End does not focus last action');
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert(panel.hidden && document.activeElement === btn, 'Escape does not close and restore focus');
+  btn.click(); document.querySelector('main h1').click();
+  assert(panel.hidden && document.activeElement === btn, 'outside click does not close and restore focus');
+  btn.click(); panel.querySelector('a[href="#/me"]').click(); await sleep(); await sleep();
+  assert(panel.hidden && document.activeElement === btn, 'menu navigation does not close and restore focus');
+  await go('#/home');
+  assert(JSON.stringify(geometry()) === JSON.stringify(before), 'closed menu left displaced layout');
+});
+await test('P11: rendered Jobs phrases have no repeated adjacent word in any locale or plural', async () => {
+  const { setLanguage } = await import('../frontend/static/js/i18n.js');
+  try {
+    for (const code of ['en', 'it', 'es', 'fr', 'de', 'pt-BR', 'zh-Hans', 'ja', 'ru', 'ar']) {
+      await setLanguage(code); await sleep();
+      for (const count of [0, 1, 2, 3, 11, 100, 1000000]) {
+        const text = t('dashboard.completed_24h', { count });
+        const words = text.toLocaleLowerCase(code).match(/\p{L}+/gu) || [];
+        assert(words.every((word, index) => !index || word !== words[index - 1]), code + ': ' + text);
+        if (code === 'en' && count === 2) assert(text === '2 jobs completed in the last 24 hours', text);
+      }
+    }
+  } finally { await setLanguage('en'); await go('#/home'); }
+});
+await test('P12/P15: only library cards have scope and metadata flagged means needs re-check', async () => {
+  try {
+    dashboardFixture = { metadata: { pending: 7, decided: 3, total: 10, needs_recheck: 2 }, jobs: {},
+      years: [], cameras: [], undated: 54, files: { total: 1000000000000000, photos: 54, videos: 0 } };
+    await go('#/home');
+    const cards = [...document.querySelectorAll('.dashboard-card')];
+    for (const card of cards) {
+      const instance = [t('admin.users'), t('dashboard.system')].includes(card.querySelector('h2').textContent);
+      assert(Boolean(card.querySelector('.dashboard-scope')) !== instance, 'incorrect card scope: ' + card.querySelector('h2').textContent);
+    }
+    assert(cards.find((card) => card.querySelector('h2').textContent === t('admin.users')).textContent.includes(t('dashboard.users_active')),
+      'Users lacks consistently capitalized Active label');
+    assert(document.querySelector('.dashboard-kpi.amber').textContent.includes(t('dashboard.decisions', { decided: 3, flagged: 2 })),
+      'metadata flagged uses total queue instead of needs-recheck subset');
+    const jobs = cards.find((card) => card.querySelector('h2').textContent === t('nav.jobs'));
+    assert(jobs.querySelectorAll('dd').length === 4 && [...jobs.querySelectorAll('dd')].every((node) => node.textContent === '0') &&
+      jobs.textContent.includes(t('dashboard.completed_24h', { count: 0 })), 'empty Jobs misleadingly asks for analysis');
+    for (const key of ['dashboard.no_operations', 'dashboard.no_libraries', 'dashboard.no_cameras', 'dashboard.no_years']) {
+      assert(document.querySelector('.dashboard').textContent.includes(t(key)), 'contextual empty message absent: ' + key);
+    }
+    assert(document.querySelector('.dashboard').textContent.includes(t('dashboard.undated', { count: 54 })), 'empty year chart hides undated count');
+    const number = document.querySelector('.dashboard-kpi.blue .kpi-number'), range = document.createRange();
+    range.selectNodeContents(number);
+    assert(range.getBoundingClientRect().right <= number.parentElement.getBoundingClientRect().right, 'large KPI number overflows card');
+  } finally { dashboardFixture = null; await go('#/home'); }
+});
+await test('P13: Home source notice follows instance/admin versus private/user scope', async () => {
+  const saved = analysisStatus, role = user.role, perms = app.state.perms;
+  try {
+    analysisStatus = { exists: true, no_sources: false, own_no_sources: true };
+    await go('#/home');
+    assert(!document.querySelector('main').textContent.includes(t('admin.no_sources')), 'admin sees private no-source notice on all-library Home');
+    for (const route of ['#/duplicates?scope=user', '#/metadata', '#/organize']) {
+      await go(route);
+      assert(document.querySelector('main').textContent.includes(t('admin.no_sources')), 'private admin notice lost: ' + route);
+    }
+    analysisStatus = { exists: false, no_sources: true, own_no_sources: true };
+    await go('#/home');
+    assert(document.querySelector('main').textContent.includes(t('admin.no_sources')), 'instance with no sources lacks notice');
+    user.role = 'user';
+    app.state.perms = { ...perms, manage_users: false };
+    await go('#/home');
+    assert(document.querySelector('main').textContent.includes(t('scan.no_sources')), 'source-less user notice lost');
+    assert(!document.querySelector('.dashboard-card h2')?.textContent.includes(t('admin.users')), 'private dashboard leaked admin card');
+  } finally { user.role = role; app.state.perms = perms; analysisStatus = saved; await go('#/home'); }
+});
+await test('P14/P15: fixed scaled year bars readable axes bounded Details and complete single-type ring', async () => {
+  const saved = analysisStatus;
+  try {
+    analysisStatus = { exists: true };
+    for (const count of [1, 15, 40]) {
+      dashboardFixture = {
+        years: Array.from({ length: count }, (_, index) => ({ year: String(1980 + index), media_kind: 'image', n: index ? 1 : 1000000 })),
+        types: [{ type: 'Other', n: 1000000 }, { type: 'JPG', n: 0 }, { type: 'HEIC', n: 0 }],
+        libraries: [{ label: 'Synthetic library', owner: 'pippo', source_path: '/data/' + 'long-path/'.repeat(30),
+          dest_path: '/data/destination', source: { device: 1 }, dest: { free: 512 }, same_volume: true, indexed_bytes: 1000000 }],
+      };
+      await go('#/home');
+      const chart = document.querySelector('.dashboard-chart'), rect = chart.getBoundingClientRect();
+      assert(rect.height === 240 && chart.querySelectorAll('.chart-label').length === count, 'year chart height/year labels wrong');
+      assert(chart.querySelector('.chart-axis-label') && [...chart.querySelectorAll('.chart-axis-label')].some((node) => node.textContent === fmt.number(1000000)),
+        'maximum y-axis label absent');
+      const bars = [...chart.querySelectorAll('rect')];
+      assert(Math.max(...bars.map((bar) => Number(bar.getAttribute('height')))) === 160 &&
+        bars.every((bar) => Number(bar.getAttribute('height')) <= 160 && bar.getBoundingClientRect().top >= rect.top &&
+        bar.getBoundingClientRect().bottom <= rect.bottom), 'bar escapes fixed plot');
+      const scroll = chart.parentElement;
+      assert(scroll.getBoundingClientRect().right <= innerWidth && getComputedStyle(scroll).overflowX === 'auto', 'chart scroll escapes card');
+      if (count === 1) assert(scroll.scrollWidth === scroll.clientWidth, 'single year needs unnecessary horizontal scrolling');
+      if (count > 15) assert(scroll.scrollWidth > scroll.clientWidth, 'many years not scrollable');
+      const donut = document.querySelector('.dashboard-donut');
+      assert(donut.querySelector('circle') && !donut.querySelector('path') && donut.getBoundingClientRect().height === 195, 'single type is not a full bounded ring');
+      assert(donut.querySelector('title').textContent.includes(t('dashboard.other')) &&
+        donut.parentElement.querySelector('li').textContent.includes(fmt.percent(100)), 'single type lacks localized 100 percent legend/title');
+      const details = document.querySelector('.library-details');
+      details.open = true;
+      const table = details.querySelector('.table-wrap');
+      assert(table.getBoundingClientRect().right <= innerWidth && getComputedStyle(table).overflowX === 'auto', 'Libraries Details escapes card');
+      for (const card of document.querySelectorAll('.dashboard-card,.dashboard-kpi')) {
+        const bounds = card.getBoundingClientRect();
+        assert(bounds.left >= 0 && bounds.right <= innerWidth, 'dashboard overflow');
+      }
+    }
+  } finally { dashboardFixture = null; analysisStatus = saved; await go('#/home'); }
+});
+}
 window.testResults = results;
 window.testsDone = true;
 </script>

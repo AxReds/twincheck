@@ -107,7 +107,17 @@ Parameters that exist only inside the image and are set by the Dockerfile (`DATA
 
 ## Upgrading to 1.0.1-rc.13
 
-### Candidate rc.14
+### Hotfix rc.15
+
+Deploy `ghcr.io/axreds/twincheck:1.0.1-rc.15` after publication, or `rc`.
+Only the exact candidate and `rc` move; stable aliases stay unchanged.
+From rc.14 there is **no migration**: schema remains 6, no `DB_MIGRATED` for a
+current database, and existing user decisions are unchanged. The hotfix restores
+the user-menu overlay and fixes dashboard scopes, messages, counts and chart
+overflow. All rc.14 owner verification is still required on rc.15.
+No environment, application dependency or container-security change is added.
+
+### Previous candidate rc.14
 
 Deploy `ghcr.io/axreds/twincheck:1.0.1-rc.14` after publication, or the moving `rc` alias.
 Only the exact candidate and `rc` image aliases move; stable aliases remain unchanged.

@@ -67,7 +67,6 @@ function clearSession() {
   stopMetrics();
   if (state.view?.destroy) state.view.destroy();
   state.view = null;
-  shell?.headerObserver?.disconnect();
   shell = null;
   routeGeneration++;
   setCsrf('');
@@ -79,9 +78,9 @@ function clearSession() {
 }
 
 async function renderShell() {
+  const restoreMenuFocus = document.activeElement?.matches('.user-btn');
   stopPolling();
   stopMetrics();
-  shell?.headerObserver?.disconnect();
   routeGeneration++;
   if (state.view?.destroy) state.view.destroy();
   state.view = null;
@@ -99,9 +98,7 @@ async function renderShell() {
   const databaseBanner = databaseNotice(state);
   databaseBanner.classList.add('content');
   databaseBanner.hidden = state.boot.db?.connected !== false;
-  const headerObserver = new ResizeObserver(() => nav.style.setProperty('--menu-header-height', header.getBoundingClientRect().height + 'px'));
-  headerObserver.observe(header);
-  shell = { header, nav, main, metrics, databaseBanner, headerObserver, updateMetrics: dataView(metrics) };
+  shell = { header, nav, main, metrics, databaseBanner, updateMetrics: dataView(metrics) };
   const security = state.boot.security_banner;
   const securityBanner = security && !security.dismissed && (security.last || security.failed)
     ? h('div', { class: 'content notice security-banner' + (security.failed ? ' warn' : ''), role: 'status' },
@@ -121,7 +118,8 @@ async function renderShell() {
   stopMetrics();
   resumePolling();
   state.stopMetrics = poll(refreshMetrics, 5000, header);
-  route();
+  await route();
+  if (restoreMenuFocus) header.querySelector('.user-btn').focus({ preventScroll: true });
 }
 
 async function renderPasswordRequired() {
@@ -139,7 +137,7 @@ async function renderPasswordRequired() {
 
 function userMenu() {
   const u = state.user;
-  const panel = h('div', { class: 'menu-panel', hidden: true },
+  const panel = h('div', { class: 'menu-panel', id: 'user-menu-panel', hidden: true },
     h('div', { class: 'menu-who' }, h('strong', {}, u.username), h('span', { class: 'muted' }, t('role.' + u.role))),
     h('label', { class: 'menu-row' }, icon('languages'), t('common.language'), ' ', langSelect(async (code) => {
       try { await post('/api/me/lang', { lang: code }); } catch (e) { toast(e.message, 'error'); }
@@ -150,13 +148,39 @@ function userMenu() {
     h('a', { class: 'menu-row', href: '#/logs' }, icon('scroll-text'), h('span', { class: 'nav-label' }, t('nav.logs'))),
     h('a', { class: 'menu-row', href: '#/me' }, icon('key-round'), h('span', { class: 'nav-label' }, t('user.change_password'))),
     h('button', { type: 'button', class: 'menu-row link', onclick: logout }, icon('log-out'), h('span', { class: 'nav-label' }, t('user.logout'))));
-  const btn = h('button', { type: 'button', class: 'btn user-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false' }, u.username, ' ▾');
+  const btn = h('button', { type: 'button', class: 'btn user-btn', 'aria-controls': panel.id, 'aria-expanded': 'false' }, u.username, ' ▾');
+  const open = () => { panel.hidden = false; btn.setAttribute('aria-expanded', 'true'); };
+  const controls = () => [...panel.querySelectorAll('select, a, button')];
   btn.addEventListener('click', () => {
-    panel.hidden = !panel.hidden;
-    btn.setAttribute('aria-expanded', String(!panel.hidden));
-    if (shell?.nav) shell.nav.style.setProperty('--menu-header-height', shell.header.getBoundingClientRect().height + 'px');
+    if (panel.hidden) open();
+    else closeUserMenu(true);
   });
-  return h('div', { class: 'usermenu' }, btn, panel);
+  btn.addEventListener('keydown', (event) => {
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    open();
+    controls().at(event.key === 'ArrowUp' ? -1 : 0).focus();
+  });
+  panel.addEventListener('keydown', (event) => {
+    if (event.target.matches('select') || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const items = controls(), index = items.indexOf(document.activeElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 :
+      (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items[next].focus();
+  });
+  panel.addEventListener('change', () => closeUserMenu(true), true);
+  panel.addEventListener('click', (event) => {
+    const link = event.target.closest('a');
+    if (link?.getAttribute('href') === location.hash) closeUserMenu(true);
+  });
+  const menu = h('div', { class: 'usermenu' }, btn, panel);
+  menu.addEventListener('keydown', (event) => {
+    if (event.key === 'Tab') setTimeout(() => {
+      if (!menu.contains(document.activeElement)) closeUserMenu();
+    }, 0);
+  });
+  return menu;
 }
 
 function brand(href) {
@@ -169,18 +193,22 @@ function brand(href) {
 
 function closeUserMenu(restoreFocus = false) {
   const menu = shell && shell.header.querySelector('.usermenu');
-  if (!menu) return;
+  if (!menu) return false;
   const panel = menu.querySelector('.menu-panel');
   const btn = menu.querySelector('.user-btn');
   const wasOpen = !panel.hidden;
   panel.hidden = true;
   btn.setAttribute('aria-expanded', 'false');
-  if (restoreFocus && wasOpen) btn.focus();
+  if (restoreFocus && wasOpen) btn.focus({ preventScroll: true });
+  return wasOpen;
 }
 
 document.addEventListener('click', (e) => {
   const menu = shell && shell.header.querySelector('.usermenu');
-  if (menu && !menu.contains(e.target)) closeUserMenu();
+  if (menu && !menu.contains(e.target)) {
+    const link = e.target.closest('a[href^="#/"]');
+    if (!link || link.getAttribute('href') === location.hash) closeUserMenu(true);
+  }
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeUserMenu(true); });
 
@@ -217,7 +245,7 @@ export async function route() {
   const generation = ++routeGeneration;
   const activeShell = shell;
   cancelReads();
-  closeUserMenu();
+  const menuClosed = closeUserMenu(true);
   if (state.view && state.view.destroy) state.view.destroy();
   state.view = null;
   const hash = location.hash || '#/home';
@@ -247,7 +275,8 @@ export async function route() {
     if (generation !== routeGeneration || shell !== activeShell) { if (view?.destroy) view.destroy(); return; }
     state.view = view;
     highlightSection((state.view && state.view.section) || hash);
-    if (!main.contains(document.activeElement)) main.focus({ preventScroll: true });
+    if (menuClosed) activeShell.header.querySelector('.user-btn').focus({ preventScroll: true });
+    else if (!main.contains(document.activeElement)) main.focus({ preventScroll: true });
   } catch (e) {
     if (generation === routeGeneration && shell === activeShell) mount(main, h('p', { class: 'notice error' }, e.message || t('error.generic', { code: '' })));
   }
@@ -270,7 +299,7 @@ function highlightSection(hash) {
 }
 
 window.addEventListener('hashchange', route);
-window.addEventListener('pagehide', () => { stopPolling(); stopMetrics(); cancelReads(); state.view?.destroy?.(); shell?.headerObserver?.disconnect(); });
+window.addEventListener('pagehide', () => { stopPolling(); stopMetrics(); cancelReads(); state.view?.destroy?.(); });
 window.addEventListener('pageshow', (event) => { if (event.persisted) boot(); });
 window.addEventListener('po:unauthenticated', () => {
   if (!shell) return;

@@ -131,7 +131,7 @@ with review items, and `other` is the remainder. All displayed analysed/unreadab
 moved-duplicate files. Unreadable analysis files can also have review items, so that diagnostic
 count is not an additional disjoint category. No stored decisions are changed.
 
-## Home dashboard (rc.14)
+## Home dashboard (rc.14, hotfixed in rc.15)
 
 `GET /api/dashboard` is authenticated. It aggregates the current index and existing
 job/manifest records, plus bounded system/volume metrics, without traversing the library
@@ -142,6 +142,18 @@ administrative results explicitly use all libraries. Duplicates and Metadata lin
 already-stored metadata JSON, so no camera column or schema migration is needed.
 Preview readiness uses an indexed-input fingerprint; opening or executing the plan still
 performs the full authoritative disk check. Saved rc.13 previews must be recomputed once.
+
+rc.15 has no schema migration from rc.14. All-library admin Home shows no-source
+guidance only when the entire instance has no sources; private tool notices remain
+per-user. Users/System have no library-scope label. Metadata flagged is the
+needs-recheck subset. Jobs shows actual zero counters even without analysis.
+Other empty cards explain absent assignments/operations/camera tags/dates rather
+than incorrectly asking for analysis; undated counts remain visible. Large KPI
+numbers wrap inside their cards.
+The user menu is an absolute, viewport-bounded overlay, with no header/navigation
+movement; keyboard, dismissal and focus restoration are tested. Year charts have
+a fixed height, maximum-based y-axis and readable scrollable labels. Single-type
+donuts render a full ring and 100% legend. All chart text is localized.
 
 ## Reset analysis data (admin only)
 

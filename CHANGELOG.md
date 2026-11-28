@@ -4,6 +4,52 @@ All notable changes are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.1-rc.15] - 2026-11-28
+
+Urgent rc.14 dashboard hotfix, pre-release only. Exact `1.0.1-rc.15` and `rc`
+images only; stable aliases, main and OPEN/DRAFT PR #27 remain unchanged.
+Image tag `1` remains absent. No issue is closed; owner verification is pending.
+
+### Fixed
+
+- B40 (#129): rc.14 put the user panel in normal header flow (`position: static`),
+  expanded its grid and added a mobile row. Restore a bounded, absolute overlay
+  under the user button; opening never changes header/navigation/content geometry.
+  Escape, outside click, item selection and navigation close it and restore focus.
+  Arrow keys, Home/End, Tab and native selects remain usable. Remove the obsolete
+  menu-height observer/navigation offset. Libraries Details stays bounded in its card.
+- P11 (#130): remove the duplicated English completion verb; rendered Jobs messages
+  and every required plural form are checked in all ten locales.
+- P12 (#131): Users/System are instance cards, without All libraries labels.
+  Users has a consistently capitalized, localized Active label.
+- P13 (#132): all-library admin Home shows source-assignment guidance only when
+  the whole instance has no sources. Private tool guidance and source-less base
+  users retain their previous behavior.
+- P14 (#133): fixed-height, maximum-scaled year bars with y-axis counts, readable
+  year labels and bounded horizontal scrolling. Single nonzero file types use a
+  complete donut ring with a 100% legend, ignoring empty categories.
+- P15 (#134): additional dashboard review fixes: Metadata flagged now counts only
+  needs-recheck items, not the entire queue; empty Jobs shows actual zero counters
+  instead of asking for analysis; the donut's Other tooltip is localized.
+  Libraries, operations, cameras and undated charts have contextual empty messages
+  rather than ineffective Analyze instructions. Empty year charts keep the undated
+  count visible, and large KPI numbers wrap inside their cards.
+  Interactive embedded browser fixtures no longer run dashboard scenarios that
+  could replace an in-progress password form; all full-suite scenarios remain.
+
+### Upgrade and validation
+
+No migration from rc.14: schema remains 6, no `DB_MIGRATED` for a current database,
+and no change to decisions, media, environment parameters, application dependencies
+or container hardening.
+
+Full SQLite and isolated MariaDB suites: 145 tests passed in each run.
+All ten locales and document-consistency checks pass. Light/Dark x
+1600/1280/900/375: 640 DOM/CSS scenarios, plus original native gates and dashboard
+checks for both roles (16 role/theme/width combinations). New browser scenarios
+cover exact open/closed geometry, focus/keyboard behavior, zero/one/many chart
+populations, large counters, contextual empty messages and library details.
+
 ## [1.0.1-rc.14] - 2026-11-28
 
 Pre-release only. Exact `1.0.1-rc.14` and `rc` images only; stable aliases, main

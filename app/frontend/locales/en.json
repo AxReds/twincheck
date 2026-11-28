@@ -1190,6 +1190,11 @@
     "dashboard.all_jobs": "All jobs",
     "dashboard.all_libraries": "All libraries",
     "dashboard.users_total": "Total users",
+    "dashboard.users_active": "Active",
+    "dashboard.no_libraries": "No libraries assigned in this scope.",
+    "dashboard.no_operations": "No operations recorded in this scope yet.",
+    "dashboard.no_cameras": "No camera information in the indexed files.",
+    "dashboard.no_years": "No dated photos or videos in this scope.",
     "dashboard.users_disabled": "Locked / disabled",
     "dashboard.failed_24h": "Failed sign-ins in 24 hours",
     "dashboard.system": "System",
@@ -1249,8 +1254,8 @@
       "other": "Jobs: {count} running"
     },
     "dashboard.completed_24h": {
-      "one": "{count} completed in the last 24 hours",
-      "other": "{count} completed in the last 24 hours"
+      "one": "{count} in the last 24 hours",
+      "other": "{count} in the last 24 hours"
     },
     "dashboard.undated": {
       "one": "{count} without a date are not shown",

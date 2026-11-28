@@ -1,4 +1,121 @@
 // Run against an isolated, signed-in application using a Playwright page.
+export async function runRc15Regressions(page, role = 'admin') {
+  const base = new URL(page.url()).origin;
+  const assert = (value, message) => { if (!value) throw new Error(message); };
+  const home = async () => {
+    await page.goto(base + '/#/home');
+    await page.locator('.dashboard-kpi').first().waitFor();
+  };
+  const geometry = () => page.evaluate(() => ['.topbar', '.mainnav', 'main'].map((selector) => {
+    const rect = document.querySelector(selector).getBoundingClientRect();
+    return [rect.top, rect.left, rect.width, rect.height];
+  }));
+  await home();
+  const before = await geometry();
+  const btn = page.locator('.user-btn'), panel = page.locator('.menu-panel');
+  await btn.click();
+  assert(JSON.stringify(await geometry()) === JSON.stringify(before), 'Open user menu changed layout');
+  assert(await panel.evaluate((node) => {
+    const rect = node.getBoundingClientRect(), button = document.querySelector('.user-btn').getBoundingClientRect();
+    return getComputedStyle(node).position === 'absolute' && rect.top >= button.bottom &&
+      rect.left >= 0 && rect.right <= innerWidth && Number(getComputedStyle(node).zIndex) > 20;
+  }), 'User menu is not a bounded anchored overlay');
+  await page.keyboard.press('Escape');
+  assert(await panel.isHidden() && await btn.evaluate((node) => node === document.activeElement), 'Escape/focus restoration failed');
+  await btn.press('ArrowDown');
+  assert(await panel.locator('select').first().evaluate((node) => node === document.activeElement), 'Keyboard entry failed');
+  await page.keyboard.press('Tab');
+  assert(await panel.locator('select').nth(1).evaluate((node) => node === document.activeElement), 'Tab navigation failed');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('End');
+  assert(await panel.locator('button').evaluate((node) => node === document.activeElement), 'End navigation failed');
+  await page.keyboard.press('Home');
+  assert(await panel.locator('select').first().evaluate((node) => node === document.activeElement), 'Home navigation failed');
+  await page.keyboard.press('Escape');
+  await btn.click();
+  await page.locator('main h1').click();
+  assert(await panel.isHidden() && await btn.evaluate((node) => node === document.activeElement), 'Outside click/focus failed');
+  await btn.click();
+  await panel.locator('a[href="#/me"]').click();
+  await page.waitForURL('**/#/me');
+  await page.locator('main form').waitFor();
+  assert(await panel.isHidden() && await btn.evaluate((node) => node === document.activeElement), 'Item selection/focus failed');
+  await home();
+  await btn.click();
+  await page.locator('.mainnav a[href="#/jobs"]').click();
+  await page.waitForURL('**/#/jobs');
+  await page.locator('main .filters').waitFor();
+  assert(await panel.isHidden() && await btn.evaluate((node) => node === document.activeElement), 'Page navigation/focus failed');
+  await home();
+  await btn.click();
+  await panel.locator('select').nth(1).selectOption('auto');
+  assert(await panel.isHidden() && await btn.evaluate((node) => node === document.activeElement), 'Theme selection failed to close menu');
+
+  const data = await page.evaluate(async () => (await fetch('/api/dashboard')).json());
+  assert(await page.locator('.dashboard-kpi.amber .kpi-number').innerText() === new Intl.NumberFormat('en').format(data.metadata.pending),
+    'Metadata pending count disagrees with API');
+  const details = page.locator('.library-details');
+  if (await details.count()) {
+    const header = await page.locator('.topbar').boundingBox();
+    await details.locator('summary').click();
+    assert(JSON.stringify(await page.locator('.topbar').boundingBox()) === JSON.stringify(header), 'Library Details changed header');
+    assert(await details.locator('.table-wrap').evaluate((node) => node.getBoundingClientRect().right <= innerWidth), 'Library Details overflow');
+  }
+  const injected = { ...data, years: [{ year: '2026', media_kind: 'image', n: 1000000 }],
+    types: [{ type: 'Other', n: 1000000 }, { type: 'JPG', n: 0 }] };
+  const route = async (route) => route.fulfill({ json: injected });
+  await page.route('**/api/dashboard', route);
+  try {
+    for (const years of [1, 40]) {
+      injected.years = Array.from({ length: years }, (_, n) => ({ year: String(1980 + n), media_kind: 'image', n: n ? 1 : 1000000 }));
+      await page.reload();
+      await page.locator('.dashboard-chart').waitFor();
+      assert(await page.locator('.dashboard-chart').evaluate((chart) => {
+        const bounds = chart.getBoundingClientRect();
+        const bars = [...chart.querySelectorAll('rect')];
+        return bounds.height === 240 && Math.max(...bars.map((bar) => Number(bar.getAttribute('height')))) === 160 &&
+          bars.every((bar) =>
+          bar.getBoundingClientRect().top >= bounds.top && bar.getBoundingClientRect().bottom <= bounds.bottom);
+      }), 'Year chart overflow');
+      assert(await page.locator('.dashboard-chart .chart-label').count() === years, 'Year labels missing');
+      assert(await page.locator('.dashboard-donut circle').count() === 1 &&
+        await page.locator('.dashboard-donut circle').evaluate((node) => getComputedStyle(node).fill === 'none') &&
+        (await page.locator('.dashboard-donut + ul').innerText()).includes('100'), 'Single-type full ring/100% missing');
+      if (years > 15) assert(await page.locator('.chart-scroll').evaluate((node) => node.scrollWidth > node.clientWidth), 'Many years not scrollable');
+    }
+  } finally { await page.unroute('**/api/dashboard', route); }
+
+  for (const code of ['en', 'it', 'es', 'fr', 'de', 'pt-BR', 'zh-Hans', 'ja', 'ru', 'ar']) {
+    await page.evaluate(async (code) => {
+      const { setLanguage } = await import('/static/js/i18n.js');
+      await setLanguage(code);
+    }, code);
+    await page.waitForFunction((code) => document.documentElement.lang === code && document.querySelector('.dashboard-chart'), code);
+    assert(await page.locator('.dashboard').evaluate(() => {
+      const cards = [...document.querySelectorAll('.dashboard-kpi,.dashboard-card')];
+      return cards.every((card) => {
+        const rect = card.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth;
+      }) && !/\{\w+\}|…/.test(document.querySelector('.dashboard').innerText);
+    }), 'Dashboard overflow/untranslated placeholder: ' + code);
+    await btn.click();
+    assert(await panel.evaluate((node) => {
+      const rect = node.getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth;
+    }), 'Localized menu overflow: ' + code);
+    await page.keyboard.press('Escape');
+  }
+  await page.evaluate(async () => {
+    const { setLanguage } = await import('/static/js/i18n.js'); await setLanguage('en');
+  });
+  await page.waitForFunction(() => document.documentElement.lang === 'en' && document.querySelector('.dashboard-kpi'));
+  const cards = await page.locator('.dashboard-card').evaluateAll((nodes) => nodes.map((node) => ({
+    title: node.querySelector('h2').textContent, scope: Boolean(node.querySelector('.dashboard-scope')),
+  })));
+  assert(cards.every((card) => card.scope === (role === 'admin' && !['Users', 'System'].includes(card.title))), 'Card scope labels wrong');
+  assert(role === 'admin' || cards.every((card) => !['Users', 'System'].includes(card.title)), 'Private dashboard leaked instance cards');
+  return { role, nativeMenu: true, unchangedLayout: true, yearScaling: true, singleTypeRing: true, reviewedLocales: 10 };
+}
+
 export async function runLiveRegressions(page) {
   const base = new URL(page.url()).origin;
   const assert = (value, message) => { if (!value) throw new Error(message); };
