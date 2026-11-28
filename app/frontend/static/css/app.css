@@ -201,6 +201,8 @@ tr.is-missing th, tr.is-missing td { background: color-mix(in srgb, var(--warn) 
 .type-swatch.chart-type-1 { background: #bc6520; } .type-swatch.chart-type-2 { background: #38834b; } .type-swatch.chart-type-3 { background: #8b64ba; }
 .camera-list { list-style: none; padding: 0; display: grid; gap: 0.6rem; }
 .camera-list progress, .dashboard-card > progress { display: block; inline-size: 100%; accent-color: var(--accent); }
+.dashboard-card progress.warn { accent-color: var(--warn); }
+.dashboard-card progress.crit { accent-color: var(--crit); }
 .dashboard .how-it-works .flow { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
 .reset-wizard { max-inline-size: 48rem; }
 @media (max-width: 1100px) { .dashboard-four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

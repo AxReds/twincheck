@@ -173,8 +173,10 @@ def set_keeper(db, group_id: int, file_id: int, user=None, data_dir=None) -> Non
             db.execute("UPDATE files SET dup_of=NULL, status='unique' WHERE id=?", (file_id,))
 
 
-def group_members(db, g: dict, user=None, data_dir=None) -> list[dict]:
-    sql = ("SELECT id, owner_id, cur_path, name, ext, media_kind, size, mtime_ns, chosen_date, meta_read, phase_meta, status FROM files WHERE size=? AND sha256=? AND present=1 "
+def group_members(db, g: dict, user=None, data_dir=None, include_metadata: bool = True) -> list[dict]:
+    columns = ("id, owner_id, cur_path, name, ext, media_kind, size, mtime_ns, chosen_date, meta_read, phase_meta, status"
+               if include_metadata else "id, owner_id, cur_path, status")
+    sql = (f"SELECT {columns} FROM files WHERE size=? AND sha256=? AND present=1 "
            "AND media_kind IN ('image','video')")
     params: list = [g["size"], g["sha256"]]
     if g["scope"] != "global":
@@ -184,7 +186,8 @@ def group_members(db, g: dict, user=None, data_dir=None) -> list[dict]:
     if user and data_dir:
         from . import access
         rows = [row for row in rows if access.file_in_scope(data_dir, user, row)]
-    rows.sort(key=lambda r: (r["id"] != g["keeper_file_id"], keeper_order(r)))
+    if include_metadata:
+        rows.sort(key=lambda r: (r["id"] != g["keeper_file_id"], keeper_order(r)))
     return rows
 
 

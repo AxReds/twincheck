@@ -174,7 +174,11 @@ rewritten or deleted. Only a later **Analyze library** reads the files to rebuil
 
 History & Undo keeps manifests, metadata before/after records and move journals unless
 explicitly selected. Retained undo records use their recorded paths without obsolete index
-references. Selecting History & Undo permanently removes TwinCheck's ability to undo those
+references. Retained metadata undo checks the recorded
+file hash when its old index entry is absent and refuses changed files instead of
+overwriting newer data. Reset jobs store only account ids, not account names or passwords;
+the actor name is resolved from the encrypted vault for the Security Log.
+Selecting History & Undo permanently removes TwinCheck's ability to undo those
 old operations; files stay where they are. Diagnostics clears selected operational logs.
 Security Log clears selected users' audit entries (or all entries for All users).
 An `ANALYSIS_RESET` Security Log event always records actor, time, scope, options and deleted

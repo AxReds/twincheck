@@ -6,12 +6,22 @@ import tempfile
 import unittest
 from unittest import mock
 
-from helpers import STRONG, jpeg_bytes, make_user, wait_job, write
+from helpers import STRONG, jpeg_bytes, make_user, wait_job as wait_state, write
 from test_database import backends
 from test_rc10 import instance
 from twincheck.db import manager as dbm
 from twincheck.services import maintenance
 from twincheck.vault import audit
+
+
+def wait_job(core, job_id):
+    row = wait_state(core, job_id)
+    worker = core.jobs.running.get(job_id)
+    if worker:
+        worker.join(timeout=2)
+        if worker.is_alive():
+            raise AssertionError("Finished job worker did not exit")
+    return row
 
 
 def library(inst, admin, name, seed):
@@ -56,6 +66,14 @@ class Rc14(unittest.TestCase):
                                 self.assertEqual([row["owner"] for row in data["libraries"]], ["pippo" if client is user else "other"])
                                 self.assertNotIn('\"owner\": \"' + ("other" if client is user else "pippo") + '\"', response.text)
                     self.assertEqual(admin.get("/api/duplicates?scope=all").json()["total"], 2)
+                    analysis = inst.core.db.scalar("SELECT MAX(id) FROM jobs WHERE owner_id=? AND kind='analyze_library'", (other,))
+                    file = inst.core.db.query_one("SELECT id,cur_path FROM files WHERE owner_id=? ORDER BY id LIMIT 1", (other,))
+                    payload = {"fills": {"make": {"value": "Synthetic", "tags": {"IFD0:Make": "Synthetic"},
+                                                   "from": "XMP-tiff:Make", "source": "file"}}}
+                    inst.core.db.execute("INSERT INTO plan_items (plan_job_id,owner_id,kind,file_id,src,payload,status) VALUES (?,?,?,?,?,?,?)",
+                                         (analysis, other, "meta_fill", file["id"], file["cur_path"], json.dumps(payload), "planned"))
+                    self.assertEqual(admin.get("/api/metadata/results?scope=all").json()["summary"]["fills"], 1)
+                    self.assertEqual(foreign.get("/api/metadata/results").json()["summary"]["fills"], 1)
                     self.assertTrue(admin.get("/api/duplicates?scope=user").json()["analysis_status"]["no_sources"])
                     global_data = admin.get("/api/duplicates?scope=global").json()
                     self.assertTrue(global_data["analysis_status"]["empty"])
@@ -67,6 +85,14 @@ class Rc14(unittest.TestCase):
                     preview = user.get("/api/dashboard").json()["preview"]
                     plan = user.get(f"/api/plans/{jid}?status=planned").json()
                     self.assertEqual(preview, {"id": jid, "count": sum(row["n"] for row in plan["summary"])})
+                    self.assertGreater(preview["count"], 0)
+                    response = admin.post(f"/api/plans/{jid}/confirm", {"confirm": True})
+                    self.assertEqual(response.status, 202, response.text)
+                    applied = wait_job(inst.core, response.json()["job_id"])
+                    self.assertEqual(applied["status"], "completed", applied["error"])
+                    applied = inst.core.db.query_one("SELECT owner_id,result FROM jobs WHERE id=?", (response.json()["job_id"],))
+                    self.assertEqual(applied["owner_id"], uid)
+                    self.assertEqual(json.loads(applied["result"])["moved"], preview["count"])
 
     def test_metadata_subsets_share_current_population_after_partial_analysis(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -134,6 +160,7 @@ class Rc14(unittest.TestCase):
                     self.assertEqual(response.status, 202, response.text)
                     job = wait_job(inst.core, response.json()["job_id"])
                     self.assertEqual(job["status"], "completed", job["error"])
+                    self.assertNotIn("actor", json.loads(inst.core.db.scalar("SELECT params FROM jobs WHERE id=?", (response.json()["job_id"],))))
                     self.assertEqual(tree_hash(inst.data), before)
                     for table, rows in foreign_before.items():
                         self.assertEqual(db.query(f"SELECT * FROM {table} WHERE owner_id=?", (other,)), rows)
@@ -159,6 +186,8 @@ class Rc14(unittest.TestCase):
                     uid, user, sid = library(inst, admin, "pippo", 2931)
                     for url in ("/api/admin/db/reset/preview", "/api/admin/db/reset/confirm"):
                         self.assertEqual(user.post(url, {}).status, 403)
+                    for invalid_owner in (False, 0, [], {}):
+                        self.assertEqual(admin.post("/api/admin/db/reset/preview", {"owner": invalid_owner}).status, 400)
                     result = admin.post("/api/admin/db/reset/preview", {}).json()
                     body = {**result["options"], "fingerprint": result["fingerprint"], "confirm": "RESET", "password": "wrong"}
                     self.assertEqual(admin.post("/api/admin/db/reset/confirm", body).status, 403)

@@ -95,14 +95,16 @@ export async function renderDashboard(main, state, noSources) {
         h('p', {}, t('dashboard.libraries_disks', { libraries: libraries.length,
           disks: new Set(libraries.map((library) => library.source.device ?? library.source.mount_point)).size })),
         h('p', {}, '/data · ', fmt.bytes(volume.used), ' / ', fmt.bytes(volume.total)),
-        volume.total ? h('progress', { max: volume.total, value: volume.used, 'aria-label': t('header.data') }) : null,
+        volume.total ? h('progress', { max: volume.total, value: volume.used, 'aria-label': t('header.data'),
+          class: volume.level === 'critical' ? 'crit' : volume.level === 'warning' ? 'warn' : '' }) : null,
         h('p', {}, t(libraries.every((library) => library.same_volume === true) ? 'dashboard.same_disk' :
           libraries.some((library) => library.same_volume === false) ? 'dashboard.different_disks' : 'common.na')),
         h('details', { class: 'library-details' }, h('summary', {}, t('dashboard.details')),
           table(['dashboard.library', 'admin.col_user', 'header.source', 'header.destination', 'dashboard.free', 'dashboard.same_disk_label', 'dashboard.indexed_size'],
             libraries.map((library) => h('tr', {}, h('td', {}, library.label), h('td', {}, library.owner),
               h('td', {}, h('code', {}, library.source_path)), h('td', {}, h('code', {}, library.dest_path)),
-              h('td', {}, fmt.bytes(library.dest.free)), h('td', {}, t(library.same_volume === null ? 'common.na' : library.same_volume ? 'common.yes' : 'common.no')),
+              h('td', { class: library.dest.level === 'critical' ? 'crit' : library.dest.level === 'warning' ? 'warn' : '' }, fmt.bytes(library.dest.free)),
+              h('td', {}, t(library.same_volume === null ? 'common.na' : library.same_volume ? 'common.yes' : 'common.no')),
               h('td', {}, library.indexed_bytes == null ? '—' : fmt.bytes(library.indexed_bytes)))))),
       ] : emptyState();
       const jobBody = Object.values(data.jobs).some(Boolean) ? [

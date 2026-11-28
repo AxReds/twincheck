@@ -408,7 +408,8 @@ def duplicate_results(req: Request, summary_only: bool = False) -> dict:
     total, recoverable = 0, 0
     data_dir = common.app().settings.data_dir.as_posix()
     for g in candidates:
-        members = group_members(db, g, None if is_admin(req) else req.user, data_dir if not is_admin(req) else None)
+        members = group_members(db, g, None if is_admin(req) else req.user, data_dir if not is_admin(req) else None,
+                                include_metadata=not summary_only)
         if len(members) < 2:
             continue
         if not any(m["id"] == g["keeper_file_id"] for m in members):
@@ -517,7 +518,7 @@ def meta_results(req: Request):
                    "fills": int(result.get("fills") or 0),
                    "review": int(result.get("review") or 0)}
         fills = db.query("SELECT p.*, f.cur_path FROM plan_items p JOIN files f ON f.id=p.file_id "
-                         "WHERE p.plan_job_id=? AND p.kind='meta_fill' AND p.status='planned' AND p.owner_id=?", (latest["id"], req.user["id"]))
+                         "WHERE p.plan_job_id=? AND p.kind='meta_fill' AND p.status='planned' AND p.owner_id=?", (latest["id"], latest["owner_id"]))
         summary["fills"] = sum(1 for row in fills if access.file_in_scope(common.app().settings.data_dir.as_posix(), req.user, row))
     review_rows = _visible_reviews(req)
     counts, totals = _review_counts(review_rows)
@@ -739,9 +740,11 @@ def review_list(req: Request):
                          "fields": FIELDS, "writable": sorted(WRITABLE)})
 
 
-def _visible_reviews(req: Request) -> list[dict]:
+def _visible_reviews(req: Request, compact: bool = False) -> list[dict]:
     owner = _analysis_owner(req)
-    rows = need_db().query("SELECT r.*, f.cur_path FROM review_items r JOIN files f ON f.id=r.file_id "
+    columns = ("r.id,r.owner_id,r.file_id,r.kind,r.status,r.decision,r.applied,r.recheck_reason,r.skipped_at"
+               if compact else "r.*")
+    rows = need_db().query(f"SELECT {columns}, f.cur_path FROM review_items r JOIN files f ON f.id=r.file_id "
                           "AND f.owner_id=r.owner_id WHERE f.present=1 " + ("AND r.owner_id=? " if owner else "") +
                           "AND f.media_kind IN ('image','video') AND f.status<>'dup_moved' ORDER BY r.id", (owner,) if owner else ())
     return review_state.active([row for row in rows if is_admin(req) or access.file_in_scope(common.app().settings.data_dir.as_posix(), req.user, row)])
@@ -761,7 +764,8 @@ def _analysis_population(req: Request, latest: dict | None, reviews: list[dict],
     if not latest:
         return None
     owner = _analysis_owner(req)
-    files = need_db().query("SELECT * FROM files WHERE present=1 " + ("AND owner_id=? " if owner else "") +
+    files = need_db().query("SELECT id,owner_id,cur_path,chosen_date,date_flags,chosen_date_source,phase_meta,phase_hash "
+                            "FROM files WHERE present=1 " + ("AND owner_id=? " if owner else "") +
                             "AND media_kind IN ('image','video') AND status<>'dup_moved'", (owner,) if owner else ())
     if not is_admin(req):
         files = scoped_rows(req, files)
@@ -779,7 +783,7 @@ def dashboard(req: Request):
     from .app import system_info_data
 
     db, core = need_db(), common.app()
-    req.query["scope"] = "all" if is_admin(req) else "user"
+    req.query = {"scope": "all" if is_admin(req) else "user"}
     owner = _analysis_owner(req)
     where, args = ("owner_id=?", (owner,)) if owner else ("1=1", ())
     file_where, file_args = where, args
@@ -795,7 +799,7 @@ def dashboard(req: Request):
         file_args = (*args, *values)
     status = _result_status(req)
     latest = _latest_analysis(req)
-    reviews = _visible_reviews(req)
+    reviews = _visible_reviews(req, compact=True)
     population = _analysis_population(req, latest, reviews, _review_counts(reviews)[1])
     rows = db.query(f"SELECT media_kind,COUNT(*) AS n,SUM(size) AS bytes FROM files WHERE {file_where} "
                     "AND present=1 GROUP BY media_kind", file_args)
@@ -823,11 +827,11 @@ def dashboard(req: Request):
     metrics = system_info_data(req)
     users = core.vault.snapshot()["users"]
     for disk in metrics["disks"]:
-        disk["owner"] = next((u["username"] for u in users.values()
-                              if any(s["id"] == disk["source_id"] for s in u.get("sources", []))), None)
-    operations = db.query(f"SELECT job_id,action,owner_id,COUNT(*) AS n,MAX(created_at) AS date FROM manifest WHERE {where} "
+        disk["owner"] = disk["label"].split(": ", 1)[0] if is_admin(req) else req.user["username"]
+    operation_where = file_where.replace("cur_path", "new_path")
+    operations = db.query(f"SELECT job_id,action,owner_id,COUNT(*) AS n,MAX(created_at) AS date FROM manifest WHERE {operation_where} "
                           "AND action IN ('move','dup_move','metadata') GROUP BY job_id,action,owner_id "
-                          "ORDER BY date DESC LIMIT 5", args)
+                          "ORDER BY date DESC LIMIT 5", file_args)
     for operation in operations:
         operation["user"] = (users.get(operation["owner_id"]) or {}).get("username", operation["owner_id"])
     preview = None

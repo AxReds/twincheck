@@ -18,7 +18,7 @@ ENV_PARAMS: dict[str, tuple[str | None, bool, str]] = {
     "APP_MASTER_KEY_FILE": (None, False, "Path of a file (e.g. a Docker secret) holding the master key; alternative to APP_MASTER_KEY."),
     "APP_LANG": ("en", False, "Language of console commands and initial default language of the instance."),
     "TZ": (None, False, "Initial library timezone (IANA name); the admin setting in the vault takes precedence."),
-    "HOST_LABEL": (None, False, "Host name shown in the header; falls back to the container host name."),
+    "HOST_LABEL": (None, False, "Host name shown in the dashboard System card; falls back to the container host name."),
     "ALLOWED_NETWORKS": ("", False, "Comma-separated CIDR list allowed to reach the app. Empty = all. Loopback is always allowed."),
     "TRUSTED_PROXIES": ("", False, "Comma-separated CIDR list of reverse proxies whose X-Forwarded-For is trusted for login rate limiting only."),
     "DISK_WARN_FREE_PERCENT": ("15", False, "Free-space percentage under which disks are shown with a warning colour."),

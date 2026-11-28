@@ -74,6 +74,10 @@ def restore_meta_item(ctx: JobContext, item: dict, et: ExifTool) -> str:
     from . import access
     if not access.path_in_scope(ctx.app.settings.data_dir.as_posix(), ctx.app.user(ctx.owner_id), path) or not os.path.exists(path):
         return "file_missing"
+    if not f:
+        manifest = db.query_one("SELECT sha256_after FROM manifest WHERE id=?", (payload["manifest_id"],))
+        if not manifest or not manifest["sha256_after"] or sha256_file(path) != manifest["sha256_after"]:
+            return "file_changed"
     restore = payload["restore"]
     try:
         et.write(path, restore, create_only=False)

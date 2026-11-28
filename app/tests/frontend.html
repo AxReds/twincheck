@@ -1934,6 +1934,13 @@ await test('P9/P10: no-source notice is singular and an empty duplicate preview 
       assert(!document.querySelector('main').innerText.includes(t('dup.none')), 'no-source is represented as no duplicates');
     }
     analysisStatus = saved;
+    analysisStatus = { exists: false, empty: true, no_sources: false, own_no_sources: true };
+    await go('#/duplicates?scope=global');
+    assert(document.querySelector('.analysis-needed') && !document.querySelector('main').innerText.includes(t('dup.none')),
+      'missing global analysis was replaced by a private no-source or zero-result claim');
+    analysisStatus = saved;
+    [...document.querySelectorAll('.filters button')].find((button) => button.textContent === t('logs.clear')).click(); await sleep(); await sleep();
+    assert(!document.querySelector('.analysis-needed'), 'clearing Global reused its missing-analysis state for My sources');
     planKind = 'dedupe_plan';
     await go('#/plans/1');
     const main = document.querySelector('main');

@@ -473,7 +473,7 @@ def reset_confirm(req: Request):
                 fail(409, "reset_stale")
             core.maintenance = "reset_analysis"
             core.jobs.blocked = True
-            jid = core.jobs.submit("reset_analysis", req.user["id"], {**current, "actor": req.user["username"]}, force=True)
+            jid = core.jobs.submit("reset_analysis", req.user["id"], current, force=True)
             core.jobs.start_now(jid)
         except DBError as exc:
             fail(409 if exc.code == "reset_busy" else 400, exc.code, **exc.params)

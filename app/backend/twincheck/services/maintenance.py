@@ -10,7 +10,9 @@ from ..vault import audit
 
 
 def options(core, body: dict) -> dict:
-    owner = body.get("owner") or None
+    owner = body.get("owner")
+    if owner == "":
+        owner = None
     if owner is not None and not isinstance(owner, str):
         raise DBError("invalid_value", field="owner")
     if owner is not None and owner not in core.vault.snapshot()["users"]:
@@ -48,7 +50,7 @@ def selectors(opts: dict) -> dict:
 
 
 def preview(core, opts: dict) -> dict:
-    if core.db.scalar("SELECT COUNT(*) FROM jobs WHERE status IN ('running','queued')"):
+    if core.jobs.running_count() or core.db.scalar("SELECT COUNT(*) FROM jobs WHERE status IN ('running','queued')"):
         raise DBError("reset_busy")
     counts = {table: int(core.db.scalar(f"SELECT COUNT(*) FROM {table} WHERE {where}", args) or 0)
               for table, (where, args) in selectors(opts).items()}
@@ -78,8 +80,22 @@ def reset_analysis(ctx):
     owner = opts["owner"]
     where, args = ("owner_id=?", (owner,)) if owner else ("1=1", ())
     selected = selectors(opts)
-    ctx.progress(done=0, total=len(selected), phase="reset", force=True)
+    claimed = False
     try:
+        with core.lock, core.jobs._lock:
+            if core.maintenance not in (None, "reset_analysis"):
+                raise DBError("maintenance")
+            claimed = core.maintenance == "reset_analysis"
+            actor = core.user(ctx.owner_id)
+            if not actor or actor["role"] != "admin":
+                raise DBError("forbidden")
+            if any(job_id != ctx.id for job_id in core.jobs.running) or db.scalar(
+                    "SELECT COUNT(*) FROM jobs WHERE status IN ('running','queued') AND id<>?", (ctx.id,)):
+                raise DBError("reset_busy")
+            core.maintenance = "reset_analysis"
+            core.jobs.blocked = True
+            claimed = True
+        ctx.progress(done=0, total=len(selected), phase="reset", force=True)
         with db.transaction(immediate=True):
             if db.scalar("SELECT COUNT(*) FROM jobs WHERE status IN ('running','queued') AND id<>?", (ctx.id,)):
                 raise DBError("reset_busy")
@@ -115,10 +131,11 @@ def reset_analysis(ctx):
                 if opts["security"]:
                     data["audit"] = [row for row in data.get("audit", [])
                                      if not audit_matches(row, owner, data["users"])]
-                audit(data, ctx.params["actor"], "ANALYSIS_RESET", scope=owner or "all",
+                audit(data, actor["username"], "ANALYSIS_RESET", scope=owner or "all",
                       options=opts, counts=ctx.params["counts"])
         return {"counts": ctx.params["counts"]}
     finally:
-        with core.lock:
-            core.maintenance = None
-            core.jobs.unblock()
+        if claimed:
+            with core.lock:
+                core.maintenance = None
+                core.jobs.unblock()

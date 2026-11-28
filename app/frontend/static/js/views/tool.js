@@ -151,7 +151,9 @@ export async function duplicates(main, state) {
   const scope = () => (scopeSel ? scopeSel.value : 'user');
   if (scopeSel) scopeSel.value = filters.get('scope');
   const storedStatus = await get('/api/analysis/status?scope=' + scope());
-  const flowStatus = scope() === 'user' ? { ...await analysisState(), no_sources: storedStatus.no_sources } : storedStatus;
+  let flowStatus = scope() === 'user' ? { ...await analysisState(), no_sources: storedStatus.no_sources } : storedStatus;
+  let flowScope = scope();
+  let loadGeneration = 0;
   const notice = h('div', {});
   const scopeHint = h('p', { class: 'hint scope-hint' });
   const emptyHint = h('p', { class: 'hint' }, t('dashboard.no_duplicates'));
@@ -161,9 +163,19 @@ export async function duplicates(main, state) {
   const actions = h('div', { class: 'actions' }, previewButton, csvLink);
   const pagination = tablePaging(state.user.id, 'duplicates', (o) => { offset = o; refresh(); });
   const load = async () => {
-    const d = await get(`/api/duplicates?scope=${scope()}&offset=${offset}&limit=${pagination.query()}`);
+    const generation = ++loadGeneration;
+    const requestedScope = scope();
+    const d = await get(`/api/duplicates?scope=${requestedScope}&offset=${offset}&limit=${pagination.query()}`);
+    if (generation !== loadGeneration) return;
     const status = d.analysis_status || flowStatus;
-    mount(notice, status.no_sources || status.own_no_sources ? noSources(state) : analysisNotice(scope() === 'user' ? { ...status, ...flowStatus } : status));
+    if (flowScope !== requestedScope) {
+      flowStatus = requestedScope === 'user' ? { ...await analysisState(), no_sources: status.no_sources } : status;
+      flowScope = requestedScope;
+      if (generation !== loadGeneration) return;
+    }
+    const needsScopedAnalysis = scope() !== 'user' && status.empty && !status.no_sources;
+    mount(notice, needsScopedAnalysis ? analysisNotice(status) :
+      status.no_sources || status.own_no_sources ? noSources(state) : analysisNotice(scope() === 'user' ? { ...status, ...flowStatus } : status));
     scopeHint.textContent = t('dashboard.scope_' + scope());
     csvLink.href = '/api/duplicates.csv?scope=' + scope();
     actions.hidden = status.empty || status.no_sources;
@@ -172,7 +184,7 @@ export async function duplicates(main, state) {
     emptyHint.hidden = Boolean(d.total) || status.empty || status.no_sources;
     summary.hidden = status.empty || status.no_sources;
     if (status.empty || status.no_sources) { mount(list); return; }
-    if (!await pagination.check(d.total, d.groups.length)) return;
+    if (!await pagination.check(d.total, d.groups.length) || generation !== loadGeneration) return;
     summary.textContent = t('dup.summary', { count: d.total, size: fmt.bytes(d.recoverable) });
     mount(list, d.groups.length && !flowStatus.empty ? d.groups.map((g) => group(g)) : h('p', { class: 'muted' }, t('dup.none')),
       pagination.render(d.total, offset));
@@ -225,7 +237,8 @@ export async function metadata(main, state, [view] = []) {
   const data = await get('/api/metadata/results?scope=' + scope);
   const queue = h('section', { class: 'review-queue' });
   page(main, 'meta.title', 'meta.intro',
-    stepGuide(2, flowStatus), flowStatus.no_sources || flowStatus.own_no_sources ? noSources(state) : analysisNotice(flowStatus),
+    stepGuide(2, flowStatus), scope === 'all' && flowStatus.empty && !flowStatus.no_sources ? analysisNotice(flowStatus) :
+      flowStatus.no_sources || flowStatus.own_no_sources ? noSources(state) : analysisNotice(flowStatus),
     scope === 'all' ? h('p', { class: 'dashboard-scope' }, t('dashboard.all_libraries')) : null,
     flowStatus.exists ? metadataResult(data) : null,
     queue,
