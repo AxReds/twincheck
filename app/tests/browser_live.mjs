@@ -33,7 +33,7 @@ export async function runRc15Regressions(page, role = 'admin') {
   assert(await panel.locator('select').first().evaluate((node) => node === document.activeElement), 'Home navigation failed');
   await page.keyboard.press('Escape');
   await btn.click();
-  await page.locator('main h1').click();
+  await page.locator('.brand').click();
   assert(await panel.isHidden() && await btn.evaluate((node) => node === document.activeElement), 'Outside click/focus failed');
   await btn.click();
   await panel.locator('a[href="#/me"]').click();
@@ -42,7 +42,9 @@ export async function runRc15Regressions(page, role = 'admin') {
   assert(await panel.isHidden() && await btn.evaluate((node) => node === document.activeElement), 'Item selection/focus failed');
   await home();
   await btn.click();
-  await page.locator('.mainnav a[href="#/jobs"]').click();
+  // The overlay can cover navigation; keyboard activation must still dismiss it.
+  await page.locator('.mainnav a[href="#/jobs"]').focus();
+  await page.keyboard.press('Enter');
   await page.waitForURL('**/#/jobs');
   await page.locator('main .filters').waitFor();
   assert(await panel.isHidden() && await btn.evaluate((node) => node === document.activeElement), 'Page navigation/focus failed');

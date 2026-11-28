@@ -2014,6 +2014,11 @@ await test('B40: opening the overlay preserves header navigation and content geo
   assert(panel.hidden && document.activeElement === btn, 'Escape does not close and restore focus');
   btn.click(); document.querySelector('main h1').click();
   assert(panel.hidden && document.activeElement === btn, 'outside click does not close and restore focus');
+  btn.click();
+  const jobs = document.querySelector('.jobs-pill');
+  jobs.addEventListener('click', (event) => event.preventDefault(), { once: true });
+  jobs.click();
+  assert(panel.hidden && document.activeElement === btn, 'cancelled outside-link navigation leaves the menu open');
   btn.click(); panel.querySelector('a[href="#/me"]').click(); await sleep(); await sleep();
   assert(panel.hidden && document.activeElement === btn, 'menu navigation does not close and restore focus');
   await go('#/home');

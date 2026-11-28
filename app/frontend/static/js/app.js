@@ -205,10 +205,7 @@ function closeUserMenu(restoreFocus = false) {
 
 document.addEventListener('click', (e) => {
   const menu = shell && shell.header.querySelector('.usermenu');
-  if (menu && !menu.contains(e.target)) {
-    const link = e.target.closest('a[href^="#/"]');
-    if (!link || link.getAttribute('href') === location.hash) closeUserMenu(true);
-  }
+  if (menu && !menu.contains(e.target)) closeUserMenu(true);
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeUserMenu(true); });
 
@@ -276,7 +273,8 @@ export async function route() {
     state.view = view;
     highlightSection((state.view && state.view.section) || hash);
     if (menuClosed) activeShell.header.querySelector('.user-btn').focus({ preventScroll: true });
-    else if (!main.contains(document.activeElement)) main.focus({ preventScroll: true });
+    else if (!main.contains(document.activeElement) && document.activeElement !== activeShell.header.querySelector('.user-btn'))
+      main.focus({ preventScroll: true });
   } catch (e) {
     if (generation === routeGeneration && shell === activeShell) mount(main, h('p', { class: 'notice error' }, e.message || t('error.generic', { code: '' })));
   }
