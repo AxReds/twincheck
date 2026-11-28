@@ -127,10 +127,63 @@ Metadata and Review items share a live population summary from the same canonica
 rows as their lists. Queue items satisfy `total = pending + decided`; several reasons can
 refer to one file. Current files satisfy `current = reliable + review_files + other`:
 `reliable` counts dated files outside the review queue, `review_files` counts distinct files
-with review items, and `other` is the remainder. Latest-analysis counts describe the selected
-folder at analysis time; current counts cover all assigned folders and exclude missing or
+with review items, and `other` is the remainder. All displayed analysed/unreadable/reliable counts cover the same current assigned folders and exclude missing or
 moved-duplicate files. Unreadable analysis files can also have review items, so that diagnostic
 count is not an additional disjoint category. No stored decisions are changed.
+
+## Home dashboard (rc.14)
+
+`GET /api/dashboard` is authenticated. It aggregates the current index and existing
+job/manifest records, plus bounded system/volume metrics, without traversing the library
+or reading media bytes. The UI refreshes no more often than every 30 seconds, pauses when
+hidden and aborts reads on navigation. Base users are owner- and current-path-scoped;
+administrative results explicitly use all libraries. Duplicates and Metadata links carry
+`scope=all`, and preview links select planned rows. Camera make/model are read from the
+already-stored metadata JSON, so no camera column or schema migration is needed.
+Preview readiness uses an indexed-input fingerprint; opening or executing the plan still
+performs the full authoritative disk check. Saved rc.13 previews must be recomputed once.
+
+## Reset analysis data (admin only)
+
+Before using this destructive **database-record** operation, stop the container and back
+up the state folder (including the encrypted vault and SQLite files) and the operational
+MariaDB database if used. Preserve the master key separately. Restart, then:
+
+1. In **Settings → Database → Maintenance → Reset analysis data**, select **All users**
+   or one user. Test one user's scope first. Optional History & Undo, Diagnostics and
+   Security Log checkboxes are OFF by default.
+2. **Preview reset** shows exact counts, what is kept and **Download export first**,
+   linking to Export & Migration. Download an encrypted export before confirmation.
+   If any record changes, the preview must be recreated.
+3. Type `RESET` and enter the fixed admin account's current password. The reset runs
+   exclusively as a background job with progress. Running or queued jobs anywhere
+   refuse preview/confirmation; other job submissions are blocked until it finishes.
+   Reset jobs cannot be resumed through generic job controls: use the wizard again.
+
+Always removed in the selected scope: the file index and hashes, duplicate groups,
+metadata analysis/review decisions, plan items (including Organize previews) and old
+jobs/checkpoints. Paused/interrupted selected jobs are invalidated too, because their
+checkpoints no longer have an index to resume against. Cross-user duplicate groups are
+invalidated when one participant's index is reset. Other users' private records remain.
+Dashboard statistics are recomputed from these records, not a separate cache.
+
+Always kept: users/passwords/roles/groups, assigned source/destination folders, all settings
+(including excluded names), user language/theme/table-row/dismissed-hint preferences,
+database configuration and the encrypted vault. No file under `/data` is opened, moved,
+rewritten or deleted. Only a later **Analyze library** reads the files to rebuild results.
+
+History & Undo keeps manifests, metadata before/after records and move journals unless
+explicitly selected. Retained undo records use their recorded paths without obsolete index
+references. Selecting History & Undo permanently removes TwinCheck's ability to undo those
+old operations; files stay where they are. Diagnostics clears selected operational logs.
+Security Log clears selected users' audit entries (or all entries for All users).
+An `ANALYSIS_RESET` Security Log event always records actor, time, scope, options and deleted
+counts; after an all-user Security Log clear it is the first retained event.
+
+To recover records, use the encrypted export with **Export & Migration → Import** into
+an empty database and switch back after verification, or restore the stopped instance's
+state/database backup. Reset/export/import do not undo file-system moves.
+Both SQLite and MariaDB use the same transactional deletion procedure and schema 6.
 
 ## Concurrent job submission
 
@@ -152,8 +205,8 @@ pending, never decided. Explicit Save/Accept/Keep can stay on the item or use th
 next action. Newly confirmed re-checks store the explicit accepted/stored choice in decision JSON;
 older genuine choices are never inferred or rewritten.
 
-Metadata labels two different populations: latest selected-folder analysed files and current
-all-assigned-folders review items/distinct files. Missing and moved-duplicate files do not appear
+Metadata labels current analysed files and review items/distinct files in the same
+all-assigned-folders scope. Missing and moved-duplicate files do not appear
 in current review totals. Multiple review reasons are labelled as items, not files.
 The full organizing-date help is kept only in the item panel.
 

@@ -4,6 +4,7 @@ import { t, fmt } from '../i18n.js';
 import { get, post } from '../api.js';
 import { jobList, jobCard, sourceSelect, folderBrowser, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls } from '../components.js';
 import { reviewCounts, list as reviewQueue } from './review.js';
+import { renderDashboard, analysisNotice as missingAnalysisNotice } from '../dashboard.js';
 
 function page(main, titleKey, introKey, ...body) {
   const guide = body[0]?.classList?.contains('step-guide') ? body.shift() : null;
@@ -44,8 +45,7 @@ async function analysisState(sourceId = '') {
 }
 
 function analysisNotice(status, current = false) {
-  if (status.empty) return h('div', { class: 'notice warn' }, t('analysis.reason.' + (status.reason || 'never_analyzed')), ' ',
-    h('a', { class: 'btn', href: '#/analyze' }, t('scan.analyze_library')));
+  if (status.empty) return missingAnalysisNotice(status);
   if (status.stale) return h('div', { class: 'notice warn' },
     status.reason === 'files_changed' ? t('analysis.changed_since', { date: fmt.date(status.analyzed_at) }) + ' ' : '',
     status.changes && Object.values(status.changes).some(Boolean) ? t('analysis.changes', status.changes) : t('analysis.stale'),
@@ -64,33 +64,11 @@ function openPlanWhenReady(id) {
 
 // --- home -------------------------------------------------------------------------------------
 export async function home(main, state) {
-  const steps = [['#/analyze', 'nav.scan', 'home.step_scan'], ['#/duplicates', 'nav.duplicates', 'home.step_duplicates'],
-    ['#/metadata', 'nav.metadata', 'home.step_metadata'],
-    ['#/organize', 'nav.organize', 'home.step_organize'], ['#/report', 'nav.report', 'home.step_report']];
-  const summary = h('div', { class: 'cards' });
-  page(main, 'home.title', 'home.intro',
-    h('ol', { class: 'flow' }, steps.map(([href, k, d]) => h('li', {}, h('a', { href }, t(k)), h('p', {}, t(d))))),
-    h('h2', {}, t('home.summary')), summary, h('h2', {}, t('home.open_jobs')));
   if (state.boot.db?.connected === false) {
-    mount(summary, databaseNotice(state));
+    page(main, 'home.title', 'home.intro', databaseNotice(state));
     return;
   }
-  try {
-    const status = await analysisState();
-    if (!status.exists || status.empty) {
-      mount(summary, h('p', { class: 'notice' }, t('analysis.no_results')), analysisNotice(status));
-    } else {
-      const r = await get('/api/report');
-      const total = r.files.reduce((a, x) => a + x.n, 0);
-      const bytes = r.files.reduce((a, x) => a + x.bytes, 0);
-      const pending = r.review_counts?.pending ?? r.review.filter((x) => ['pending', 'skipped', 'needs_recheck'].includes(x.status)).reduce((n, x) => n + x.n, 0);
-      mount(summary, card('home.files', t('home.files_value', { count: total, size: fmt.bytes(bytes) })),
-        card('home.duplicates', t('home.duplicates_value', { count: r.duplicates.groups, size: fmt.bytes(r.duplicates.recoverable) })),
-        card('home.review_pending', fmt.number(pending)), card('home.missing', fmt.number(r.missing)));
-    }
-  } catch (e) { mount(summary, h('p', { class: 'notice warn' }, e.message)); }
-  const jl = jobList(main, 'status=open&limit=20');
-  return { destroy: jl.stop };
+  return renderDashboard(main, state, noSources);
 }
 
 function card(k, v) { return h('div', { class: 'card' }, h('div', { class: 'card-label' }, t(k)), h('div', { class: 'card-value' }, v)); }
@@ -133,8 +111,14 @@ export async function scan(main, state) {
   updateSelection();
   const flowStatus = await analysisState(selectedSource()?.id || '');
   let analyzeButton = null;
+  const allLibraries = state.perms.see_all_sources && new URLSearchParams(location.hash.split('?')[1] || '').get('scope') === 'all'
+    ? await get('/api/dashboard') : null;
   page(main, 'scan.title', 'scan.intro',
     stepGuide(1, flowStatus), flowStatus.exists ? analysisNotice(flowStatus, true) : null,
+    allLibraries ? h('section', { class: 'notice' }, h('strong', {}, t('dashboard.all_libraries')), h('p', {},
+      t('dashboard.files'), ': ', fmt.number(allLibraries.files.total), ' · ', t('dashboard.media', allLibraries.files)),
+      table(['dashboard.library', 'admin.col_user', 'dashboard.indexed_size'], allLibraries.libraries.map((library) =>
+        h('tr', {}, h('td', {}, library.label), h('td', {}, library.owner), h('td', {}, fmt.bytes(library.indexed_bytes)))))) : null,
     sources.length ? field('scan.source', select) : noSources(state),
     browser, h('p', {}, t('scan.adhoc_selected'), ' ', adhocLabel), noSelection,
     h('div', { class: 'actions' },
@@ -161,18 +145,33 @@ export async function duplicates(main, state) {
   let offset = 0;
   const list = h('div', {});
   const summary = h('p', { class: 'summary' });
-  const scopeSel = state.perms.global_dedupe ? h('select', {}, h('option', { value: 'user' }, t('dup.scope_user')), h('option', { value: 'global' }, t('dup.scope_global'))) : null;
+  const scopeSel = state.perms.see_all_sources ? h('select', {}, h('option', { value: 'user' }, t('dup.scope_user')),
+    h('option', { value: 'all' }, t('dashboard.all_libraries')),
+    state.perms.global_dedupe ? h('option', { value: 'global' }, t('dup.scope_global')) : null) : null;
   const scope = () => (scopeSel ? scopeSel.value : 'user');
   if (scopeSel) scopeSel.value = filters.get('scope');
-  const flowStatus = await analysisState();
-  const pagination = tablePaging(state.user.id, 'duplicates', (o) => { offset = o; load(); });
+  const storedStatus = await get('/api/analysis/status?scope=' + scope());
+  const flowStatus = scope() === 'user' ? { ...await analysisState(), no_sources: storedStatus.no_sources } : storedStatus;
+  const notice = h('div', {});
+  const scopeHint = h('p', { class: 'hint scope-hint' });
+  const emptyHint = h('p', { class: 'hint' }, t('dashboard.no_duplicates'));
+  const previewButton = button('dup.plan', (event) => startJob('/api/duplicates/plan', { scope: scope() },
+    openPlanWhenReady, event.currentTarget), 'primary');
+  const csvLink = h('a', { class: 'btn', download: '' }, t('dup.export_csv'));
+  const actions = h('div', { class: 'actions' }, previewButton, csvLink);
+  const pagination = tablePaging(state.user.id, 'duplicates', (o) => { offset = o; refresh(); });
   const load = async () => {
-    if (!flowStatus.exists || flowStatus.empty) {
-      summary.hidden = true;
-      mount(list, h('p', { class: 'notice' }, t('analysis.no_results')));
-      return;
-    }
     const d = await get(`/api/duplicates?scope=${scope()}&offset=${offset}&limit=${pagination.query()}`);
+    const status = d.analysis_status || flowStatus;
+    mount(notice, status.no_sources || status.own_no_sources ? noSources(state) : analysisNotice(scope() === 'user' ? { ...status, ...flowStatus } : status));
+    scopeHint.textContent = t('dashboard.scope_' + scope());
+    csvLink.href = '/api/duplicates.csv?scope=' + scope();
+    actions.hidden = status.empty || status.no_sources;
+    mount(actions, actions.hidden ? null : [previewButton, csvLink]);
+    previewButton.disabled = !d.total || (scope() === 'all' && !state.perms.global_dedupe);
+    emptyHint.hidden = Boolean(d.total) || status.empty || status.no_sources;
+    summary.hidden = status.empty || status.no_sources;
+    if (status.empty || status.no_sources) { mount(list); return; }
     if (!await pagination.check(d.total, d.groups.length)) return;
     summary.textContent = t('dup.summary', { count: d.total, size: fmt.bytes(d.recoverable) });
     mount(list, d.groups.length && !flowStatus.empty ? d.groups.map((g) => group(g)) : h('p', { class: 'muted' }, t('dup.none')),
@@ -188,7 +187,7 @@ export async function duplicates(main, state) {
       ' · ', t('dup.keeper_rule.' + g.keeper_rule)),
     h('ul', {}, g.members.map((m) => {
       const r = h('input', { type: 'radio', name: 'keep' + g.id, checked: m.id === g.keeper_file_id, 'aria-label': t('dup.keep') });
-      r.addEventListener('change', async () => { try { await post(`/api/duplicates/${g.id}/keeper`, { file_id: m.id }); load(); } catch (e) { toast(e.message, 'error'); } });
+      r.addEventListener('change', async () => { try { await post(`/api/duplicates/${g.id}/keeper`, { file_id: m.id }); refresh(); } catch (e) { toast(e.message, 'error'); } });
       const exif = h(g.keeper_rule.startsWith('capture_date_') ? 'strong' : 'span', { class: 'dup-date-exif' },
         t('dup.exif_date', { date: m.exif_date ? fmt.exifDate(m.exif_date, m.exif_offset) : t('dup.unknown_date') }));
       const filesystem = h(g.keeper_rule.startsWith('mtime') ? 'strong' : 'span', { class: 'dup-date-filesystem', title: fmt.dateTooltip(m.filesystem_date) },
@@ -197,16 +196,13 @@ export async function duplicates(main, state) {
         h('code', {}, m.path || t('dup.other_user')), m.owner ? h('span', { class: 'muted' }, ' · ' + m.owner) : null,
         ' · ', exif, ' · ', filesystem));
     })));
-  if (scopeSel) scopeSel.addEventListener('change', () => { filters.save({ scope: scope() }); offset = 0; load(); });
+  const refresh = () => load().catch((error) => { if (error.name !== 'AbortError') toast(error.message, 'error'); });
+  if (scopeSel) scopeSel.addEventListener('change', () => { filters.save({ scope: scope() }); offset = 0; refresh(); });
   page(main, 'dup.title', 'dup.intro',
-    stepGuide(2, flowStatus), analysisNotice(flowStatus),
+    stepGuide(2, flowStatus), notice,
     h('div', { class: 'filters' }, scopeSel ? field('dup.scope', scopeSel) : null,
-      button('logs.clear', () => { if (scopeSel) scopeSel.value = 'user'; filters.save({ scope: 'user' }); offset = 0; load(); })),
-    flowStatus.empty ? null : h('div', { class: 'actions' },
-      button('dup.plan', (event) => startJob(
-        scope() === 'global' ? '/api/admin/global-dedupe/plan' : '/api/duplicates/plan',
-        {}, openPlanWhenReady, event.currentTarget), 'primary'),
-      h('a', { class: 'btn', href: '/api/duplicates.csv?scope=' + scope(), download: '' }, t('dup.export_csv'))),
+      button('logs.clear', () => { if (scopeSel) scopeSel.value = 'user'; filters.save({ scope: 'user' }); offset = 0; refresh(); })),
+    scopeHint, actions, emptyHint,
     h('p', { class: 'hint' }, t('dup.rule')), summary, list);
   await load();
   main.appendChild(h('a', { class: 'small history-link', href: '#/jobs' }, t('analysis.history')));
@@ -222,11 +218,15 @@ function metadataResult(data) {
 }
 
 export async function metadata(main, state, [view] = []) {
-  const flowStatus = await analysisState();
-  const data = await get('/api/metadata/results');
+  const query = new URLSearchParams(location.hash.split('?')[1] || '');
+  const scope = state.perms.see_all_sources && query.get('scope') === 'all' ? 'all' : 'user';
+  const storedStatus = await get('/api/analysis/status?scope=' + scope);
+  const flowStatus = scope === 'user' ? { ...await analysisState(), no_sources: storedStatus.no_sources } : storedStatus;
+  const data = await get('/api/metadata/results?scope=' + scope);
   const queue = h('section', { class: 'review-queue' });
   page(main, 'meta.title', 'meta.intro',
-    stepGuide(2, flowStatus), analysisNotice(flowStatus),
+    stepGuide(2, flowStatus), flowStatus.no_sources || flowStatus.own_no_sources ? noSources(state) : analysisNotice(flowStatus),
+    scope === 'all' ? h('p', { class: 'dashboard-scope' }, t('dashboard.all_libraries')) : null,
     flowStatus.exists ? metadataResult(data) : null,
     queue,
     flowStatus.exists && data.summary?.fills > 0 ? h('div', { class: 'automatic-fills' },
@@ -239,8 +239,7 @@ export async function metadata(main, state, [view] = []) {
     flowStatus.exists && !flowStatus.empty && data.review_write_pending > 0 ? h('div', { class: 'actions' }, button('review.write_plan',
       (event) => startJob('/api/review/plan', {}, openPlanWhenReady, event.currentTarget), 'primary')) : null,
     h('a', { class: 'small history-link', href: '#/jobs' }, t('analysis.history')));
-  if (flowStatus.exists && !flowStatus.empty) await reviewQueue(queue, state, { embedded: true });
-  else mount(queue, h('p', { class: 'notice' }, t('analysis.no_results')));
+  if (flowStatus.exists && !flowStatus.empty && !flowStatus.no_sources) await reviewQueue(queue, state, { embedded: true, scope, flowStatus });
 }
 
 // --- organise ---------------------------------------------------------------------------------
@@ -251,7 +250,7 @@ export async function organize(main, state) {
   const updatePreview = dataView(previewBox);
   const loadPreview = async () => {
     if (!flowStatus.exists || flowStatus.empty) {
-      mount(previewBox, h('p', { class: 'notice' }, t('analysis.no_results')));
+      mount(previewBox);
       return;
     }
     const data = await get('/api/organize/preview?source_id=' + encodeURIComponent(select.value));
@@ -267,7 +266,7 @@ export async function organize(main, state) {
   };
   select.addEventListener('change', loadPreview);
   page(main, 'org.title', 'org.intro',
-    stepGuide(3, flowStatus), analysisNotice(flowStatus),
+    stepGuide(3, flowStatus), sources.length ? analysisNotice(flowStatus) : null,
     previewBox,
     h('ul', { class: 'rules' }, ['org.rule_structure', 'org.rule_no_date', 'org.rule_no_rename', 'org.rule_companions', 'org.rule_mtime', 'org.rule_volumes']
       .map((k) => h('li', {}, t(k)))),
@@ -295,6 +294,9 @@ export async function plan(main, state, [id]) {
   filter.value = status;
   filter.addEventListener('change', () => { status = filter.value; pageFilters().save({ status }); offset = 0; load(); });
   const filterField = field('plan.filter', filter);
+  const filtersBox = h('div', { class: 'filters' }, filterField,
+    button('logs.clear', () => { filter.value = ''; filter.dispatchEvent(new Event('change')); }));
+  const executionHeading = h('h2', {}, t('plan.execution'));
   const load = async () => {
     const d = await get(`/api/plans/${id}?offset=${offset}&limit=100${status ? '&status=' + status : ''}`);
     section = { review_plan: '#/metadata', metadata_analyze: '#/metadata', analyze_library: '#/metadata', dedupe_plan: '#/duplicates',
@@ -304,6 +306,13 @@ export async function plan(main, state, [id]) {
     const counts = {};
     for (const s of d.summary) counts[s.status] = (counts[s.status] || 0) + s.n;
     const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    const emptyDuplicates = d.job.kind === 'dedupe_plan' && (d.unfiltered_total ?? total) === 0;
+    main.querySelector('h1').hidden = emptyDuplicates;
+    main.querySelector('.intro').hidden = emptyDuplicates;
+    filtersBox.hidden = emptyDuplicates;
+    executionHeading.hidden = emptyDuplicates;
+    applyBox.hidden = emptyDuplicates;
+    if (emptyDuplicates) { update(d, () => h('p', { class: 'notice empty-state' }, t('dashboard.no_duplicates'))); return; }
     if (!box.isConnected || refreshBlocked(box)) return;
     filterField.hidden = total === 0;
     update(d, () => {
@@ -343,9 +352,7 @@ export async function plan(main, state, [id]) {
       stopApply = jobList(applyBox, 'kind=' + d.job.apply_kind + '&limit=3').stop;
     } catch (e) { toast(e.message, 'error'); }
   };
-  page(main, 'plan.title', 'plan.intro', back, h('div', { class: 'filters' }, filterField,
-    button('logs.clear', () => { filter.value = ''; filter.dispatchEvent(new Event('change')); })), box,
-    h('h2', {}, t('plan.execution')), applyBox);
+  page(main, 'plan.title', 'plan.intro', back, filtersBox, box, executionHeading, applyBox);
   await load();
   const stop = poll(load, 4000, box);
   return { section, destroy: () => { stop(); if (stopApply) stopApply(); } };
@@ -387,7 +394,8 @@ export async function report(main) {
 export async function jobs(main, state) {
   const query = new URLSearchParams(location.hash.split('?')[1] || '');
   const kind = query.get('kind') || '';
-  const sel = h('select', {}, ['open', 'all', 'completed', 'failed', 'cancelled'].map((s) => h('option', { value: s }, t('job.filter.' + s))));
+  const sel = h('select', {}, ['open', 'all', 'running', 'queued', 'paused', 'completed', 'failed', 'cancelled'].map((s) =>
+    h('option', { value: s }, t(['running', 'queued', 'paused'].includes(s) ? 'job.status.' + s : 'job.filter.' + s))));
   const box = h('div', {});
   const pagingBox = h('div', {});
   const update = dataView(box);

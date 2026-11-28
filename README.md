@@ -33,8 +33,9 @@ overwritten, every write is previewed and needs your click, and everything can b
   migration (SQLite ↔ MariaDB, across versions) with verification.
 * **Security**: encrypted vault for all access data (AES-256-GCM), scrypt password hashes, non-root
   read-only container without capabilities, network allow-list, login throttling, CSRF protection.
-* **Live system header**: host, OS, CPU, memory (cgroup aware), disks, volumes of every source and
-  destination, uptime, database, jobs.
+* **Home dashboard**: scoped library, duplicate, metadata and preview counts, jobs, storage,
+  year/type charts, recent operations and cameras; administrator-only users and system cards.
+  The compact header keeps the version, running jobs, theme and user menu.
 * **10 languages** with RTL support; add one by dropping a JSON file.
 
 ## Roadmap
@@ -119,7 +120,7 @@ On a server with **Portainer** you do not need the source code: use the publishe
    Filter All / To review / Decided, then filter by reason.
    Preview automatic completions only when fills exist, then confirm to write (original values
    are saved first). Zero fills is explained and does not mean there are no files to review.
-   The latest selected-folder analysis counts files; the review queue spans all assigned folders
+   Every summary counter uses the same current accessible folders as the review queue
    and explains item counts versus distinct current-file counts in the tooltip. Missing files and superseded
    metadata queue rows are excluded without deleting their history.
 7. **Review within Metadata** - for each file: media on one side, every field on the other; save, skip, leave as it
@@ -218,6 +219,28 @@ confirmation; Save previews Added/Removed/Edited names and asks for confirmation
 Changes apply from the next analysis and never touch files. Existing pattern values keep
 their meaning, descriptions are stored in the vault, and no migration is needed.
 This setting has no server/environment override. Internal `.twincheck-*` names always stay excluded.
+
+### Upgrade to 1.0.1-rc.14
+
+From rc.13, schema remains 6: **no migration** and no `DB_MIGRATED` for a current database.
+Deploy only `ghcr.io/axreds/twincheck:1.0.1-rc.14` after publication. Existing decisions
+are unchanged. Recompute saved rc.13 Organize previews once to add the cheap indexed-input
+fingerprint; disk identity is still rechecked before confirmation and execution.
+
+Home is a dashboard with one authenticated aggregate request and visible-only refreshes
+at most every 30 seconds. Ordinary users see only their libraries, jobs and operations;
+administrators see labelled **All libraries** results. Dashboard links carry the matching
+scope/filter. **All libraries** duplicates sum within-user groups across assigned folders;
+**Global** compares different users and requires its own completed global analysis.
+Without a source, the user's assignment guidance remains visible, even when an administrator
+can read all-library results. Missing/legacy analysis uses one **Analysis needed** notice.
+Empty duplicate previews cannot execute. Metadata file subsets share the current analysed
+population; queue reasons are explicitly counted as items.
+
+Settings → Database separates **Connection** and admin-only **Maintenance**.
+The confirmed, password-protected analysis reset affects database records, never library
+files or account/settings/preferences. Export first and back up state before using it:
+see [the reset procedure](app/README.md#reset-analysis-data-admin-only).
 
 The version is shown below the logo with a build-date tooltip. Diagnostics and Security Log
 are in the user menu; administrative Settings opens General. Filters stay in the page URL

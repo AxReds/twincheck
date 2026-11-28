@@ -54,6 +54,68 @@ export async function runLiveRegressions(page) {
   return { previewRefreshes: refreshes, nativeSelectPreserved: true, reloads: 30, responseMilliseconds: timings, urlFilters: true };
 }
 
+export async function runRc14Regressions(page) {
+  const base = new URL(page.url()).origin;
+  const assert = (value, message) => { if (!value) throw new Error(message); };
+  const pending = new Set();
+  let maximum = 0, requests = 0;
+  const request = (req) => {
+    if (new URL(req.url()).pathname === '/api/dashboard') {
+      pending.add(req); maximum = Math.max(maximum, pending.size); requests++;
+    }
+  };
+  const finished = (req) => pending.delete(req);
+  page.on('request', request); page.on('requestfinished', finished); page.on('requestfailed', finished);
+  try {
+    await page.goto(base + '/#/home');
+    await page.locator('.dashboard-kpi').first().waitFor();
+    assert(await page.locator('.dashboard-kpi').count() === 4, 'Home KPIs missing');
+    const data = await page.evaluate(async () => (await fetch('/api/dashboard')).json());
+    const dup = await page.evaluate(async () => (await fetch('/api/duplicates?scope=all')).json());
+    assert(data.duplicates.groups === dup.total && data.duplicates.recoverable === dup.recoverable, 'Home and Duplicates disagree');
+    await page.locator('.dashboard-kpi.red a').click();
+    await page.waitForFunction(() => document.querySelector('.filters select')?.value === 'all');
+    await page.goto(base + '/#/home');
+    await page.locator('.dashboard-kpi').first().waitFor();
+    const before = requests;
+    await page.waitForTimeout(31000);
+    assert(requests === before + 1, 'Home refresh is not one request per 30 seconds');
+    for (let n = 0; n < 30; n++) {
+      await page.locator('.mainnav a[href="#/jobs"]').click();
+      await page.locator('.mainnav a[href="#/home"]').click();
+      await page.locator('.dashboard-kpi').first().waitFor();
+    }
+    await page.goto(base + '/#/jobs');
+    await page.waitForTimeout(200);
+    const stopped = requests;
+    await page.waitForTimeout(31000);
+    assert(requests === stopped && pending.size === 0, 'Home requests survive navigation');
+    assert(maximum <= 1, 'Dashboard requests pile up');
+    await page.goto(base + '/#/admin/database');
+    await page.getByRole('tab', { name: 'Maintenance', exact: true }).click();
+    await page.locator('.reset-wizard select').waitFor();
+    assert(await page.locator('.reset-wizard input[type="checkbox"]:checked').count() === 0, 'reset options start ON');
+    await page.locator('.reset-wizard select').selectOption({ label: 'pippo' });
+    await page.getByRole('button', { name: 'Preview reset', exact: true }).click();
+    await page.locator('.reset-wizard tbody').waitFor();
+    assert(await page.locator('.reset-wizard a').getAttribute('href') === '#/admin/transfer', 'reset export link missing');
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+    const run = page.locator('.reset-wizard .danger');
+    assert(await run.isDisabled(), 'reset is enabled without typed confirmation/password');
+    await page.locator('.reset-wizard input[type="text"]').fill('RESET');
+    assert(await run.isDisabled(), 'reset is enabled without password');
+    // Do not execute: backend tests own the synthetic destructive-reset fixtures.
+    for (const path of ['/health', '/']) {
+      const start = Date.now();
+      const response = await page.request.get(base + path, { timeout: 2000 });
+      assert(response.status() === 200 && Date.now() - start < 2000, 'health/home slow after dashboard navigations');
+    }
+    return { dashboardNavigations: 30, dashboardMaxInFlight: maximum, dashboardPollingStopped: true, maintenancePreview: true };
+  } finally {
+    page.off('request', request); page.off('requestfinished', finished); page.off('requestfailed', finished);
+  }
+}
+
 export async function runRc13Regressions(page) {
   const base = new URL(page.url()).origin;
   const assert = (value, message) => { if (!value) throw new Error(message); };
@@ -181,6 +243,9 @@ export async function runRc13Regressions(page) {
     await page.locator('.modal button').filter({ hasText: /^Cancel$/ }).click();
     assert(calls.filter((url) => url.pathname === '/api/admin/settings').length === writes, 'cancelled save writes exclusions');
     await page.goto(base + '/#/home');
+    await page.locator('main .how-it-works').waitFor();
+    assert(!await page.locator('main .flow').isVisible(), 'how-it-works should start collapsed with results');
+    await page.locator('main .how-it-works summary').click();
     await page.locator('main .flow').waitFor();
     const banner = page.locator('.security-banner');
     if (await banner.count()) {

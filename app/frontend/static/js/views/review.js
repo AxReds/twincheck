@@ -27,7 +27,8 @@ export async function list(main, state, options = {}) {
   status.value = filters.get('status');
   kind.value = filters.get('kind');
   const box = h('div', {});
-  const flowStatus = await get('/api/library/status');
+  const scopeQuery = options.scope === 'all' ? '&scope=all' : '';
+  const flowStatus = options.flowStatus || await get('/api/library/status');
   const notice = flowStatus.exists
     ? (flowStatus.stale ? h('p', { class: 'notice warn' }, t('analysis.stale'), ' ',
       h('a', { href: '#/analyze' }, t('analysis.update'))) : null)
@@ -36,7 +37,7 @@ export async function list(main, state, options = {}) {
   const counts = h('p', { class: 'summary' });
   const population = h('div', {});
   const start = h('a', { class: 'btn primary start-review', hidden: true }, t('meta.start_review'));
-  const pagination = tablePaging(state.user.id, 'review', (o) => { offset = o; load(); });
+  const pagination = tablePaging(state.user.id, 'review', (o) => { offset = o; refresh(); });
   const load = async () => {
     if (!flowStatus.exists || flowStatus.empty) {
       counts.hidden = true;
@@ -45,10 +46,11 @@ export async function list(main, state, options = {}) {
     }
     const q = new URLSearchParams({ status: status.value, offset, limit: pagination.query() });
     if (kind.value) q.set('kind', kind.value);
+    if (options.scope === 'all') q.set('scope', 'all');
     const d = await get('/api/review?' + q);
     if (!await pagination.check(d.total, d.items.length)) return;
     counts.textContent = reviewCounts(d.review_counts);
-    const first = await get('/api/review?status=pending&limit=10' + (kind.value ? '&kind=' + encodeURIComponent(kind.value) : ''));
+    const first = await get('/api/review?status=pending&limit=10' + scopeQuery + (kind.value ? '&kind=' + encodeURIComponent(kind.value) : ''));
     start.hidden = !first.items.length;
     if (first.items.length) start.href = '#/metadata/review/' + first.items[0].id;
     if (!options.embedded) mount(population, analysisSummary(d.population));
@@ -65,7 +67,8 @@ export async function list(main, state, options = {}) {
         h('td', {}, h('a', { class: 'btn small', href: '#/metadata/review/' + r.id }, t('review.open')))))) : h('p', { class: 'muted' }, t('review.empty')),
     pagination.render(d.total, offset));
   };
-  const changeFilters = () => { filters.save({ status: status.value, kind: kind.value }); offset = 0; load(); };
+  const refresh = () => load().catch((error) => { if (error.name !== 'AbortError') toast(error.message, 'error'); });
+  const changeFilters = () => { filters.save({ status: status.value, kind: kind.value }); offset = 0; refresh(); };
   status.addEventListener('change', changeFilters);
   kind.addEventListener('change', changeFilters);
   mount(main, options.embedded ? null : [

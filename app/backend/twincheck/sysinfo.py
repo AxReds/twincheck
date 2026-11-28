@@ -164,6 +164,10 @@ def volume(path: str, warn: float, crit: float, table=None) -> dict:
         out.update(total=du["total"], used=du["used"], free=du["free"], used_pct=du["used_pct"], free_pct=du["free_pct"])
     else:
         out.update(total=None, used=None, free=None, used_pct=None, free_pct=None)
+    try:
+        out["device"] = os.stat(path).st_dev
+    except OSError:
+        out["device"] = None
     out["level"] = level(out["free_pct"], warn, crit)
     return out
 

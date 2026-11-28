@@ -107,6 +107,26 @@ Parameters that exist only inside the image and are set by the Dockerfile (`DATA
 
 ## Upgrading to 1.0.1-rc.13
 
+### Candidate rc.14
+
+Deploy `ghcr.io/axreds/twincheck:1.0.1-rc.14` after publication, or the moving `rc` alias.
+Only the exact candidate and `rc` image aliases move; stable aliases remain unchanged.
+From rc.13 there is **no schema migration**: version 6 remains current, with no
+`DB_MIGRATED`. Recompute old Organize previews once for the additional indexed-input
+fingerprint; existing decisions and file safety checks remain intact.
+
+The technical header panels move to Home's Libraries and administrator-only System
+cards. Home adds one scoped dashboard API, offline inline-SVG charts and 30-second
+visible-only polling. Missing analysis and missing-source notices are consistent.
+Metadata populations and duplicate dashboard links use the same scopes as their targets.
+
+Database **Maintenance** is fixed-admin-only. Back up `/state` and MariaDB before testing
+analysis reset, and export operational records first. Start with one user's reset.
+It never opens or changes `/data`, and keeps vault/accounts/settings/preferences.
+Optional History & Undo clearing removes undo records permanently, not the files.
+See [the procedure and recovery options](../app/README.md#reset-analysis-data-admin-only).
+No environment parameter, dependency, outbound call or container hardening change is added.
+
 Stop the container and back up `/state` and the operational MariaDB database if used.
 Deploy the exact candidate image `ghcr.io/axreds/twincheck:1.0.1-rc.13` (or the moving `rc`
 alias) after publication. From rc.12 no schema migration is needed: schema remains 6 and there is no
@@ -119,7 +139,7 @@ Schema 6 returns only historical skip-only records to Pending, preserving their 
 and timestamp. Chosen dates, Leave as it is and accepted/kept re-check decisions are unchanged.
 Postpone blocks Organize at preview and confirmation. A shared review
 status and canonical old links keep badges, filters and counts stable across Analyze library.
-Metadata distinguishes latest-run files from current all-folders review items/distinct files.
+Metadata in rc.14 uses one current all-folders file population and labels review reasons as items.
 
 The offline UI uses numeric 24-hour dates everywhere, with browser-local offsets on hover for
 instants; capture wall-clock dates are not shifted. It adds stay/next review actions, a Decision

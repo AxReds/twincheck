@@ -20,7 +20,7 @@ const fixtureUsers = {
 const user = { id: 'test-admin', username: 'admin', role: 'admin', lang: 'en', sources: [], groups: [], fixed: true, active: true,
   theme: interactive ? (localStorage.getItem('fixture_theme') || 'auto') : (fixtureTheme || 'auto'),
   ...(interactive ? fixtureUsers[localStorage.getItem('fixture_user')] : {}) };
-const permissions = { manage_users: true, see_all_sources: true };
+const permissions = { manage_users: true, see_all_sources: true, global_dedupe: true, reset_analysis: true };
 const requests = [];
 let browsePath = 'test-folder';
 let browseTree = null;
@@ -115,6 +115,18 @@ window.fetch = async (url, opts = {}) => {
   else if (path === '/api/bootstrap') data = { authenticated, user: authenticated ? user : null, permissions, db: metrics.database,
     version: '1.0.1-rc.12', build_date: '2026-11-28' };
   else if (path === '/api/sysinfo') data = metrics;
+  else if (path === '/api/analysis/status') data = analysisStatus;
+  else if (path === '/api/dashboard') data = {
+    scope: user.role === 'user' ? 'user' : 'all', analysis_status: analysisStatus,
+    files: { total: 54, photos: 50, videos: 4 }, duplicates: { groups: duplicateGroups.length, recoverable: 12 },
+    metadata: { pending: 50, decided: 0, needs_recheck: 0 }, preview: savedPreviewFixture,
+    libraries: [], data_volume: metrics.volumes.data, jobs: { running: 1, completed_24h: 2 },
+    users: user.role === 'user' ? null : { total: 2, active: 2, disabled: 0, failed_24h: 1 },
+    system: user.role === 'user' ? null : metrics,
+    years: [{ year: '2001', media_kind: 'image', n: 50 }, { year: '2001', media_kind: 'video', n: 4 }],
+    undated: 0, types: [{ type: 'JPG', n: 50 }, { type: 'MP4/MOV', n: 4 }], cameras: [{ make: 'Synthetic', model: 'Camera', n: 50 }],
+    operations: operationsFixture.map((row) => ({ job_id: row.id, action: row.type, n: row.count, user: row.user, date: row.date })),
+  };
   else if (path === '/api/me/theme') {
     user.theme = JSON.parse(opts.body).theme;
     if (interactive) localStorage.setItem('fixture_theme', user.theme);
@@ -206,6 +218,10 @@ window.fetch = async (url, opts = {}) => {
     current: { type: 'sqlite', path: '/state/synthetic.sqlite3' }, status: { connected: true, schema_version: 6 },
     info: { last_update: '2026-11-24T20:00:00Z', db_id: 'synthetic', files: 2, open_jobs: 0 }, previous: [],
   };
+  else if (path === '/api/admin/db/reset/preview') data = {
+    options: JSON.parse(opts.body), counts: { files: 54, review_items: 50, jobs: 2, dup_groups: 1, plan_items: 3, security: 0 }, fingerprint: 'synthetic',
+  };
+  else if (path === '/api/admin/db/reset/confirm') data = { job_id: 1 };
   else if (path === '/api/admin/settings/exclusions/test') {
     const body = JSON.parse(opts.body);
     const code = body.exclude.some((pattern) => !pattern.trim()) ? 'exclusion_empty' :
@@ -265,7 +281,7 @@ const { t, fmt } = await import('../frontend/static/js/i18n.js');
 const sleep = () => new Promise((resolve) => setTimeout(resolve, 30));
 for (let i = 0; i < 100 && !document.querySelector('.user-btn, .auth-card'); i++) await sleep();
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
-const visible = (el) => getComputedStyle(el).display !== 'none';
+const visible = (el) => Boolean(el) && getComputedStyle(el).display !== 'none';
 const contrast = (el) => {
   const css = getComputedStyle(el);
   let background = css.backgroundColor;
@@ -316,29 +332,20 @@ await test('B1: menu dismisses, keeps ARIA in sync and survives shell rebuild', 
     await new Promise((resolve) => setTimeout(resolve, 80));
   }
 });
-await test('B2: metric boxes stay in one row with stable widths and ellipsis', async () => {
+await test('B2/P7: one compact running-jobs pill stays visible, bounded and aligned', async () => {
   const box = document.querySelector('.metrics');
   for (let i = 0; i < 100 && !box.children.length; i++) await sleep();
   assert(box.children.length > 0, 'metric refresh did not complete');
-  if (!visible(box)) {
-    assert(visible(document.querySelector('.metrics-toggle')), 'narrow screen has no metrics toggle');
-    return;
-  }
+  assert(visible(box), 'running jobs are hidden on a narrow screen');
   const chips = [...box.children];
   const brand = document.querySelector('.brand').getBoundingClientRect();
   const rect = box.getBoundingClientRect();
   assert(!visible(document.querySelector('.metrics-toggle')), 'compact toggle is visible on desktop');
   assert(Math.abs(rect.y + rect.height / 2 - brand.y - brand.height / 2) < 2, 'metrics left the reserved desktop header row');
-  const before = chips.map((el) => el.getBoundingClientRect());
-  chips.forEach((el) => {
-    const value = el.querySelector('.chip-value');
-    if (value) value.textContent = 'Very long changing metric value '.repeat(8);
-  });
-  const after = chips.map((el) => el.getBoundingClientRect());
-  assert(after.every((rect) => Math.abs(rect.y - after[0].y) < 1), 'metric boxes wrapped');
-  assert(after.every((rect, i) => Math.abs(rect.width - before[i].width) < 1), 'metric widths changed with values');
-  const value = chips[0].querySelector('.chip-value');
-  assert(getComputedStyle(value).textOverflow === 'ellipsis' && value.scrollWidth > value.clientWidth, 'long values are not ellipsized');
+  assert(chips.length === 1 && chips[0].classList.contains('jobs-pill'), 'technical metrics remain in the top bar');
+  assert(chips[0].getAttribute('href') === '#/jobs?status=running', 'pill has the wrong jobs filter');
+  assert(rect.left >= 0 && rect.right <= innerWidth, 'jobs pill leaves the viewport');
+  assert(!document.querySelector('.disk-panel,.metrics-toggle'), 'removed technical panel remains');
 });
 await test('B3: user control has reserved space even with long usernames', async () => {
   const btn = document.querySelector('.user-btn');
@@ -1160,7 +1167,7 @@ await test('B26: expired sessions stop polling and keep login typing/focus until
   for (let i = 0; i < 100 && !document.querySelector('input[autocomplete="username"]'); i++) await sleep();
   const form = document.querySelector('.auth-card form');
   assert(form, 'session expiry did not show login');
-  const pollCount = () => requests.filter((r) => r.url.startsWith('/api/jobs') || r.url === '/api/sysinfo').length;
+  const pollCount = () => requests.filter((r) => r.url.startsWith('/api/jobs') || r.url === '/api/sysinfo' || r.url === '/api/dashboard').length;
   const stopped = pollCount();
   const username = form.querySelector('input[type="text"]');
   const password = form.querySelector('input[type="password"]');
@@ -1197,7 +1204,7 @@ await test('B26: expired sessions stop polling and keep login typing/focus until
   await sleep();
   assert(document.querySelector('.topbar'), 'successful login did not restore the shell');
   const resumed = requests.slice(requests.findLastIndex((r) => r.url === '/api/bootstrap') + 1);
-  assert(resumed.some((r) => r.url === '/api/sysinfo') && resumed.some((r) => r.url.startsWith('/api/jobs')), 'polling did not resume after successful login');
+  assert(resumed.some((r) => r.url === '/api/sysinfo') && resumed.some((r) => r.url === '/api/dashboard'), 'polling did not resume after successful login');
   expireLate();
   const error = await lateResponse;
   await sleep();
@@ -1709,20 +1716,24 @@ await test('P3/P4: review dimensions and History wording are exact', async () =>
 });
 await test('P5: absent and legacy analysis never show fabricated zero or historical queue results', async () => {
   const previous = analysisStatus;
+  const previousSources = sourceData;
   try {
+    sourceData = { sources: [{ id: 'synthetic-source', label: 'Library', path_rel: 'lib' }], can_browse: true };
     for (const reason of ['never_analyzed', 'older_version']) {
       analysisStatus = { exists: false, empty: true, reason };
       for (const route of ['#/home', '#/duplicates', '#/metadata', '#/metadata/review', '#/organize']) {
         await go(route);
         const main = document.querySelector('main');
-        assert(main.innerText.includes(t('analysis.no_results')), 'no-results explanation missing on ' + route);
+        assert(main.innerText.includes(t('dashboard.analysis_needed')) && main.innerText.includes(t('analysis.reason.' + reason)),
+          'analysis-needed explanation missing on ' + route);
+        assert(main.querySelectorAll('.analysis-needed').length === 1, 'missing-analysis notice is duplicated on ' + route);
         assert(!main.innerText.includes(t('dup.none')) && !main.innerText.includes(t('dup.summary', { count: 0, size: fmt.bytes(0) })), 'fake zero result on ' + route);
         assert(!main.querySelector('.cards .card, .review-queue tbody, .start-review:not([hidden]), .automatic-fills'), 'historical analysis-dependent results remain on ' + route);
       }
     }
     await go('#/report');
     assert(!document.querySelector('main').innerText.includes(t('analysis.no_results')), 'History is incorrectly gated by analysis');
-  } finally { analysisStatus = previous; await go('#/home'); }
+  } finally { analysisStatus = previous; sourceData = previousSources; await go('#/home'); }
 });
 await test('P6/U49: immediate selectors are compact, clearable, URL-persistent and have no Apply', async () => {
   const previous = app.state.perms;
@@ -1891,6 +1902,86 @@ await test('U48: Edit rejects duplicate/empty/invalid patterns and Restore defau
 if (app.state.view?.destroy) app.state.view.destroy();
 if (app.state.stopMetrics) app.state.stopMetrics();
 }
+await test('U50/P7: scoped dashboard tiles, SVG text alternatives, responsive cards and menu bounds', async () => {
+  await go('#/home');
+  const tiles = [...document.querySelectorAll('.dashboard-kpi')];
+  assert(tiles.length === 4, 'dashboard must have four KPIs');
+  assert(tiles.every((tile) => tile.querySelector('.kpi-number') && tile.querySelector('svg') && tile.querySelector('a')),
+    'KPI number/icon/footer missing');
+  assert(document.querySelector('.dashboard-kpi.red a').getAttribute('href') === '#/duplicates?scope=all', 'Home duplicate link lost its all-library scope');
+  assert(document.querySelector('.dashboard-kpi.amber a').getAttribute('href') === '#/metadata?scope=all', 'Home metadata link lost its all-library scope');
+  assert(document.querySelectorAll('.dashboard svg[role="img"][aria-label]').length === 2 &&
+    document.querySelector('.dashboard details table') && document.querySelector('.chart-legend'), 'charts lack names or text alternatives');
+  assert(!document.querySelector('.how-it-works').open, 'how-it-works must collapse when data exists');
+  for (const card of document.querySelectorAll('.dashboard-kpi,.dashboard-card')) {
+    const rect = card.getBoundingClientRect();
+    assert(rect.left >= 0 && rect.right <= innerWidth, 'dashboard card leaves viewport');
+  }
+  document.querySelector('.user-btn').click();
+  assert(document.querySelector('.menu-panel').getBoundingClientRect().bottom <= document.querySelector('.mainnav').getBoundingClientRect().top,
+    'user menu covers navigation');
+  await go('#/jobs');
+  assert(!visible(document.querySelector('.menu-panel')), 'menu survives navigation');
+});
+await test('P9/P10: no-source notice is singular and an empty duplicate preview has no execution controls', async () => {
+  const saved = analysisStatus, kind = planKind, sources = sourceData;
+  try {
+    analysisStatus = { exists: false, empty: true, no_sources: true };
+    for (const route of ['#/home', '#/duplicates', '#/metadata', '#/organize']) {
+      await go(route);
+      assert(document.querySelector('main').innerText.includes(t('admin.no_sources')), 'no-source guidance absent: ' + route);
+      assert(!document.querySelector('.analysis-needed'), 'no-source guidance duplicated by analysis notice');
+      assert(!document.querySelector('main').innerText.includes(t('dup.none')), 'no-source is represented as no duplicates');
+    }
+    analysisStatus = saved;
+    planKind = 'dedupe_plan';
+    await go('#/plans/1');
+    const main = document.querySelector('main');
+    assert(main.innerText.includes(t('dashboard.no_duplicates')) && main.querySelector('.back-link').getAttribute('href') === '#/duplicates',
+      'old empty duplicate preview lacks its message/back link');
+    assert(!visible(main.querySelector('.filters')) && !main.innerText.includes(t('plan.execution')), 'empty preview exposes filters or Execution');
+    await go('#/duplicates');
+    assert(document.querySelector('.actions button').disabled, 'zero-group move preview is enabled');
+  } finally { analysisStatus = saved; planKind = kind; sourceData = sources; await go('#/home'); }
+});
+await test('P8/U51: database sub-tabs, reset options OFF, exact preview and typed/password confirmation', async () => {
+  await go('#/admin/database');
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  assert(tabs.length === 2 && tabs[0].textContent === t('reset.connection') && tabs[1].textContent === t('reset.maintenance'),
+    'database tabs missing');
+  assert(document.querySelector('.database-connection').innerText.includes(t('reset.last_schema_change')), 'schema timestamp still called Last update');
+  tabs[1].click(); await sleep(); await sleep();
+  assert([...document.querySelectorAll('.database-maintenance input[type="checkbox"]')].every((input) => !input.checked),
+    'reset options are not OFF');
+  assert(document.querySelector('.database-maintenance .notice.error').textContent === t('reset.history_warning'), 'undo warning missing');
+  document.querySelector('.reset-wizard button').click(); await sleep(); await sleep();
+  assert(document.querySelector('.reset-wizard tbody').textContent.includes('54') &&
+    document.querySelector('.reset-wizard a').getAttribute('href') === '#/admin/transfer', 'exact preview or export-first link missing');
+  [...document.querySelectorAll('.reset-wizard button')].find((button) => button.textContent === t('common.continue')).click();
+  const run = document.querySelector('.reset-wizard .danger');
+  assert(run.disabled, 'reset confirmation starts enabled');
+  const inputs = document.querySelectorAll('.reset-wizard input');
+  inputs[0].value = 'RESET'; inputs[0].dispatchEvent(new Event('input'));
+  assert(run.disabled, 'reset does not require a password');
+  inputs[1].value = 'synthetic'; inputs[1].dispatchEvent(new Event('input'));
+  assert(!run.disabled, 'valid typed/password confirmation remains disabled');
+  await go('#/home');
+});
+await test('P8: connection test outcomes lead clearly and never repeat absent Structure', async () => {
+  const { testResult } = await import('../frontend/static/js/views/setup.js');
+  for (const result of [
+    { type: 'sqlite', label: 'sqlite:/state/twincheck-2.sqlite3', reachable: true, database_missing: true, structure: 'absent' },
+    { type: 'mariadb', reachable: true, structure: 'absent' },
+    { type: 'mariadb', reachable: true, structure: 'present', schema_version: 6, app_schema_version: 6, files: 2 },
+    { type: 'mariadb', reachable: false, error: 'access_denied' },
+    { type: 'sqlite', reachable: true, structure: 'absent', database_missing: false },
+  ]) {
+    const node = testResult(result);
+    assert(node.textContent.startsWith(t(result.reachable ? 'reset.test_passed' : 'reset.test_failed')), 'test outcome is not first');
+    assert(result.structure !== 'absent' || !node.textContent.includes(t('db.structure.absent')), 'redundant absent Structure remains');
+    if (result.type === 'sqlite' && !result.database_missing) assert(node.textContent.includes(t('reset.test_empty_sqlite')), 'existing empty SQLite file is described as missing');
+  }
+});
 window.testResults = results;
 window.testsDone = true;
 </script>

@@ -7,6 +7,7 @@ import { testResult } from './setup.js';
 import { icon } from '../icons.js';
 import { securityActivity } from './tool.js';
 import { excludedNames } from '../exclusions.js';
+import { maintenancePanel } from '../maintenance.js';
 
 export function adminNav(state, active) {
   const items = [['settings', 'admin.settings', 'sliders-horizontal'], ['users', 'admin.users', 'users-round'], ['groups', 'admin.groups', 'users-round'], ['database', 'admin.database', 'database']];
@@ -259,7 +260,7 @@ export async function database(main, state) {
     try { lastTest = await post('/api/admin/db/test', body); lastBody = body; mount(result, testResult(lastTest), switchButton()); } catch (e) { toast(e.message, 'error'); }
   };
   const switchButton = () => (lastTest && lastTest.reachable && lastTest.compatible !== false && !lastTest.is_current
-    ? h('div', { class: 'actions' }, field('db.hash_mode', hashMode), button('db.switch', () => doSwitch(lastBody, lastTest), 'primary')) : null);
+    ? h('div', { class: 'actions' }, field('db.hash_mode', hashMode, 'reset.disk_check_hint'), button('db.switch', () => doSwitch(lastBody, lastTest), 'primary')) : null);
   const doSwitch = async (body, info, confirmMigration = false) => {
     const ok = await modal({ titleKey: 'db.switch_title', danger: false, confirmKey: 'db.switch',
       body: h('div', {}, h('ul', {}, ['db.switch_point_pause', 'db.switch_point_old_kept', 'db.switch_point_reconcile', 'db.switch_point_rollback'].map((k) => h('li', {}, t(k)))),
@@ -279,7 +280,9 @@ export async function database(main, state) {
     }
   };
   const cur = d.current || {};
-  shell(main, state, 'database', 'admin.database',
+  const connection = h('section', { class: 'database-connection', role: 'tabpanel', id: 'database-connection' });
+  const maintenance = h('section', { class: 'database-maintenance', role: 'tabpanel', id: 'database-maintenance', hidden: true });
+  mount(connection,
     d.error && d.error.code === 'needs_migration' ? h('div', { class: 'notice warn' }, t('db.current_needs_migration', { from: d.error.version, to: d.error.supported }),
       h('div', { class: 'actions' }, button('db.migrate', async () => {
         if (!await modal({ titleKey: 'db.migration_title', body: h('p', {}, t('db.migration_backup')), requireCheckKey: 'db.backup_done', confirmKey: 'db.migrate' })) return;
@@ -290,13 +293,35 @@ export async function database(main, state) {
     kv([['db.type', cur.type ? t('db.type.' + cur.type) : null], ['db.target', cur.type === 'sqlite' ? cur.path : cur.type ? `${cur.user}@${cur.host}:${cur.port}/${cur.database}` : null],
       ['db.password', cur.password || null], ['db.connected', d.status.connected ? t('common.yes') : t('common.no')], ['db.schema_version', d.status.schema_version ? String(d.status.schema_version) : null],
       ['db.db_id', d.info && d.info.db_id], ['db.files', d.info ? String(d.info.files) : null], ['db.open_jobs', d.info ? String(d.info.open_jobs) : null],
-      ['db.last_update', d.info ? instant(d.info.last_update) : null]]),
+      ['reset.last_schema_change', d.info ? instant(d.info.last_update) : null]]),
     d.info && d.info.provenance ? h('p', { class: 'hint', title: fmt.dateTooltip(d.info.provenance.date) }, t('db.provenance', { source: d.info.provenance.source_db_id, date: fmt.date(d.info.provenance.date) })) : null,
     h('h3', {}, t('db.change')), h('p', { class: 'hint' }, t('db.change_help')), form.el,
     h('div', { class: 'actions' }, button('db.test', () => doTest({ database: form.value() }))), result,
     d.previous.length ? [h('h3', {}, t('db.previous')), table(['db.type', 'db.target', ''], d.previous.map((p, i) => h('tr', {},
       h('td', {}, t('db.type.' + p.type)), h('td', {}, h('code', {}, p.type === 'sqlite' ? p.path : `${p.user}@${p.host}:${p.port}/${p.database}`)),
       h('td', {}, button('db.test', () => doTest({ use_previous: i }))))))] : null);
+  const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': t('admin.database') });
+  let maintenanceView = null;
+  if (state.perms.reset_analysis) {
+    const connectionTab = h('button', { class: 'tab active', type: 'button', role: 'tab', 'aria-selected': 'true', 'aria-controls': connection.id }, t('reset.connection'));
+    const maintenanceTab = h('button', { class: 'tab', type: 'button', role: 'tab', 'aria-selected': 'false', 'aria-controls': maintenance.id }, t('reset.maintenance'));
+    const selectTab = async (selected) => {
+      connection.hidden = selected === maintenanceTab;
+      maintenance.hidden = selected === connectionTab;
+      for (const tab of [connectionTab, maintenanceTab]) {
+        tab.classList.toggle('active', tab === selected);
+        tab.setAttribute('aria-selected', String(tab === selected));
+      }
+      if (selected === maintenanceTab && !maintenanceView) {
+        try { maintenanceView = await maintenancePanel(maintenance); } catch (error) { toast(error.message, 'error'); }
+      }
+    };
+    connectionTab.addEventListener('click', () => selectTab(connectionTab));
+    maintenanceTab.addEventListener('click', () => selectTab(maintenanceTab));
+    tabs.append(connectionTab, maintenanceTab);
+  }
+  shell(main, state, 'database', 'admin.database', tabs, connection, maintenance);
+  return { destroy: () => maintenanceView?.destroy() };
 }
 
 // --- audit ------------------------------------------------------------------------------------------------

@@ -86,14 +86,18 @@ export function renderSetup(root, state) {
 }
 
 export function testResult(r) {
-  if (!r.reachable) return h('p', { class: 'notice error' }, t('db.unreachable'), r.error ? ' (' + t('error.' + r.error) + ')' : '');
-  const rows = [['db.structure', t('db.structure.' + (r.database_missing ? 'absent' : r.structure))]];
+  if (!r.reachable) return h('p', { class: 'notice error' }, t('reset.test_failed'), ' ', t('error.' + (r.error || 'unreachable')));
+  const rows = [];
   if (r.structure === 'present') {
     rows.push(['db.db_id', r.db_id], ['db.schema_version', String(r.schema_version)], ['db.files', String(r.files)],
-      ['db.open_jobs', String(r.open_jobs)], ['db.last_update', instant(r.last_update)]);
+      ['db.open_jobs', String(r.open_jobs)], ['reset.last_schema_change', instant(r.last_update)]);
   }
   return h('div', { class: 'notice ' + (r.compatible === false ? 'error' : 'ok') },
-    r.structure === 'present' ? t('db.structure_present') : t('db.structure_will_be_created'), kv(rows),
+    h('p', {}, t(r.compatible === false ? 'reset.test_failed' : 'reset.test_passed'), ' ',
+      t(r.structure === 'present' ? 'reset.test_existing' : r.type === 'sqlite' ?
+        r.database_missing ? 'reset.test_sqlite' : 'reset.test_empty_sqlite' : 'reset.test_mariadb',
+        { target: r.label?.split('/').at(-1) || '', version: r.schema_version, files: r.files })),
+    rows.length ? kv(rows) : null,
     r.compatible === false ? h('p', {}, t('error.schema_too_new', { version: r.schema_version, supported: r.app_schema_version })) : null,
     r.migration_in_progress ? h('p', {}, t('error.migration_in_progress')) : null,
     r.in_use_by ? h('p', {}, t('db.in_use_by', { host: r.in_use_by.hostname })) : null,

@@ -155,7 +155,9 @@ class Rc10Data(unittest.TestCase):
                     self.assertEqual(population, review["population"])
                     self.assertEqual(population["total"], population["pending"] + population["decided"])
                     self.assertEqual(population["current"], population["reliable"] + population["review_files"] + population["other"])
-                    self.assertEqual((population["analysed"], population["unreadable"], population["current"]), (5, 1, 4))
+                    self.assertEqual((population["analysed"], population["unreadable"], population["current"]), (4, 0, 4))
+                    for subset in ("unreadable", "reliable", "review_files", "other"):
+                        self.assertLessEqual(population[subset], population["analysed"])
                     self.assertEqual(population["review_files"], meta["review_file_count"])
                     self.assertEqual(population["total"], review["total"])
                     self.assertEqual(population["total"], 3)

@@ -15,8 +15,9 @@ from ..db import transfer
 from ..db.engine import DBError
 from ..db.schema import CURRENT_VERSION, DATA_TABLES, get_meta
 from ..fsutil import PathError
-from ..passwords import check_strength, generate_password, hash_password
+from ..passwords import check_strength, generate_password, hash_password, verify_password
 from ..services import access
+from ..services import maintenance
 from ..services.scan import validate_exclusions
 from ..vault import audit, utcnow, default_settings
 from . import common
@@ -440,6 +441,47 @@ def db_test(req: Request):
     info = inspect_params(core, p)
     info["is_current"] = core.db is not None and core.db.label == core.make_db(p).label
     return JSONResponse(info)
+
+
+@router.post("/api/admin/db/reset/preview")
+def reset_preview(req: Request):
+    require(req, "reset_analysis")
+    core = common.app()
+    need_db()
+    try:
+        with core.lock, core.jobs._lock:
+            return JSONResponse(maintenance.preview(core, maintenance.options(core, req.json())))
+    except DBError as exc:
+        fail(409 if exc.code == "reset_busy" else 400, exc.code, **exc.params)
+
+
+@router.post("/api/admin/db/reset/confirm")
+def reset_confirm(req: Request):
+    require(req, "reset_analysis")
+    core, body = common.app(), req.json()
+    need_db()
+    if body.get("confirm") != "RESET":
+        fail(400, "confirmation_required")
+    if not verify_password(body.get("password") or "", req.user["password_hash"]):
+        fail(403, "wrong_password")
+    with core.lock, core.jobs._lock:
+        if core.maintenance:
+            fail(503, "maintenance")
+        try:
+            current = maintenance.preview(core, maintenance.options(core, body))
+            if current["fingerprint"] != body.get("fingerprint"):
+                fail(409, "reset_stale")
+            core.maintenance = "reset_analysis"
+            core.jobs.blocked = True
+            jid = core.jobs.submit("reset_analysis", req.user["id"], {**current, "actor": req.user["username"]}, force=True)
+            core.jobs.start_now(jid)
+        except DBError as exc:
+            fail(409 if exc.code == "reset_busy" else 400, exc.code, **exc.params)
+        except BaseException:
+            core.maintenance = None
+            core.jobs.unblock()
+            raise
+    return JSONResponse({"job_id": jid}, 202)
 
 
 @router.post("/api/admin/db/switch", maintenance_ok=True)

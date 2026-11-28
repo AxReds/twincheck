@@ -50,7 +50,7 @@ def undo_meta_plan(ctx: JobContext) -> dict:
     db = ctx.db
     db.execute("DELETE FROM plan_items WHERE plan_job_id=?", (ctx.id,))
     only_job = ctx.params.get("job_id")
-    sql = ("SELECT m.id, m.file_id, f.cur_path FROM manifest m JOIN files f ON f.id=m.file_id WHERE m.owner_id=? AND m.action='metadata' "
+    sql = ("SELECT m.id, m.file_id, COALESCE(f.cur_path,m.new_path) AS cur_path FROM manifest m LEFT JOIN files f ON f.id=m.file_id WHERE m.owner_id=? AND m.action='metadata' "
            "AND m.undone_at IS NULL" + (" AND m.job_id=?" if only_job else "") + " ORDER BY m.id DESC")
     seq = 0
     for m in db.query(sql, (ctx.owner_id, only_job) if only_job else (ctx.owner_id,)):
@@ -70,21 +70,23 @@ def restore_meta_item(ctx: JobContext, item: dict, et: ExifTool) -> str:
     db = ctx.db
     payload = json.loads(item["payload"])
     f = db.query_one("SELECT * FROM files WHERE id=?", (item["file_id"],))
-    if not f or not os.path.exists(f["cur_path"]):
+    path = f["cur_path"] if f else item["src"]
+    from . import access
+    if not access.path_in_scope(ctx.app.settings.data_dir.as_posix(), ctx.app.user(ctx.owner_id), path) or not os.path.exists(path):
         return "file_missing"
     restore = payload["restore"]
     try:
-        et.write(f["cur_path"], restore, create_only=False)
+        et.write(path, restore, create_only=False)
     except ExifError as exc:
         return exc.args[0]
-    st = os.stat(f["cur_path"])
-    sha = sha256_file(f["cur_path"])
+    st = os.stat(path)
+    sha = sha256_file(path)
     with db.transaction():
         db.execute("UPDATE meta_changes SET undone_at=? WHERE manifest_id=?", (utcnow(), payload["manifest_id"]))
         db.execute("UPDATE manifest SET undone_at=?, undo_job_id=? WHERE id=?", (utcnow(), ctx.id, payload["manifest_id"]))
         db.execute("UPDATE files SET sha256=?, size=?, mtime_ns=?, phase_meta='analysed', meta_after=NULL, updated_at=? WHERE id=?",
-                   (sha, st.st_size, st.st_mtime_ns, utcnow(), f["id"]))
-        ctx.log("META_RESTORED", path=f["cur_path"], tags=", ".join(sorted(restore)))
+                   (sha, st.st_size, st.st_mtime_ns, utcnow(), f["id"] if f else None))
+        ctx.log("META_RESTORED", path=path, tags=", ".join(sorted(restore)))
     return "done"
 
 

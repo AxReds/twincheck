@@ -886,7 +886,7 @@
     "review.example_orientation": "例如：1",
     "review.example_title": "例如：假期",
     "review.example_description": "例如：家庭照片",
-    "analysis.reason.never_analyzed": "此资料库从未分析过。",
+    "analysis.reason.never_analyzed": "暂无分析结果。运行分析媒体库以查看。仅读取文件，不移动或修改。",
     "analysis.reason.older_version": "您的资料库是使用旧版 TwinCheck 分析的。请运行分析资料库以查看当前结果。它只读取文件，不会移动或更改任何内容。",
     "analysis.changed_since": "自 {date} 分析以来，磁盘上的文件已更改。",
     "org.last_preview": {
@@ -1095,6 +1095,136 @@
     },
     "header.cpu_value.cores": {
       "other": "{count} 核"
-    }
+    },
+    "dashboard.analysis_needed": "需要分析",
+    "dashboard.files": "已索引文件",
+    "dashboard.duplicates": "待检查的重复文件",
+    "dashboard.metadata": "待检查的元数据",
+    "dashboard.ready": "可整理的文件",
+    "dashboard.no_data": "暂无数据",
+    "dashboard.no_preview": "暂无预览",
+    "dashboard.preview_ready": "最新预览",
+    "dashboard.review_duplicates": "检查重复文件",
+    "dashboard.review_metadata": "检查元数据",
+    "dashboard.open_preview": "打开预览",
+    "dashboard.libraries": "媒体库",
+    "dashboard.library": "媒体库",
+    "dashboard.details": "详情",
+    "dashboard.free": "可用空间",
+    "dashboard.same_disk_label": "同一磁盘",
+    "dashboard.indexed_size": "索引大小",
+    "dashboard.all_jobs": "所有任务",
+    "dashboard.all_libraries": "所有媒体库",
+    "dashboard.users_total": "用户总数",
+    "dashboard.users_disabled": "锁定 / 禁用",
+    "dashboard.failed_24h": "24 小时内登录失败次数",
+    "dashboard.system": "系统",
+    "dashboard.version": "TwinCheck 版本",
+    "dashboard.years": "每年照片和视频",
+    "dashboard.types": "文件类型",
+    "dashboard.chart_data": "图表数据",
+    "dashboard.year": "年份",
+    "dashboard.other": "其他",
+    "dashboard.operations": "最近操作",
+    "dashboard.operation_id": "#",
+    "dashboard.cameras": "最常用相机",
+    "dashboard.how": "TwinCheck 如何工作",
+    "dashboard.no_duplicates": "此范围内没有要移动的重复文件",
+    "reset.connection": "连接",
+    "reset.maintenance": "维护",
+    "reset.title": "重置分析数据",
+    "reset.all_users": "所有用户",
+    "reset.scope": "范围",
+    "reset.history": "同时清除历史与撤销",
+    "reset.diagnostics": "同时清除诊断",
+    "reset.security": "同时清除安全日志",
+    "reset.step1": "1. 范围与选项",
+    "reset.step2": "2. 预览",
+    "reset.step3": "3. 确认",
+    "reset.deleted": "将删除的数据",
+    "reset.kept": "保留内容",
+    "reset.export_first": "先下载导出文件",
+    "reset.preview": "预览重置",
+    "reset.run": "重置分析数据",
+    "reset.type_reset": "输入 RESET",
+    "reset.password": "admin 密码",
+    "reset.last_schema_change": "上次架构更改",
+    "reset.test_passed": "✓ 测试通过。",
+    "reset.test_failed": "测试失败。",
+    "reset.done": "分析数据已重置。运行分析媒体库以重建结果。",
+    "dashboard.empty": "暂无数据，请运行分析媒体库以查看。",
+    "dashboard.same_disk": "源和目标位于同一磁盘：即时移动，无需复制。",
+    "dashboard.different_disks": "不同磁盘：先复制文件并验证，再从源移除。",
+    "dashboard.scope_user": "我的源：您的已分配文件夹内的重复文件，不跨用户。",
+    "dashboard.scope_all": "所有媒体库：各用户已分配文件夹内的重复组，不进行跨用户比较。",
+    "dashboard.scope_global": "全局：不同用户媒体库间的相同文件。需要单独运行全局分析。",
+    "reset.intro": "仅预览并确认删除分析记录。不打开、移动或修改媒体库文件。有运行或排队任务时禁止重置。",
+    "reset.history_warning": "已完成的移动将无法再通过 TwinCheck 撤销。文件仍留在原处。",
+    "reset.kept_list": "保留用户、密码、角色、组、源/目标文件夹、全部设置、排除名称、语言/主题/每页行数/已关闭提示偏好、数据库配置和加密保险库。除非选中，否则保留历史与撤销、诊断和安全日志。",
+    "reset.no_files": "仅删除数据库记录。文件仍留在原处。",
+    "reset.disk_check_hint": "切换后将新数据库与磁盘比较。抽样/完整哈希会读取文件，耗时较长；差异交由检查，不自动更改。",
+    "reset.test_sqlite": "{target} 尚不存在：点击切换数据库时将在 /state 创建新的空数据库。当前数据库不变。",
+    "reset.test_mariadb": "切换数据库时将准备空的 MariaDB 数据库。当前数据库不变。",
+    "reset.test_existing": "现有 TwinCheck 数据库：架构 {version}；{files}。确认后复用。当前数据库不变。",
+    "dashboard.freed": "可释放 {size}",
+    "dashboard.media": "{photos} · {videos}",
+    "dashboard.decisions": "{decided} · {flagged}",
+    "dashboard.libraries_disks": "{libraries} 位于 {disks}",
+    "dashboard.running_pill": {
+      "other": "任务：{count} 个运行中"
+    },
+    "dashboard.completed_24h": {
+      "other": "过去 24 小时内{count}"
+    },
+    "dashboard.undated": {
+      "other": "未显示无日期的{count}"
+    },
+    "dashboard.bytes": {
+      "other": "{count} 字节"
+    },
+    "dashboard.media.photos": {
+      "other": "{count} 张照片"
+    },
+    "dashboard.media.videos": {
+      "other": "{count} 个视频"
+    },
+    "dashboard.libraries_disks.libraries": {
+      "other": "{count} 个媒体库"
+    },
+    "dashboard.libraries_disks.disks": {
+      "other": "{count} 个磁盘"
+    },
+    "dashboard.decisions.decided": {
+      "other": "{count} 项已决定"
+    },
+    "dashboard.decisions.flagged": {
+      "other": "{count} 项已标记"
+    },
+    "dashboard.completed_24h.count": {
+      "other": "{count} 个任务已完成"
+    },
+    "dashboard.undated.count": {
+      "other": "{count} 个文件"
+    },
+    "reset.test_existing.files": {
+      "other": "{count} 个文件"
+    },
+    "reset.count.files": "已索引文件",
+    "reset.count.jobs": "任务",
+    "reset.count.review_items": "元数据",
+    "reset.count.plan_items": "预览",
+    "reset.count.dup_groups": "重复组",
+    "reset.count.manifest": "清单",
+    "reset.count.move_journal": "预览撤销移动",
+    "reset.count.meta_changes": "预览撤销元数据",
+    "reset.count.run_log": "诊断",
+    "reset.count.security": "安全日志",
+    "error.reset_busy": "重置被拒绝：有运行或排队任务。请等待全部完成。",
+    "error.reset_stale": "数据在预览后发生变化。请重新预览重置。",
+    "error.wrong_password": "admin 密码不正确。未重置任何内容。",
+    "error.reset_use_wizard": "请使用数据库维护向导重置数据。",
+    "error.no_duplicates": "此范围内没有要移动的重复文件。",
+    "job.kind.reset_analysis": "重置分析数据",
+    "reset.test_empty_sqlite": "切换数据库时将准备空的 SQLite 数据库。当前数据库不变。"
   }
 }

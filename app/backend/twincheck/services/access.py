@@ -23,6 +23,7 @@ PERMISSIONS = {
     "view_audit": ADMIN_ROLES,
     "global_dedupe": ("admin",),
     "reassign_owner": ("admin",),
+    "reset_analysis": ("admin",),
 }
 
 

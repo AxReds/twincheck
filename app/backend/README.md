@@ -17,15 +17,23 @@ twincheck/
   fsutil.py       confinement, symlink refusal, hashing, mounts, statvfs
   mover.py        journalled, never-overwriting moves; crash recovery
   jobs.py         persistent jobs, checkpoints, pause/resume, scheduler
-  sysinfo.py      header metrics from /proc, /sys/fs/cgroup, statvfs
+  sysinfo.py      dashboard metrics from /proc, /sys/fs/cgroup, statvfs
   previews.py     temporary H.264/JPEG previews (ffmpeg) in /state/cache
   exif.py         ExifTool wrapper (create-only writes, -P keeps mtime)
   db/             engine (SQLite/MariaDB), versioned schema, manager (prepare, locks), transfer
-  services/       scan, dedupe, metadata, moves, undo, verify/reconcile, access (roles, sources)
+  services/       scan, dedupe, metadata, moves, undo, verify/reconcile, access, maintenance
   web/            ASGI app, security (sessions, CSRF, throttling, networks), routes
 ```
 
 ## Running without Docker (development)
+
+rc.14 adds authenticated `/api/dashboard` aggregates and fixed-admin-only
+`POST /api/admin/db/reset/preview` / `POST /api/admin/db/reset/confirm`.
+Reset requires a fresh preview fingerprint, literal `RESET` and the current admin password;
+credentials are never persisted in job parameters or returned. It blocks submissions under
+the application/job locks and deletes only transactional operational records, retaining the
+encrypted vault and file-system contents. See [maintenance and recovery](../README.md#reset-analysis-data-admin-only).
+SQLite/MariaDB remain on schema 6; no migration from rc.13 or new environment parameter.
 
 ```sh
 cd app/backend

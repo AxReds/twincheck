@@ -38,7 +38,8 @@ def _submit(req: Request, kind: str, params: dict, owner: str | None = None) -> 
     if core.maintenance:
         fail(503, "maintenance", reason=core.maintenance)
     try:
-        jid, existing = core.jobs.submit_with_status(kind, owner or req.user["id"], params)
+        with core.lock:
+            jid, existing = core.jobs.submit_with_status(kind, owner or req.user["id"], params)
     except RuntimeError:
         fail(503, "maintenance")
     return JSONResponse({"job_id": jid, "existing": existing}, 200 if existing else 202)
@@ -183,6 +184,9 @@ def job_action(req: Request):
     db = need_db()
     j = own_row(req, db.query_one("SELECT * FROM jobs WHERE id=?", (req.path_params["id"],)))
     action = req.path_params["action"]
+    if j["kind"] == "reset_analysis":
+        require(req, "reset_analysis")
+        fail(400, "reset_use_wizard")
     if j["kind"] in ("export", "import", "migrate") and req.user["role"] != "admin":
         fail(403, "forbidden")
     if action == "pause":
@@ -195,7 +199,8 @@ def job_action(req: Request):
         if j["kind"] in ("export", "import", "migrate"):
             fail(400, "use_transfer_resume")
         try:
-            core.jobs.resume(j["id"])
+            with core.lock:
+                core.jobs.resume(j["id"])
         except RuntimeError:
             fail(503, "maintenance")
     else:
@@ -316,8 +321,9 @@ def library_status(req: Request):
 
 def _latest_analysis(req: Request, source_id: str | None = None) -> dict | None:
     core = common.app()
-    for row in need_db().query("SELECT * FROM jobs WHERE owner_id=? AND kind='analyze_library' AND status='completed' "
-                              "ORDER BY id DESC", (req.user["id"],)):
+    owner = None if req.query.get("scope") == "global" else _analysis_owner(req)
+    for row in need_db().query("SELECT * FROM jobs WHERE kind='analyze_library' AND status='completed' " +
+                              ("AND owner_id=? " if owner else "") + "ORDER BY id DESC", (owner,) if owner else ()):
         params = json.loads(row["params"] or "{}")
         if source_id and params.get("source_id") != source_id:
             continue
@@ -327,6 +333,42 @@ def _latest_analysis(req: Request, source_id: str | None = None) -> dict | None:
     return None
 
 
+def _analysis_owner(req: Request) -> str | None:
+    if req.query.get("scope") == "all":
+        require(req, "see_all_sources")
+        return req.query.get("owner") or None
+    return req.query.get("owner") if is_admin(req) and req.query.get("owner") else req.user["id"]
+
+
+def _result_status(req: Request) -> dict:
+    """Stored-result availability only; never traverse the library while polling."""
+    db, core = need_db(), common.app()
+    owner = None if req.query.get("scope") == "global" else _analysis_owner(req)
+    subject = core.user(owner) if owner else None
+    no_sources = not subject.get("sources") if subject else not any(
+        user.get("sources") for user in core.vault.snapshot()["users"].values())
+    latest = _latest_analysis(req, req.query.get("source_id"))
+    if req.query.get("scope") == "global":
+        require(req, "global_dedupe")
+        latest = db.query_one("SELECT * FROM jobs WHERE kind='global_dedupe_analyze' AND status='completed' ORDER BY id DESC LIMIT 1")
+        if latest and json.loads(latest["params"] or "{}").get("invalidated_at"):
+            latest = None
+        newer = db.scalar("SELECT MAX(finished_at) FROM jobs WHERE kind='analyze_library' AND status='completed'")
+        if latest and newer and newer > latest["finished_at"]:
+            latest = None
+    legacy = db.scalar("SELECT COUNT(*) FROM jobs WHERE status='completed' AND kind IN ('scan','metadata_analyze','dedupe_analyze')" +
+                       (" AND owner_id=?" if owner else ""), (owner,) if owner else ())
+    return {"exists": bool(latest), "empty": not bool(latest), "no_sources": no_sources,
+            "own_no_sources": not bool(req.user.get("sources")),
+            "reason": None if latest else "older_version" if legacy else "never_analyzed",
+            "analyzed_at": latest["finished_at"] if latest else None}
+
+
+@router.get("/api/analysis/status")
+def result_status(req: Request):
+    return JSONResponse(_result_status(req))
+
+
 @router.post("/api/duplicates/analyze")
 def dup_analyze(req: Request):
     return _submit(req, "dedupe_analyze", {})
@@ -334,30 +376,47 @@ def dup_analyze(req: Request):
 
 @router.post("/api/duplicates/plan")
 def dup_plan(req: Request):
-    return _submit(req, "dedupe_plan", {"scope": f"user:{req.user['id']}"})
+    scope = req.json().get("scope", "user")
+    if scope in ("all", "global"):
+        require(req, "global_dedupe")
+    elif scope != "user":
+        fail(400, "invalid_value", field="scope")
+    return _submit(req, "dedupe_plan", {"scope": scope if scope in ("all", "global") else f"user:{req.user['id']}"})
 
 
 @router.get("/api/duplicates")
 def duplicates(req: Request):
+    return JSONResponse(duplicate_results(req))
+
+
+def duplicate_results(req: Request, summary_only: bool = False) -> dict:
     db = need_db()
     off, lim = table_paging(req, 200)
     scope = req.query.get("scope", "user")
     if scope == "global":
         require(req, "global_dedupe")
         sc = "global"
+    elif scope == "all":
+        require(req, "see_all_sources")
+        sc = None
     else:
         sc = f"user:{req.user['id']}"
     latest = _latest_analysis(req, req.query.get("source_id"))
-    candidates = db.query("SELECT * FROM dup_groups WHERE scope=? AND status='pending'" +
-                          (" AND job_id=?" if latest and sc != "global" else "") + " ORDER BY size DESC, id",
-                          (sc, latest["id"]) if latest and sc != "global" else (sc,))
+    candidates = db.query("SELECT * FROM dup_groups WHERE status='pending' AND " +
+                          ("scope=?" if sc else "scope<>'global'") + " ORDER BY size DESC, id", (sc,) if sc else ())
     visible = []
+    total, recoverable = 0, 0
     data_dir = common.app().settings.data_dir.as_posix()
     for g in candidates:
         members = group_members(db, g, None if is_admin(req) else req.user, data_dir if not is_admin(req) else None)
         if len(members) < 2:
             continue
         if not any(m["id"] == g["keeper_file_id"] for m in members):
+            continue
+        index = total
+        total += 1
+        recoverable += g["size"] * (len(members) - 1)
+        if summary_only or index < off or lim is not None and index >= off + lim:
             continue
         decision = keeper_decision(members, g["keeper_file_id"])
         member_rows = []
@@ -372,17 +431,15 @@ def duplicates(req: Request):
         visible.append({"id": g["id"], "size": g["size"], "sha256": g["sha256"], "keeper_file_id": g["keeper_file_id"],
                         **decision, "recoverable": g["size"] * (len(members) - 1),
                         "members": member_rows})
-    groups = visible[off:None if lim is None else off + lim]
-    recoverable = sum(group["recoverable"] for group in visible)
-    return JSONResponse({"groups": groups, "total": len(visible), "recoverable": recoverable,
-                         "analyzed_at": latest["finished_at"] if latest else None})
+    return {"groups": visible, "total": total, "recoverable": recoverable, "analysis_status": _result_status(req),
+            "analyzed_at": latest["finished_at"] if latest else None}
 
 
 @router.post("/api/duplicates/{gid:int}/keeper")
 def dup_keeper(req: Request):
     db = need_db()
     g = db.query_one("SELECT * FROM dup_groups WHERE id=?", (req.path_params["gid"],))
-    if not g or (g["scope"] != f"user:{req.user['id']}" and not (g["scope"] == "global" and req.user["role"] == "admin")):
+    if not g or (g["scope"] != f"user:{req.user['id']}" and not is_admin(req)):
         fail(404, "not_found")
     try:
         set_keeper(db, g["id"], int(req.json().get("file_id") or 0),
@@ -396,7 +453,10 @@ def dup_keeper(req: Request):
 @router.get("/api/duplicates.csv")
 def duplicates_csv(req: Request):
     db = need_db()
-    sc = "global" if req.query.get("scope") == "global" and req.user["role"] == "admin" else f"user:{req.user['id']}"
+    scope = req.query.get("scope", "user")
+    if scope in ("all", "global"):
+        require(req, "see_all_sources" if scope == "all" else "global_dedupe")
+    sc = None if scope == "all" else "global" if scope == "global" else f"user:{req.user['id']}"
 
     def factory():
         def gen():
@@ -406,7 +466,8 @@ def duplicates_csv(req: Request):
                        (["path_container"] if is_admin(req) else []))
             last = 0
             while True:
-                rows = db.query("SELECT * FROM dup_groups WHERE scope=? AND status='pending' AND id>? ORDER BY id LIMIT 200", (sc, last))
+                rows = db.query("SELECT * FROM dup_groups WHERE " + ("scope=?" if sc else "scope<>'global'") +
+                                " AND status='pending' AND id>? ORDER BY id LIMIT 200", (sc, last) if sc else (last,))
                 if not rows:
                     break
                 for g in rows:
@@ -464,8 +525,9 @@ def meta_results(req: Request):
                         and json.loads(row["decision"] or "{}").get("fields"))
     if summary:
         summary["review"] = totals["total"]
-    return JSONResponse({"analyzed_at": latest["finished_at"] if latest else None, "summary": summary,
-                         "population": _analysis_population(req, latest, review_rows, totals),
+    population = _analysis_population(req, latest, review_rows, totals)
+    return JSONResponse({"analyzed_at": latest["finished_at"] if latest else None, "summary": summary, "analysis_status": _result_status(req),
+                         "population": population,
                          "plan_job_id": latest["id"] if latest else None,
                          "review_file_count": len({row["file_id"] for row in review_rows}),
                          "review_pending": totals["pending"], "review_counts": totals, "review_write_pending": write_pending})
@@ -482,7 +544,7 @@ def _preview_state(j: dict) -> dict:
     params = json.loads(j["params"] or "{}")
     if params.get("discarded_at"):
         return {"stale": True, "reason": "discarded"}
-    if not params.get("preview_snapshot"):
+    if not params.get("preview_snapshot") or not params["preview_snapshot"].get("indexed_files"):
         return {"stale": True, "reason": "older_version"}
     current = organize_snapshot(core, core.db, j["owner_id"], params)
     previous = params["preview_snapshot"]
@@ -581,11 +643,13 @@ def plan(req: Request):
                     "fills": fills, "restore": restore, "renamed": p.get("renamed", False), "date": p.get("date")})
     applies = db.query("SELECT id, status FROM jobs WHERE parent_job_id=? ORDER BY id DESC", (j["id"],))
     preview = _preview_state(j) if j["kind"] == "organize_plan" else None
+    unfiltered_total = int(db.scalar("SELECT COUNT(*) FROM plan_items WHERE plan_job_id=?" +
+                                    (" AND owner_id=?" if owner else ""), (j["id"], owner) if owner else (j["id"],)) or 0)
     return JSONResponse({"job": _job_public(req, j), "items": out, "summary": summary, "apply_jobs": applies,
-                         "preview": preview,
+                         "preview": preview, "unfiltered_total": unfiltered_total,
                          "review_counts": _review_counts(_visible_reviews(req))[1],
                          "can_confirm": j["status"] == "completed" and j["kind"] in APPLY_KIND
-                         and not (preview and preview["stale"])})
+                         and unfiltered_total > 0 and not (preview and preview["stale"])})
 
 
 @router.post("/api/plans/{id:int}/confirm")
@@ -596,10 +660,12 @@ def plan_confirm(req: Request):
         fail(409, "plan_not_ready")
     if not req.json().get("confirm"):
         fail(400, "confirmation_required")
+    if j["kind"] == "dedupe_plan" and not db.scalar("SELECT COUNT(*) FROM plan_items WHERE plan_job_id=? AND status='planned'", (j["id"],)):
+        fail(409, "no_duplicates")
     if j["kind"] == "organize_plan" and _preview_state(j)["stale"]:
         fail(409, "preview_stale")
     params = json.loads(j["params"] or "{}")
-    if params.get("scope") == "global":
+    if params.get("scope") in ("global", "all"):
         require(req, "global_dedupe")
     running = db.query_one("SELECT id FROM jobs WHERE parent_job_id=? AND status IN ('queued','running')", (j["id"],))
     if running:
@@ -609,7 +675,7 @@ def plan_confirm(req: Request):
         fail(503, "maintenance")
     jid, existing = core.jobs.submit_with_status(
         APPLY_KIND[j["kind"]], j["owner_id"],
-        {"plan_job_id": j["id"], "all_owners": params.get("scope") == "global"}, parent_job_id=j["id"])
+        {"plan_job_id": j["id"], "all_owners": params.get("scope") in ("global", "all")}, parent_job_id=j["id"])
     return JSONResponse({"job_id": jid, "existing": existing}, 200 if existing else 202)
 
 
@@ -674,10 +740,10 @@ def review_list(req: Request):
 
 
 def _visible_reviews(req: Request) -> list[dict]:
-    owner = req.query.get("owner") if is_admin(req) and req.query.get("owner") else req.user["id"]
+    owner = _analysis_owner(req)
     rows = need_db().query("SELECT r.*, f.cur_path FROM review_items r JOIN files f ON f.id=r.file_id "
-                          "AND f.owner_id=r.owner_id WHERE r.owner_id=? AND f.present=1 "
-                          "AND f.media_kind IN ('image','video') AND f.status<>'dup_moved' ORDER BY r.id", (owner,))
+                          "AND f.owner_id=r.owner_id WHERE f.present=1 " + ("AND r.owner_id=? " if owner else "") +
+                          "AND f.media_kind IN ('image','video') AND f.status<>'dup_moved' ORDER BY r.id", (owner,) if owner else ())
     return review_state.active([row for row in rows if is_admin(req) or access.file_in_scope(common.app().settings.data_dir.as_posix(), req.user, row)])
 
 
@@ -694,19 +760,106 @@ def _review_counts(rows: list[dict]) -> tuple[dict, dict]:
 def _analysis_population(req: Request, latest: dict | None, reviews: list[dict], totals: dict) -> dict | None:
     if not latest:
         return None
-    owner = req.query.get("owner") if is_admin(req) and req.query.get("owner") else req.user["id"]
-    files = need_db().query("SELECT * FROM files WHERE owner_id=? AND present=1 "
-                            "AND media_kind IN ('image','video') AND status<>'dup_moved'", (owner,))
+    owner = _analysis_owner(req)
+    files = need_db().query("SELECT * FROM files WHERE present=1 " + ("AND owner_id=? " if owner else "") +
+                            "AND media_kind IN ('image','video') AND status<>'dup_moved'", (owner,) if owner else ())
     if not is_admin(req):
         files = scoped_rows(req, files)
     review_ids = {row["file_id"] for row in reviews}
     reliable = sum(1 for row in files if row["id"] not in review_ids and row["chosen_date"]
                    and not row["date_flags"] and row["chosen_date_source"] not in ("mtime_utc", "filesystem_mtime", "unknown"))
-    result = json.loads(latest["result"] or "{}")
-    return {"analysed": int(result.get("metadata", {}).get("analysed", 0)),
-            "unreadable": int(result.get("scan", {}).get("unreadable", 0)),
+    return {"analysed": len(files),
+            "unreadable": sum(row["phase_meta"] == "error" or row["phase_hash"] == "error" for row in files),
             "current": len(files), "reliable": reliable, "review_files": len(review_ids),
             "other": len(files) - reliable - len(review_ids), **totals}
+
+
+@router.get("/api/dashboard")
+def dashboard(req: Request):
+    from .app import system_info_data
+
+    db, core = need_db(), common.app()
+    req.query["scope"] = "all" if is_admin(req) else "user"
+    owner = _analysis_owner(req)
+    where, args = ("owner_id=?", (owner,)) if owner else ("1=1", ())
+    file_where, file_args = where, args
+    if not is_admin(req):
+        paths = sorted({path for area in access.areas(core.settings.data_dir.as_posix(), req.user)
+                        for path in (area["path"], area["dest"])})
+        conditions = []
+        values = []
+        for path in paths:
+            conditions.append("(cur_path=? OR cur_path LIKE ? ESCAPE '!')")
+            values.extend((path, path.rstrip("/").replace("!", "!!").replace("%", "!%").replace("_", "!_") + "/%"))
+        file_where += " AND (" + (" OR ".join(conditions) or "0=1") + ")"
+        file_args = (*args, *values)
+    status = _result_status(req)
+    latest = _latest_analysis(req)
+    reviews = _visible_reviews(req)
+    population = _analysis_population(req, latest, reviews, _review_counts(reviews)[1])
+    rows = db.query(f"SELECT media_kind,COUNT(*) AS n,SUM(size) AS bytes FROM files WHERE {file_where} "
+                    "AND present=1 GROUP BY media_kind", file_args)
+    dup = duplicate_results(req, summary_only=True)
+    jobs = {row["status"]: int(row["n"]) for row in db.query(
+        f"SELECT status,COUNT(*) AS n FROM jobs WHERE {where} GROUP BY status", args)}
+    since = datetime.fromtimestamp(time.time() - 86400, timezone.utc).isoformat().replace("+00:00", "Z")
+    jobs["completed_24h"] = int(db.scalar(f"SELECT COUNT(*) FROM jobs WHERE {where} AND status='completed' AND finished_at>=?",
+                                        (*args, since)) or 0)
+    years = db.query(f"SELECT SUBSTR(chosen_date,1,4) AS year,media_kind,COUNT(*) AS n FROM files WHERE {file_where} "
+                     "AND present=1 AND chosen_date IS NOT NULL AND media_kind IN ('image','video') "
+                     "GROUP BY SUBSTR(chosen_date,1,4),media_kind ORDER BY year", file_args)
+    types = db.query(f"SELECT CASE WHEN LOWER(ext) IN ('jpg','jpeg','.jpg','.jpeg') THEN 'JPG' "
+                     "WHEN LOWER(ext) IN ('heic','heif','.heic','.heif') THEN 'HEIC' WHEN LOWER(ext) IN ('mp4','mov','.mp4','.mov') THEN 'MP4/MOV' "
+                     f"ELSE 'Other' END AS type,COUNT(*) AS n FROM files WHERE {file_where} AND present=1 GROUP BY type", file_args)
+    if types:
+        types = [{"type": name, "n": next((row["n"] for row in types if row["type"] == name), 0)}
+                 for name in ("JPG", "HEIC", "MP4/MOV", "Other")]
+    extract = lambda field: (f"json_extract(meta_read,'$.fields.{field}.candidates[0].value')" if db.kind == "sqlite" else
+                             f"JSON_UNQUOTE(JSON_EXTRACT(meta_read,'$.fields.{field}.candidates[0].value'))")
+    cameras = db.query(f"SELECT {extract('make')} AS make,{extract('model')} AS model,COUNT(*) AS n FROM files WHERE {file_where} "
+                       f"AND present=1 AND meta_read IS NOT NULL GROUP BY {extract('make')},{extract('model')} "
+                       "ORDER BY n DESC LIMIT 10", file_args)
+    cameras = [row for row in cameras if row["make"] or row["model"]]
+    metrics = system_info_data(req)
+    users = core.vault.snapshot()["users"]
+    for disk in metrics["disks"]:
+        disk["owner"] = next((u["username"] for u in users.values()
+                              if any(s["id"] == disk["source_id"] for s in u.get("sources", []))), None)
+    operations = db.query(f"SELECT job_id,action,owner_id,COUNT(*) AS n,MAX(created_at) AS date FROM manifest WHERE {where} "
+                          "AND action IN ('move','dup_move','metadata') GROUP BY job_id,action,owner_id "
+                          "ORDER BY date DESC LIMIT 5", args)
+    for operation in operations:
+        operation["user"] = (users.get(operation["owner_id"]) or {}).get("username", operation["owner_id"])
+    preview = None
+    for job in db.query(f"SELECT * FROM jobs WHERE {where} AND kind='organize_plan' AND status='completed' ORDER BY id DESC", args):
+        params = json.loads(job["params"] or "{}")
+        snapshot = params.get("preview_snapshot") or {}
+        if params.get("discarded_at") or not snapshot.get("indexed_files"):
+            continue
+        from ..services.moves import indexed_snapshot
+        current = indexed_snapshot(core, db, job["owner_id"], params)
+        if any(current[key] != snapshot.get(key) for key in current):
+            continue
+        if db.scalar("SELECT COUNT(*) FROM jobs WHERE parent_job_id=? AND status='completed'", (job["id"],)):
+            continue
+        preview = {"id": job["id"], "count": int(db.scalar("SELECT COUNT(*) FROM plan_items WHERE plan_job_id=? AND status='planned'",
+                                                        (job["id"],)) or 0)}
+        break
+    audit_rows = core.vault.snapshot().get("audit", [])
+    groups = core.vault.snapshot().get("groups", {})
+    locked = lambda user: not user.get("active", True) or any(not groups.get(group, {}).get("active", True) for group in user.get("groups", [])) or core.limiter.retry_after(["user:" + user["username"].lower()]) > 0
+    admin_users = {"total": len(users), "active": sum(not locked(u) for u in users.values()),
+                   "disabled": sum(locked(u) for u in users.values()),
+                   "failed_24h": sum(row["event"] == "LOGIN_FAILED" and row["ts"] >= since for row in audit_rows)} if is_admin(req) else None
+    return JSONResponse({"scope": req.query["scope"], "analysis_status": status,
+                         "files": {"total": sum(row["n"] for row in rows), "photos": sum(row["n"] for row in rows if row["media_kind"] == "image"),
+                                   "videos": sum(row["n"] for row in rows if row["media_kind"] == "video")},
+                         "duplicates": {"groups": dup["total"], "recoverable": dup["recoverable"]},
+                         "metadata": population, "preview": preview, "libraries": metrics["disks"], "data_volume": metrics["volumes"]["data"],
+                         "jobs": jobs, "users": admin_users, "system": metrics if is_admin(req) else None,
+                         "years": years, "undated": int(db.scalar(f"SELECT COUNT(*) FROM files WHERE {file_where} AND present=1 AND chosen_date IS NULL",
+                                                                file_args) or 0),
+                         "types": types, "cameras": cameras, "operations": operations})
 
 
 @router.get("/api/review/{id:int}")
@@ -946,7 +1099,8 @@ def report(req: Request):
         else:
             by_status.append({"status": f["status"], "media_kind": f["media_kind"], "n": 1, "bytes": f["size"]})
     allowed_ids = {f["id"] for f in files}
-    manifest_rows = [m for m in db.query(f"SELECT * FROM manifest WHERE {w}", a) if m["file_id"] in allowed_ids]
+    manifest_rows = [m for m in db.query(f"SELECT * FROM manifest WHERE {w}", a)
+                     if access.path_in_scope(common.app().settings.data_dir.as_posix(), req.user, m["new_path"])]
     manifest = []
     for m in manifest_rows:
         found = next((x for x in manifest if x["action"] == m["action"]), None)

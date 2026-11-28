@@ -41,6 +41,23 @@ Container-level tests (permissions, network, kill/resume): `bash docker/tests/ru
 
 ## Frontend regressions
 
+rc.14 adds `test_rc14.py` for dashboard/target count scoping, current metadata subsets,
+no-source availability, empty-plan rejection and admin-only per-user/all-user reset on both
+engines. Reset tests compare every library file's SHA-256 before/after, preserve other users,
+vault settings/preferences and retained history, reject wrong passwords/stale previews/active
+jobs/non-admins, and verify scoped optional clears and the surviving Security Log event.
+The rc.10 population test now asserts the requested current population (not its obsolete
+historical mixed-scope total) and additionally checks each file subset's bound.
+
+The DOM fixture retains all scenarios and adds dashboard geometry/ARIA/text alternatives,
+empty states, compact header/menu navigation bounds, Database sub-tabs and reset wizard,
+and connection outcomes. Former technical-header/Home-job assertions are updated for their
+explicit replacements, with no scenario removed or skipped. Run all eight Light/Dark ×
+1600/1280/900/375 combinations. `runRc14Regressions(page)` adds 30 dashboard navigations,
+maximum one in-flight dashboard request, one refresh per 30 seconds, no polling after
+navigation, safe per-user maintenance preview and health/home replies within two seconds.
+It never executes a reset against a live owner library.
+
 rc.9 adds SQLite/MariaDB fixtures in `test_rc9.py` for skip-only migration preservation,
 re-analysis and historical duplicate links, Organize preview/confirmation, migration logging,
 review populations, timezone catalogue and role-scoped log list/count/CSV export.

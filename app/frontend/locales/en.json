@@ -910,7 +910,7 @@
     "review.example_orientation": "e.g. 1",
     "review.example_title": "e.g. Holiday",
     "review.example_description": "e.g. Family photo",
-    "analysis.reason.never_analyzed": "This library has never been analyzed.",
+    "analysis.reason.never_analyzed": "No analysis results yet. Run Analyze library to see the current results. It only reads your files: nothing is moved or changed.",
     "analysis.reason.older_version": "Your library was analysed with an older version of TwinCheck. Run Analyze library to see the current results. It only reads your files: nothing is moved or changed.",
     "analysis.changed_since": "Files changed on disk since the analysis of {date}.",
     "org.last_preview": {
@@ -1169,6 +1169,149 @@
     "header.cpu_value.cores": {
       "one": "{count} core",
       "other": "{count} cores"
-    }
+    },
+    "dashboard.analysis_needed": "Analysis needed",
+    "dashboard.files": "Files indexed",
+    "dashboard.duplicates": "Duplicates to review",
+    "dashboard.metadata": "Metadata to review",
+    "dashboard.ready": "Ready to organize",
+    "dashboard.no_data": "No data yet",
+    "dashboard.no_preview": "No preview yet",
+    "dashboard.preview_ready": "Latest preview",
+    "dashboard.review_duplicates": "Review duplicates",
+    "dashboard.review_metadata": "Review metadata",
+    "dashboard.open_preview": "Open preview",
+    "dashboard.libraries": "Libraries",
+    "dashboard.library": "Library",
+    "dashboard.details": "Details",
+    "dashboard.free": "Free space",
+    "dashboard.same_disk_label": "Same disk",
+    "dashboard.indexed_size": "Indexed size",
+    "dashboard.all_jobs": "All jobs",
+    "dashboard.all_libraries": "All libraries",
+    "dashboard.users_total": "Total users",
+    "dashboard.users_disabled": "Locked / disabled",
+    "dashboard.failed_24h": "Failed sign-ins in 24 hours",
+    "dashboard.system": "System",
+    "dashboard.version": "TwinCheck version",
+    "dashboard.years": "Photos and videos per year",
+    "dashboard.types": "File types",
+    "dashboard.chart_data": "Chart data",
+    "dashboard.year": "Year",
+    "dashboard.other": "Other",
+    "dashboard.operations": "Recent operations",
+    "dashboard.operation_id": "#",
+    "dashboard.cameras": "Top cameras",
+    "dashboard.how": "How TwinCheck works",
+    "dashboard.no_duplicates": "No duplicates to move in this scope",
+    "reset.connection": "Connection",
+    "reset.maintenance": "Maintenance",
+    "reset.title": "Reset analysis data",
+    "reset.all_users": "All users",
+    "reset.scope": "Scope",
+    "reset.history": "Also clear History & Undo",
+    "reset.diagnostics": "Also clear Diagnostics",
+    "reset.security": "Also clear Security Log",
+    "reset.step1": "1. Scope and options",
+    "reset.step2": "2. Preview",
+    "reset.step3": "3. Confirm",
+    "reset.deleted": "Data to delete",
+    "reset.kept": "What is kept",
+    "reset.export_first": "Download export first",
+    "reset.preview": "Preview reset",
+    "reset.run": "Reset analysis data",
+    "reset.type_reset": "Type RESET",
+    "reset.password": "Admin password",
+    "reset.last_schema_change": "Last schema change",
+    "reset.test_passed": "✓ Test passed.",
+    "reset.test_failed": "Test failed.",
+    "reset.done": "Analysis data reset. Run Analyze library to rebuild the results.",
+    "dashboard.empty": "No data yet – run Analyze library to see it.",
+    "dashboard.same_disk": "Source and destination on the same disk: moves are instant, no copy.",
+    "dashboard.different_disks": "Different disks: files are copied, verified, then removed from the source.",
+    "dashboard.scope_user": "My sources: duplicates within your own assigned folders, not across users.",
+    "dashboard.scope_all": "All libraries: each user's within-library duplicate groups, including all their assigned folders. Users are not compared with each other.",
+    "dashboard.scope_global": "Global: identical files across different users' libraries. Requires a separate global analysis, not only Analyze library.",
+    "reset.intro": "Preview and confirm removal of analysis records only. No library file is opened, moved or changed. Running or queued jobs block reset.",
+    "reset.history_warning": "Moves already done can no longer be undone from TwinCheck. Your files stay where they are.",
+    "reset.kept_list": "Users, passwords, roles, groups, source/destination folders, all settings, excluded names, language/theme/rows-per-page/dismissed-hint preferences, database configuration and the encrypted vault. History & Undo, Diagnostics and Security Log are kept unless selected above.",
+    "reset.no_files": "Only database records will be deleted. Your files stay where they are.",
+    "reset.disk_check_hint": "After switching, compare the new database with the disk. A sample/full hash reads file bytes and takes longer; differences go to review, never automatic changes.",
+    "reset.test_sqlite": "{target} does not exist yet: a new, empty database will be created in /state when you press Switch database. Your current database is not changed.",
+    "reset.test_mariadb": "The empty MariaDB database will be prepared when you press Switch database. Your current database is not changed.",
+    "reset.test_existing": "Existing TwinCheck database: schema {version}; {files}. It will be reused after confirmation. Your current database is not changed.",
+    "dashboard.freed": "{size} can be freed",
+    "dashboard.media": "{photos} · {videos}",
+    "dashboard.decisions": "{decided} · {flagged}",
+    "dashboard.libraries_disks": "{libraries} on {disks}",
+    "dashboard.running_pill": {
+      "one": "Jobs: {count} running",
+      "other": "Jobs: {count} running"
+    },
+    "dashboard.completed_24h": {
+      "one": "{count} completed in the last 24 hours",
+      "other": "{count} completed in the last 24 hours"
+    },
+    "dashboard.undated": {
+      "one": "{count} without a date are not shown",
+      "other": "{count} without a date are not shown"
+    },
+    "dashboard.bytes": {
+      "one": "{count} byte",
+      "other": "{count} bytes"
+    },
+    "dashboard.media.photos": {
+      "one": "{count} photo",
+      "other": "{count} photos"
+    },
+    "dashboard.media.videos": {
+      "one": "{count} video",
+      "other": "{count} videos"
+    },
+    "dashboard.libraries_disks.libraries": {
+      "one": "{count} library",
+      "other": "{count} libraries"
+    },
+    "dashboard.libraries_disks.disks": {
+      "one": "{count} disk",
+      "other": "{count} disks"
+    },
+    "dashboard.decisions.decided": {
+      "one": "{count} decided",
+      "other": "{count} decided"
+    },
+    "dashboard.decisions.flagged": {
+      "one": "{count} flagged",
+      "other": "{count} flagged"
+    },
+    "dashboard.completed_24h.count": {
+      "one": "{count} job completed",
+      "other": "{count} jobs completed"
+    },
+    "dashboard.undated.count": {
+      "one": "{count} file",
+      "other": "{count} files"
+    },
+    "reset.test_existing.files": {
+      "one": "{count} file",
+      "other": "{count} files"
+    },
+    "reset.count.files": "Indexed files",
+    "reset.count.jobs": "Jobs",
+    "reset.count.review_items": "Metadata",
+    "reset.count.plan_items": "Preview",
+    "reset.count.dup_groups": "Duplicate groups",
+    "reset.count.manifest": "Manifest",
+    "reset.count.move_journal": "Preview undo of moves",
+    "reset.count.meta_changes": "Preview undo of metadata",
+    "reset.count.run_log": "Diagnostics",
+    "reset.count.security": "Security Log",
+    "error.reset_busy": "Reset refused: a job is running or queued. Wait for all jobs to finish.",
+    "error.reset_stale": "Data changed since the preview. Prepare a new reset preview.",
+    "error.wrong_password": "The admin password is incorrect. Nothing was reset.",
+    "error.reset_use_wizard": "Use the Database Maintenance wizard to reset data.",
+    "error.no_duplicates": "No duplicates to move in this scope.",
+    "job.kind.reset_analysis": "Reset analysis data",
+    "reset.test_empty_sqlite": "The empty SQLite database will be prepared when you press Switch database. Your current database is not changed."
   }
 }

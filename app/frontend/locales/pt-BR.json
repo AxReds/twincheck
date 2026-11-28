@@ -932,7 +932,7 @@
     "review.example_orientation": "ex.: 1",
     "review.example_title": "ex.: Férias",
     "review.example_description": "ex.: Foto de família",
-    "analysis.reason.never_analyzed": "Esta biblioteca nunca foi analisada.",
+    "analysis.reason.never_analyzed": "Ainda não há resultados. Execute Analisar biblioteca. Apenas lê seus arquivos: nada é movido ou alterado.",
     "analysis.reason.older_version": "Sua biblioteca foi analisada com uma versão anterior do TwinCheck. Execute Analisar biblioteca para ver os resultados atuais. Apenas lê seus arquivos: nada é movido ou alterado.",
     "analysis.changed_since": "Os arquivos no disco mudaram desde a análise de {date}.",
     "org.last_preview": {
@@ -1241,6 +1241,162 @@
       "many": "{count} núcleos",
       "one": "{count} núcleo",
       "other": "{count} núcleos"
-    }
+    },
+    "dashboard.analysis_needed": "Análise necessária",
+    "dashboard.files": "Arquivos indexados",
+    "dashboard.duplicates": "Duplicatas a revisar",
+    "dashboard.metadata": "Metadados a revisar",
+    "dashboard.ready": "Prontos para organizar",
+    "dashboard.no_data": "Ainda não há dados",
+    "dashboard.no_preview": "Ainda não há prévia",
+    "dashboard.preview_ready": "Última prévia",
+    "dashboard.review_duplicates": "Revisar duplicatas",
+    "dashboard.review_metadata": "Revisar metadados",
+    "dashboard.open_preview": "Abrir prévia",
+    "dashboard.libraries": "Bibliotecas",
+    "dashboard.library": "Biblioteca",
+    "dashboard.details": "Detalhes",
+    "dashboard.free": "Espaço livre",
+    "dashboard.same_disk_label": "Mesmo disco",
+    "dashboard.indexed_size": "Tamanho indexado",
+    "dashboard.all_jobs": "Todos os trabalhos",
+    "dashboard.all_libraries": "Todas as bibliotecas",
+    "dashboard.users_total": "Total de usuários",
+    "dashboard.users_disabled": "Bloqueados / desativados",
+    "dashboard.failed_24h": "Falhas de acesso em 24 horas",
+    "dashboard.system": "Sistema",
+    "dashboard.version": "Versão do TwinCheck",
+    "dashboard.years": "Fotos e vídeos por ano",
+    "dashboard.types": "Tipos de arquivo",
+    "dashboard.chart_data": "Dados do gráfico",
+    "dashboard.year": "Ano",
+    "dashboard.other": "Outros",
+    "dashboard.operations": "Operações recentes",
+    "dashboard.operation_id": "#",
+    "dashboard.cameras": "Câmeras mais usadas",
+    "dashboard.how": "Como o TwinCheck funciona",
+    "dashboard.no_duplicates": "Não há duplicatas para mover neste escopo",
+    "reset.connection": "Conexão",
+    "reset.maintenance": "Manutenção",
+    "reset.title": "Redefinir dados de análise",
+    "reset.all_users": "Todos os usuários",
+    "reset.scope": "Escopo",
+    "reset.history": "Limpar também Histórico e desfazer",
+    "reset.diagnostics": "Limpar também Diagnóstico",
+    "reset.security": "Limpar também Registro de segurança",
+    "reset.step1": "1. Escopo e opções",
+    "reset.step2": "2. Prévia",
+    "reset.step3": "3. Confirmar",
+    "reset.deleted": "Dados a excluir",
+    "reset.kept": "O que é mantido",
+    "reset.export_first": "Baixar exportação primeiro",
+    "reset.preview": "Prévia da redefinição",
+    "reset.run": "Redefinir dados de análise",
+    "reset.type_reset": "Digite RESET",
+    "reset.password": "Senha de admin",
+    "reset.last_schema_change": "Última alteração do esquema",
+    "reset.test_passed": "✓ Teste aprovado.",
+    "reset.test_failed": "Falha no teste.",
+    "reset.done": "Dados de análise redefinidos. Execute Analisar biblioteca para reconstruir os resultados.",
+    "dashboard.empty": "Ainda não há dados – execute Analisar biblioteca.",
+    "dashboard.same_disk": "Origem e destino no mesmo disco: movimentação instantânea, sem cópia.",
+    "dashboard.different_disks": "Discos diferentes: os arquivos são copiados, verificados e então removidos da origem.",
+    "dashboard.scope_user": "Minhas origens: duplicatas nas suas pastas atribuídas, não entre usuários.",
+    "dashboard.scope_all": "Todas as bibliotecas: grupos de duplicatas de cada usuário nas suas pastas atribuídas. Não compara usuários entre si.",
+    "dashboard.scope_global": "Global: arquivos idênticos entre bibliotecas de usuários diferentes. Exige uma análise global separada.",
+    "reset.intro": "Veja a prévia e confirme a remoção apenas dos dados de análise. Nenhum arquivo é aberto, movido ou alterado. Trabalhos em execução ou na fila impedem a redefinição.",
+    "reset.history_warning": "Movimentações já feitas não poderão mais ser desfeitas no TwinCheck. Seus arquivos ficam onde estão.",
+    "reset.kept_list": "Usuários, senhas, funções, grupos, pastas de origem/destino, configurações, nomes excluídos, preferências de idioma/tema/linhas/avisos, configuração do banco e cofre criptografado. Histórico, Diagnóstico e Registro de segurança são mantidos se não selecionados.",
+    "reset.no_files": "Somente registros do banco serão excluídos. Seus arquivos ficam onde estão.",
+    "reset.disk_check_hint": "Após a troca, compare o novo banco com o disco. Hashes de amostra/completos leem os arquivos e demoram mais; diferenças vão para revisão, sem alterações automáticas.",
+    "reset.test_sqlite": "{target} ainda não existe: um banco novo e vazio será criado em /state ao clicar em Trocar banco de dados. O banco atual não é alterado.",
+    "reset.test_mariadb": "O banco MariaDB vazio será preparado ao clicar em Trocar banco de dados. O banco atual não é alterado.",
+    "reset.test_existing": "Banco TwinCheck existente: esquema {version}; {files}. Será reutilizado após confirmação. O banco atual não é alterado.",
+    "dashboard.freed": "{size} podem ser liberados",
+    "dashboard.media": "{photos} · {videos}",
+    "dashboard.decisions": "{decided} · {flagged}",
+    "dashboard.libraries_disks": "{libraries} em {disks}",
+    "dashboard.running_pill": {
+      "one": "Trabalhos: {count} em execução",
+      "many": "Trabalhos: {count} em execução",
+      "other": "Trabalhos: {count} em execução"
+    },
+    "dashboard.completed_24h": {
+      "one": "{count} nas últimas 24 horas",
+      "many": "{count} nas últimas 24 horas",
+      "other": "{count} nas últimas 24 horas"
+    },
+    "dashboard.undated": {
+      "one": "{count} sem data não exibidos",
+      "many": "{count} sem data não exibidos",
+      "other": "{count} sem data não exibidos"
+    },
+    "dashboard.bytes": {
+      "one": "{count} byte",
+      "many": "{count} bytes",
+      "other": "{count} bytes"
+    },
+    "dashboard.media.photos": {
+      "one": "{count} foto",
+      "many": "{count} fotos",
+      "other": "{count} fotos"
+    },
+    "dashboard.media.videos": {
+      "one": "{count} vídeo",
+      "many": "{count} vídeos",
+      "other": "{count} vídeos"
+    },
+    "dashboard.libraries_disks.libraries": {
+      "one": "{count} biblioteca",
+      "many": "{count} bibliotecas",
+      "other": "{count} bibliotecas"
+    },
+    "dashboard.libraries_disks.disks": {
+      "one": "{count} disco",
+      "many": "{count} discos",
+      "other": "{count} discos"
+    },
+    "dashboard.decisions.decided": {
+      "one": "{count} decidido",
+      "many": "{count} decididos",
+      "other": "{count} decididos"
+    },
+    "dashboard.decisions.flagged": {
+      "one": "{count} sinalizado",
+      "many": "{count} sinalizados",
+      "other": "{count} sinalizados"
+    },
+    "dashboard.completed_24h.count": {
+      "one": "{count} trabalho concluído",
+      "many": "{count} trabalhos concluídos",
+      "other": "{count} trabalhos concluídos"
+    },
+    "dashboard.undated.count": {
+      "one": "{count} arquivo",
+      "many": "{count} arquivos",
+      "other": "{count} arquivos"
+    },
+    "reset.test_existing.files": {
+      "one": "{count} arquivo",
+      "many": "{count} arquivos",
+      "other": "{count} arquivos"
+    },
+    "reset.count.files": "Arquivos indexados",
+    "reset.count.jobs": "Tarefas",
+    "reset.count.review_items": "Metadados",
+    "reset.count.plan_items": "Prévia",
+    "reset.count.dup_groups": "Grupos de duplicatas",
+    "reset.count.manifest": "Manifesto",
+    "reset.count.move_journal": "Prévia para desfazer movimentações",
+    "reset.count.meta_changes": "Prévia para desfazer metadados",
+    "reset.count.run_log": "Diagnóstico",
+    "reset.count.security": "Registro de segurança",
+    "error.reset_busy": "Redefinição recusada: há trabalho em execução ou na fila. Aguarde a conclusão.",
+    "error.reset_stale": "Os dados mudaram desde a prévia. Prepare uma nova prévia.",
+    "error.wrong_password": "A senha de admin está incorreta. Nada foi redefinido.",
+    "error.reset_use_wizard": "Use o assistente de manutenção do banco.",
+    "error.no_duplicates": "Não há duplicatas para mover neste escopo.",
+    "job.kind.reset_analysis": "Redefinir dados de análise",
+    "reset.test_empty_sqlite": "O banco SQLite vazio será preparado ao clicar em Trocar banco de dados. O banco atual não é alterado."
   }
 }

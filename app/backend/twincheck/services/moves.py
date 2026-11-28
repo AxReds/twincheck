@@ -19,8 +19,8 @@ from .dedupe import duplicates_folder_target, group_members
 from .scan import iter_dirs
 
 
-def organize_snapshot(app, db, owner: str, params: dict) -> dict:
-    """Fingerprint planning inputs, excluding progress and ordinary log updates."""
+def indexed_snapshot(app, db, owner: str, params: dict) -> dict:
+    """Cheap stored-input fingerprint, also used by the dashboard."""
     def digest(value):
         return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -34,8 +34,20 @@ def organize_snapshot(app, db, owner: str, params: dict) -> dict:
     reviews = db.query("SELECT r.id,r.status,r.decision,r.skipped_at,r.recheck_reason,r.applied "
                        "FROM review_items r JOIN files f ON f.id=r.file_id "
                        "WHERE f.owner_id=? AND f.source_id=? ORDER BY r.id", (owner, source_id))
+    patterns = app.settings_section("scan").get("exclude", [])
+    return {"scope": digest([root, dest, (user or {}).get("sources"), app.settings_section("organize"),
+                             app.library_timezone, patterns]),
+            "analysis": digest(analysis), "decisions": digest(reviews), "indexed_files": digest(files)}
+
+
+def organize_snapshot(app, db, owner: str, params: dict) -> dict:
+    """Fingerprint planning inputs, including disk identity before any move."""
+    snapshot = indexed_snapshot(app, db, owner, params)
+    files = db.query("SELECT id,cur_path,size,mtime_ns,sha256,present,chosen_date,status,phase_meta,phase_org "
+                     "FROM files WHERE owner_id=? AND source_id=? ORDER BY id", (owner, params["source_id"]))
     disk = []
     patterns = app.settings_section("scan").get("exclude", [])
+    root, dest = params["root"], params["dest"]
     for boundary in sorted({root, dest}):
         for _, directory, entries in iter_dirs(boundary, patterns):
             disk.append((directory, "directory"))
@@ -45,9 +57,7 @@ def organize_snapshot(app, db, owner: str, params: dict) -> dict:
                     disk.append((entry.path, st.st_size, st.st_mtime_ns, st.st_ino, st.st_dev))
                 except OSError as exc:
                     disk.append((entry.path, "unreadable", exc.errno))
-    return {"scope": digest([root, dest, (user or {}).get("sources"), app.settings_section("organize"),
-                             app.library_timezone, patterns]),
-            "analysis": digest(analysis), "decisions": digest(reviews), "files": digest([files, disk])}
+    return {**snapshot, "files": hashlib.sha256(json.dumps([files, disk], sort_keys=True, default=str).encode()).hexdigest()}
 
 
 def _candidate_names(name: str, n: int) -> str:
@@ -168,7 +178,8 @@ def dedupe_plan(ctx: JobContext) -> dict:
     seq, recoverable = 0, 0
     users = ctx.app.vault.snapshot()["users"]
     actor = users.get(ctx.owner_id)
-    for g in db.query("SELECT * FROM dup_groups WHERE scope=? AND status='pending' ORDER BY id", (scope,)):
+    for g in db.query("SELECT * FROM dup_groups WHERE " + ("scope<>'global'" if scope == "all" else "scope=?") +
+                      " AND status='pending' ORDER BY id", () if scope == "all" else (scope,)):
         ctx.check()
         for m in group_members(db, g, actor, ctx.app.settings.data_dir.as_posix()):
             if m["id"] == g["keeper_file_id"] or m["status"] == "dup_moved":

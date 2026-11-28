@@ -932,7 +932,7 @@
     "review.example_orientation": "p. ex. 1",
     "review.example_title": "p. ex. Vacances",
     "review.example_description": "p. ex. Photo de famille",
-    "analysis.reason.never_analyzed": "Cette bibliothèque n'a jamais été analysée.",
+    "analysis.reason.never_analyzed": "Pas encore de résultats. Lancez Analyser la bibliothèque. Vos fichiers sont seulement lus : rien n’est déplacé ni modifié.",
     "analysis.reason.older_version": "Votre bibliothèque a été analysée avec une ancienne version de TwinCheck. Lancez Analyser la bibliothèque pour voir les résultats actuels. Les fichiers sont uniquement lus : rien n'est déplacé ni modifié.",
     "analysis.changed_since": "Les fichiers sur disque ont changé depuis l'analyse du {date}.",
     "org.last_preview": {
@@ -1241,6 +1241,162 @@
       "many": "{count} cœurs",
       "one": "{count} cœur",
       "other": "{count} cœurs"
-    }
+    },
+    "dashboard.analysis_needed": "Analyse nécessaire",
+    "dashboard.files": "Fichiers indexés",
+    "dashboard.duplicates": "Doublons à vérifier",
+    "dashboard.metadata": "Métadonnées à vérifier",
+    "dashboard.ready": "Prêts à organiser",
+    "dashboard.no_data": "Pas encore de données",
+    "dashboard.no_preview": "Pas encore d’aperçu",
+    "dashboard.preview_ready": "Dernier aperçu",
+    "dashboard.review_duplicates": "Vérifier les doublons",
+    "dashboard.review_metadata": "Vérifier les métadonnées",
+    "dashboard.open_preview": "Ouvrir l’aperçu",
+    "dashboard.libraries": "Bibliothèques",
+    "dashboard.library": "Bibliothèque",
+    "dashboard.details": "Détails",
+    "dashboard.free": "Espace libre",
+    "dashboard.same_disk_label": "Même disque",
+    "dashboard.indexed_size": "Taille indexée",
+    "dashboard.all_jobs": "Toutes les tâches",
+    "dashboard.all_libraries": "Toutes les bibliothèques",
+    "dashboard.users_total": "Total des utilisateurs",
+    "dashboard.users_disabled": "Verrouillés / désactivés",
+    "dashboard.failed_24h": "Connexions échouées en 24 heures",
+    "dashboard.system": "Système",
+    "dashboard.version": "Version de TwinCheck",
+    "dashboard.years": "Photos et vidéos par année",
+    "dashboard.types": "Types de fichiers",
+    "dashboard.chart_data": "Données du graphique",
+    "dashboard.year": "Année",
+    "dashboard.other": "Autres",
+    "dashboard.operations": "Opérations récentes",
+    "dashboard.operation_id": "#",
+    "dashboard.cameras": "Appareils les plus utilisés",
+    "dashboard.how": "Fonctionnement de TwinCheck",
+    "dashboard.no_duplicates": "Aucun doublon à déplacer dans ce périmètre",
+    "reset.connection": "Connexion",
+    "reset.maintenance": "Maintenance",
+    "reset.title": "Réinitialiser les données d’analyse",
+    "reset.all_users": "Tous les utilisateurs",
+    "reset.scope": "Périmètre",
+    "reset.history": "Effacer aussi Historique et annulation",
+    "reset.diagnostics": "Effacer aussi Diagnostic",
+    "reset.security": "Effacer aussi Journal de sécurité",
+    "reset.step1": "1. Périmètre et options",
+    "reset.step2": "2. Aperçu",
+    "reset.step3": "3. Confirmer",
+    "reset.deleted": "Données à supprimer",
+    "reset.kept": "Ce qui est conservé",
+    "reset.export_first": "Télécharger d’abord un export",
+    "reset.preview": "Aperçu de la réinitialisation",
+    "reset.run": "Réinitialiser les données d’analyse",
+    "reset.type_reset": "Saisissez RESET",
+    "reset.password": "Mot de passe admin",
+    "reset.last_schema_change": "Dernière modification du schéma",
+    "reset.test_passed": "✓ Test réussi.",
+    "reset.test_failed": "Échec du test.",
+    "reset.done": "Données d’analyse réinitialisées. Lancez Analyser la bibliothèque pour reconstruire les résultats.",
+    "dashboard.empty": "Pas encore de données : lancez Analyser la bibliothèque.",
+    "dashboard.same_disk": "Source et destination sur le même disque : déplacements instantanés, sans copie.",
+    "dashboard.different_disks": "Disques différents : les fichiers sont copiés, vérifiés puis retirés de la source.",
+    "dashboard.scope_user": "Mes sources : doublons dans vos dossiers attribués, pas entre utilisateurs.",
+    "dashboard.scope_all": "Toutes les bibliothèques : groupes de doublons de chaque utilisateur dans ses dossiers attribués. Les utilisateurs ne sont pas comparés entre eux.",
+    "dashboard.scope_global": "Global : fichiers identiques entre bibliothèques d’utilisateurs différents. Nécessite une analyse globale distincte.",
+    "reset.intro": "Prévisualisez et confirmez la suppression des seules données d’analyse. Aucun fichier n’est ouvert, déplacé ou modifié. Les tâches en cours ou en attente bloquent la réinitialisation.",
+    "reset.history_warning": "Les déplacements effectués ne pourront plus être annulés dans TwinCheck. Vos fichiers restent où ils sont.",
+    "reset.kept_list": "Utilisateurs, mots de passe, rôles, groupes, dossiers source/destination, paramètres, noms exclus, préférences langue/thème/lignes/avis, configuration de base et coffre chiffré. Historique, Diagnostic et Journal de sécurité sont conservés sauf sélection.",
+    "reset.no_files": "Seules les données de la base seront supprimées. Vos fichiers restent où ils sont.",
+    "reset.disk_check_hint": "Après changement, comparez la nouvelle base au disque. Les empreintes échantillonnées/complètes lisent les fichiers et prennent plus de temps ; les différences vont en vérification, sans modification automatique.",
+    "reset.test_sqlite": "{target} n’existe pas encore : une nouvelle base vide sera créée dans /state en cliquant sur Changer de base. La base actuelle n’est pas modifiée.",
+    "reset.test_mariadb": "La base MariaDB vide sera préparée lors du changement de base. La base actuelle n’est pas modifiée.",
+    "reset.test_existing": "Base TwinCheck existante : schéma {version} ; {files}. Réutilisation après confirmation. La base actuelle n’est pas modifiée.",
+    "dashboard.freed": "{size} récupérables",
+    "dashboard.media": "{photos} · {videos}",
+    "dashboard.decisions": "{decided} · {flagged}",
+    "dashboard.libraries_disks": "{libraries} sur {disks}",
+    "dashboard.running_pill": {
+      "one": "Tâches : {count} en cours",
+      "many": "Tâches : {count} en cours",
+      "other": "Tâches : {count} en cours"
+    },
+    "dashboard.completed_24h": {
+      "one": "{count} au cours des dernières 24 heures",
+      "many": "{count} au cours des dernières 24 heures",
+      "other": "{count} au cours des dernières 24 heures"
+    },
+    "dashboard.undated": {
+      "one": "{count} sans date non affichés",
+      "many": "{count} sans date non affichés",
+      "other": "{count} sans date non affichés"
+    },
+    "dashboard.bytes": {
+      "one": "{count} octet",
+      "many": "{count} octets",
+      "other": "{count} octets"
+    },
+    "dashboard.media.photos": {
+      "one": "{count} photo",
+      "many": "{count} photos",
+      "other": "{count} photos"
+    },
+    "dashboard.media.videos": {
+      "one": "{count} vidéo",
+      "many": "{count} vidéos",
+      "other": "{count} vidéos"
+    },
+    "dashboard.libraries_disks.libraries": {
+      "one": "{count} bibliothèque",
+      "many": "{count} bibliothèques",
+      "other": "{count} bibliothèques"
+    },
+    "dashboard.libraries_disks.disks": {
+      "one": "{count} disque",
+      "many": "{count} disques",
+      "other": "{count} disques"
+    },
+    "dashboard.decisions.decided": {
+      "one": "{count} décidé",
+      "many": "{count} décidés",
+      "other": "{count} décidés"
+    },
+    "dashboard.decisions.flagged": {
+      "one": "{count} signalé",
+      "many": "{count} signalés",
+      "other": "{count} signalés"
+    },
+    "dashboard.completed_24h.count": {
+      "one": "{count} tâche terminée",
+      "many": "{count} tâches terminées",
+      "other": "{count} tâches terminées"
+    },
+    "dashboard.undated.count": {
+      "one": "{count} fichier",
+      "many": "{count} fichiers",
+      "other": "{count} fichiers"
+    },
+    "reset.test_existing.files": {
+      "one": "{count} fichier",
+      "many": "{count} fichiers",
+      "other": "{count} fichiers"
+    },
+    "reset.count.files": "Fichiers indexés",
+    "reset.count.jobs": "Tâches",
+    "reset.count.review_items": "Métadonnées",
+    "reset.count.plan_items": "Aperçu",
+    "reset.count.dup_groups": "Groupes de doublons",
+    "reset.count.manifest": "Manifeste",
+    "reset.count.move_journal": "Aperçu de l'annulation des déplacements",
+    "reset.count.meta_changes": "Aperçu de l'annulation des métadonnées",
+    "reset.count.run_log": "Diagnostic",
+    "reset.count.security": "Journal de sécurité",
+    "error.reset_busy": "Réinitialisation refusée : une tâche est en cours ou en attente. Attendez la fin des tâches.",
+    "error.reset_stale": "Les données ont changé depuis l’aperçu. Préparez un nouvel aperçu.",
+    "error.wrong_password": "Le mot de passe admin est incorrect. Rien n’a été réinitialisé.",
+    "error.reset_use_wizard": "Utilisez l’assistant Maintenance de la base.",
+    "error.no_duplicates": "Aucun doublon à déplacer dans ce périmètre.",
+    "job.kind.reset_analysis": "Réinitialiser les données d’analyse",
+    "reset.test_empty_sqlite": "La base SQLite vide sera préparée lors du changement de base. La base actuelle n’est pas modifiée."
   }
 }

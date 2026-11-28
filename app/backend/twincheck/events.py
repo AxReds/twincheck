@@ -39,6 +39,7 @@ EVENTS: dict[str, str] = {
     "PASSWORD_RESET_CLI": "Password of {username} reset from the container console",
     "USER_CREATED": "User {username} created with role {role} by {actor}",
     "USER_UPDATED": "User {username} updated by {actor}",
+    "ANALYSIS_RESET": "Analysis data reset by {actor}; scope {scope}; options {options}; deleted counts {counts}",
     "USER_DELETED": "User {username} deleted by {actor}",
     "GROUP_CREATED": "Group {name} created by {actor}",
     "GROUP_UPDATED": "Group {name} updated by {actor}",

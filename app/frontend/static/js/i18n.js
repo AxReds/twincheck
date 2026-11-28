@@ -83,6 +83,7 @@ export const fmt = {
     const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'];
     let i = 0; let v = Number(n);
     while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+    if (i === 0) return t('dashboard.bytes', { count: v });
     return new Intl.NumberFormat(lang, { style: 'unit', unit: units[i], unitDisplay: 'short', maximumFractionDigits: i ? 1 : 0 }).format(v);
   },
   date(iso, timeZone) {

@@ -16,7 +16,7 @@ export const state = { boot: null, user: null, locales: [], perms: {}, stopMetri
 const root = document.getElementById('app');
 
 const ROUTES = [
-  [/^#\/?$/, () => tool.home], [/^#\/home$/, () => tool.home], [/^#\/analyze$/, () => tool.scan],
+  [/^#\/?$/, () => tool.home], [/^#\/home$/, () => tool.home], [/^#\/analyze(?:\?.*)?$/, () => tool.scan],
   [/^#\/duplicates(?:\?.*)?$/, () => tool.duplicates], [/^#\/metadata(?:\/(review))?(?:\?.*)?$/, () => tool.metadata],
   [/^#\/metadata\/review\/(\d+)$/, () => review.item], [/^#\/organize$/, () => tool.organize], [/^#\/plans\/(\d+)(?:\?.*)?$/, () => tool.plan],
   [/^#\/report(?:\?.*)?$/, () => tool.report], [/^#\/jobs(?:\?.*)?$/, () => tool.jobs], [/^#\/logs(?:\?.*)?$/, () => tool.logs], [/^#\/me$/, () => tool.me],
@@ -67,6 +67,7 @@ function clearSession() {
   stopMetrics();
   if (state.view?.destroy) state.view.destroy();
   state.view = null;
+  shell?.headerObserver?.disconnect();
   shell = null;
   routeGeneration++;
   setCsrf('');
@@ -80,6 +81,7 @@ function clearSession() {
 async function renderShell() {
   stopPolling();
   stopMetrics();
+  shell?.headerObserver?.disconnect();
   routeGeneration++;
   if (state.view?.destroy) state.view.destroy();
   state.view = null;
@@ -88,21 +90,18 @@ async function renderShell() {
     return;
   }
   const metrics = h('div', { class: 'metrics', id: 'metrics' });
-  const toggle = h('button', { type: 'button', class: 'btn small metrics-toggle', 'aria-expanded': 'false', 'aria-controls': 'metrics' }, t('header.system'));
-  toggle.addEventListener('click', () => {
-    const open = metrics.classList.toggle('open');
-    toggle.setAttribute('aria-expanded', String(open));
-  });
   const main = h('main', { class: 'content', id: 'content', tabindex: '-1' });
   const header = h('header', { class: 'topbar' },
     brand('#/home'),
-    toggle, metrics, h('div', { class: 'header-actions' }, themeToggle(), userMenu()));
+    metrics, h('div', { class: 'header-actions' }, themeToggle(), userMenu()));
   const nav = h('nav', { class: 'mainnav', 'aria-label': t('nav.label') },
     NAV.map(([href, key, name]) => h('a', { href, title: t(key), 'aria-label': t(key) }, icon(name), h('span', { class: 'nav-label' }, t(key)))));
   const databaseBanner = databaseNotice(state);
   databaseBanner.classList.add('content');
   databaseBanner.hidden = state.boot.db?.connected !== false;
-  shell = { header, nav, main, metrics, databaseBanner, updateMetrics: dataView(metrics) };
+  const headerObserver = new ResizeObserver(() => nav.style.setProperty('--menu-header-height', header.getBoundingClientRect().height + 'px'));
+  headerObserver.observe(header);
+  shell = { header, nav, main, metrics, databaseBanner, headerObserver, updateMetrics: dataView(metrics) };
   const security = state.boot.security_banner;
   const securityBanner = security && !security.dismissed && (security.last || security.failed)
     ? h('div', { class: 'content notice security-banner' + (security.failed ? ' warn' : ''), role: 'status' },
@@ -152,7 +151,11 @@ function userMenu() {
     h('a', { class: 'menu-row', href: '#/me' }, icon('key-round'), h('span', { class: 'nav-label' }, t('user.change_password'))),
     h('button', { type: 'button', class: 'menu-row link', onclick: logout }, icon('log-out'), h('span', { class: 'nav-label' }, t('user.logout'))));
   const btn = h('button', { type: 'button', class: 'btn user-btn', 'aria-haspopup': 'true', 'aria-expanded': 'false' }, u.username, ' ▾');
-  btn.addEventListener('click', () => { panel.hidden = !panel.hidden; btn.setAttribute('aria-expanded', String(!panel.hidden)); });
+  btn.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    btn.setAttribute('aria-expanded', String(!panel.hidden));
+    if (shell?.nav) shell.nav.style.setProperty('--menu-header-height', shell.header.getBoundingClientRect().height + 'px');
+  });
   return h('div', { class: 'usermenu' }, btn, panel);
 }
 
@@ -187,17 +190,6 @@ async function logout() {
   location.reload();
 }
 
-function level(l) { return l === 'critical' ? 'crit' : l === 'warning' ? 'warn' : ''; }
-
-function chip(labelKey, value, cls = '', title) {
-  return h('div', { class: 'chip ' + cls, title: title || t(labelKey) + ': ' + value }, h('span', { class: 'chip-label' }, t(labelKey)), h('span', { class: 'chip-value' }, value));
-}
-
-function vol(v) {
-  if (!v || v.total === null || v.total === undefined) return t('common.na');
-  return t('header.disk_value', { used: fmt.bytes(v.used), total: fmt.bytes(v.total), pct: fmt.percent(v.used_pct) }) + (v.read_only ? ' · ' + t('header.read_only') : '');
-}
-
 let lastMetrics = null;
 async function refreshMetrics() {
   const m = await get('/api/sysinfo');
@@ -211,30 +203,9 @@ async function refreshMetrics() {
 function drawMetrics() {
   const m = lastMetrics;
   if (!m || !shell) return;
-  const mem = m.memory || {};
-  const disks = (m.disks || []).map((d) => h('div', { class: 'disk-row' },
-    h('strong', {}, d.label), ' ',
-    h('span', { class: 'chip-label' }, t('header.source')), ' ', h('code', {}, d.source_path), ' ',
-    h('span', { class: level(d.source.level) }, vol(d.source)), ' · ', h('span', { class: 'muted' }, (d.source.mount_point || t('common.na')) + ' (' + (d.source.fstype || t('common.na')) + ')'),
-    h('br'),
-    h('span', { class: 'chip-label' }, t('header.destination')), ' ', h('code', {}, d.dest_path), ' ',
-    h('span', { class: level(d.dest.level) }, vol(d.dest)), ' · ',
-    d.same_volume === null ? t('common.na') : (d.same_volume ? h('span', { class: 'ok' }, t('header.same_volume')) : h('span', { class: 'warn' }, t('header.different_volume'))),
-    ' · ', t('header.indexed_size', { size: d.indexed_bytes === null || d.indexed_bytes === undefined ? t('common.na') : fmt.bytes(d.indexed_bytes) })));
-  const db = m.database || {};
   shell.updateMetrics(m, () => [
-    chip('header.host', m.host || t('common.na')),
-    chip('header.os', [m.os, m.kernel, m.arch].map((x) => x || t('common.na')).join(' · ')),
-    chip('header.cpu', t('header.cpu_value', { cores: m.cpu.cores ?? t('common.na'), pct: fmt.percent(m.cpu.percent) }) +
-      ' · ' + t('header.load', { load: m.cpu.load ? m.cpu.load.map((x) => fmt.number(x)).join(' ') : t('common.na') })),
-    chip('header.memory', mem.total ? t('header.disk_value', { used: fmt.bytes(mem.used), total: fmt.bytes(mem.total), pct: fmt.percent(mem.percent) }) : t('common.na')),
-    chip('header.data', vol(m.volumes.data), level(m.volumes.data.level)),
-    chip('header.state', vol(m.volumes.state), level(m.volumes.state.level)),
-    chip('header.uptime', t('header.uptime_value', { system: fmt.duration(m.uptime.system), container: fmt.duration(m.uptime.container) })),
-    chip('header.database', (db.type ? t('db.type.' + db.type) : t('common.na')) + ' · ' + (db.connected ? t('header.connected') : t('header.not_connected')) +
-      (db.schema_version ? ' · ' + t('header.schema', { version: db.schema_version }) : ''), db.connected ? '' : 'crit'),
-    h('a', { class: 'chip link', href: '#/jobs', title: t('header.jobs_running', { count: m.jobs_running }) }, h('span', { class: 'chip-label' }, t('header.jobs')), h('span', { class: 'chip-value' }, t('header.jobs_running', { count: m.jobs_running }))),
-    disks.length ? h('details', { class: 'chip disks' }, h('summary', {}, t('header.disks', { count: disks.length })), h('div', { class: 'disk-panel' }, disks)) : null]);
+    h('a', { class: 'jobs-pill btn small', href: '#/jobs?status=running' },
+      t('dashboard.running_pill', { count: m.jobs_running }))]);
 }
 
 export async function route() {
@@ -299,7 +270,7 @@ function highlightSection(hash) {
 }
 
 window.addEventListener('hashchange', route);
-window.addEventListener('pagehide', () => { stopPolling(); stopMetrics(); cancelReads(); state.view?.destroy?.(); });
+window.addEventListener('pagehide', () => { stopPolling(); stopMetrics(); cancelReads(); state.view?.destroy?.(); shell?.headerObserver?.disconnect(); });
 window.addEventListener('pageshow', (event) => { if (event.persisted) boot(); });
 window.addEventListener('po:unauthenticated', () => {
   if (!shell) return;

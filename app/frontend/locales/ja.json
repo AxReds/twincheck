@@ -886,7 +886,7 @@
     "review.example_orientation": "例：1",
     "review.example_title": "例：休暇",
     "review.example_description": "例：家族写真",
-    "analysis.reason.never_analyzed": "このライブラリはまだ解析されていません。",
+    "analysis.reason.never_analyzed": "まだ解析結果がありません。ライブラリ解析を実行してください。ファイルを読むだけで、移動や変更はしません。",
     "analysis.reason.older_version": "ライブラリは古い TwinCheck で解析されました。現在の結果を見るにはライブラリを解析してください。ファイルを読むだけで、移動や変更は行いません。",
     "analysis.changed_since": "{date} の解析以降、ディスク上のファイルが変更されています。",
     "org.last_preview": {
@@ -1095,6 +1095,136 @@
     },
     "header.cpu_value.cores": {
       "other": "{count} コア"
-    }
+    },
+    "dashboard.analysis_needed": "解析が必要です",
+    "dashboard.files": "索引済みファイル",
+    "dashboard.duplicates": "確認する重複",
+    "dashboard.metadata": "確認するメタデータ",
+    "dashboard.ready": "整理可能なファイル",
+    "dashboard.no_data": "まだデータがありません",
+    "dashboard.no_preview": "まだプレビューがありません",
+    "dashboard.preview_ready": "最新のプレビュー",
+    "dashboard.review_duplicates": "重複を確認",
+    "dashboard.review_metadata": "メタデータを確認",
+    "dashboard.open_preview": "プレビューを開く",
+    "dashboard.libraries": "ライブラリ",
+    "dashboard.library": "ライブラリ",
+    "dashboard.details": "詳細",
+    "dashboard.free": "空き容量",
+    "dashboard.same_disk_label": "同じディスク",
+    "dashboard.indexed_size": "索引済み容量",
+    "dashboard.all_jobs": "すべてのジョブ",
+    "dashboard.all_libraries": "すべてのライブラリ",
+    "dashboard.users_total": "ユーザー総数",
+    "dashboard.users_disabled": "ロック / 無効",
+    "dashboard.failed_24h": "24時間以内のログイン失敗",
+    "dashboard.system": "システム",
+    "dashboard.version": "TwinCheck バージョン",
+    "dashboard.years": "年別の写真と動画",
+    "dashboard.types": "ファイルの種類",
+    "dashboard.chart_data": "グラフのデータ",
+    "dashboard.year": "年",
+    "dashboard.other": "その他",
+    "dashboard.operations": "最近の操作",
+    "dashboard.operation_id": "#",
+    "dashboard.cameras": "使用頻度の高いカメラ",
+    "dashboard.how": "TwinCheck の仕組み",
+    "dashboard.no_duplicates": "この範囲に移動する重複はありません",
+    "reset.connection": "接続",
+    "reset.maintenance": "メンテナンス",
+    "reset.title": "解析データをリセット",
+    "reset.all_users": "すべてのユーザー",
+    "reset.scope": "範囲",
+    "reset.history": "履歴と取り消しも消去",
+    "reset.diagnostics": "診断も消去",
+    "reset.security": "セキュリティログも消去",
+    "reset.step1": "1. 範囲とオプション",
+    "reset.step2": "2. プレビュー",
+    "reset.step3": "3. 確認",
+    "reset.deleted": "削除するデータ",
+    "reset.kept": "保持されるもの",
+    "reset.export_first": "先にエクスポートをダウンロード",
+    "reset.preview": "リセットをプレビュー",
+    "reset.run": "解析データをリセット",
+    "reset.type_reset": "RESET と入力",
+    "reset.password": "admin のパスワード",
+    "reset.last_schema_change": "最後のスキーマ変更",
+    "reset.test_passed": "✓ テストに成功しました。",
+    "reset.test_failed": "テストに失敗しました。",
+    "reset.done": "解析データをリセットしました。ライブラリ解析で結果を再構築してください。",
+    "dashboard.empty": "まだデータがありません。ライブラリ解析を実行してください。",
+    "dashboard.same_disk": "移動元と移動先は同じディスクです。コピーせず即座に移動します。",
+    "dashboard.different_disks": "異なるディスクです。ファイルをコピーして検証してから移動元から取り除きます。",
+    "dashboard.scope_user": "自分の移動元：自分に割り当てられたフォルダ内の重複です。ユーザー間は比較しません。",
+    "dashboard.scope_all": "すべてのライブラリ：各ユーザーの割り当てフォルダ内の重複グループです。ユーザー間は比較しません。",
+    "dashboard.scope_global": "全体：異なるユーザーのライブラリ間の同一ファイルです。別途全体解析が必要です。",
+    "reset.intro": "解析記録のみの削除をプレビューして確認します。ファイルは開かず、移動や変更もしません。実行中・待機中のジョブがあるとリセットできません。",
+    "reset.history_warning": "完了済みの移動は TwinCheck から取り消せなくなります。ファイルは現在の場所に残ります。",
+    "reset.kept_list": "ユーザー、パスワード、役割、グループ、移動元・移動先、すべての設定、除外名、言語・テーマ・行数・非表示ヒントの設定、データベース構成、暗号化保管庫を保持します。履歴・診断・セキュリティログも選択しなければ保持します。",
+    "reset.no_files": "データベースの記録のみを削除します。ファイルは現在の場所に残ります。",
+    "reset.disk_check_hint": "切り替え後、新しいデータベースとディスクを比較します。サンプル・完全ハッシュはファイルを読むため時間がかかります。差異は確認に回され、自動変更しません。",
+    "reset.test_sqlite": "{target} はまだ存在しません。データベース切り替え時に /state に新しい空のデータベースを作成します。現在のデータベースは変更しません。",
+    "reset.test_mariadb": "空の MariaDB データベースは切り替え時に準備します。現在のデータベースは変更しません。",
+    "reset.test_existing": "既存の TwinCheck データベース：スキーマ {version}、{files}。確認後に再利用します。現在のデータベースは変更しません。",
+    "dashboard.freed": "{size} を解放可能",
+    "dashboard.media": "{photos} · {videos}",
+    "dashboard.decisions": "{decided} · {flagged}",
+    "dashboard.libraries_disks": "{libraries}、{disks}",
+    "dashboard.running_pill": {
+      "other": "ジョブ：{count} 件実行中"
+    },
+    "dashboard.completed_24h": {
+      "other": "24時間以内に{count}"
+    },
+    "dashboard.undated": {
+      "other": "日付のない{count}は非表示"
+    },
+    "dashboard.bytes": {
+      "other": "{count} バイト"
+    },
+    "dashboard.media.photos": {
+      "other": "{count} 枚の写真"
+    },
+    "dashboard.media.videos": {
+      "other": "{count} 本の動画"
+    },
+    "dashboard.libraries_disks.libraries": {
+      "other": "{count} 個のライブラリ"
+    },
+    "dashboard.libraries_disks.disks": {
+      "other": "{count} 台のディスク"
+    },
+    "dashboard.decisions.decided": {
+      "other": "{count} 件決定済み"
+    },
+    "dashboard.decisions.flagged": {
+      "other": "{count} 件要注意"
+    },
+    "dashboard.completed_24h.count": {
+      "other": "{count} 件のジョブが完了"
+    },
+    "dashboard.undated.count": {
+      "other": "{count} 件のファイル"
+    },
+    "reset.test_existing.files": {
+      "other": "{count} 件のファイル"
+    },
+    "reset.count.files": "インデックス済みファイル",
+    "reset.count.jobs": "ジョブ",
+    "reset.count.review_items": "メタデータ",
+    "reset.count.plan_items": "プレビュー",
+    "reset.count.dup_groups": "重複グループ",
+    "reset.count.manifest": "マニフェスト",
+    "reset.count.move_journal": "移動の取り消しをプレビュー",
+    "reset.count.meta_changes": "メタデータの取り消しをプレビュー",
+    "reset.count.run_log": "診断",
+    "reset.count.security": "セキュリティログ",
+    "error.reset_busy": "リセットできません。実行中・待機中のジョブがあります。完了を待ってください。",
+    "error.reset_stale": "プレビュー後にデータが変更されました。新しいプレビューを作成してください。",
+    "error.wrong_password": "admin のパスワードが違います。リセットしていません。",
+    "error.reset_use_wizard": "データベースのメンテナンスウィザードを使ってください。",
+    "error.no_duplicates": "この範囲に移動する重複はありません。",
+    "job.kind.reset_analysis": "解析データをリセット",
+    "reset.test_empty_sqlite": "空の SQLite データベースは切り替え時に準備します。現在のデータベースは変更しません。"
   }
 }

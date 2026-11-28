@@ -536,6 +536,10 @@ def set_theme(req: Request):
 # ---------------------------------------------------------------------------------------
 @router.get("/api/sysinfo")
 def system_info(req: Request):
+    return JSONResponse(system_info_data(req))
+
+
+def system_info_data(req: Request) -> dict:
     core = common.app()
     info = sysinfo.system(core.settings, core.db_status(), core.jobs.running_count())
     data_dir = core.settings.data_dir.as_posix()
@@ -561,7 +565,10 @@ def system_info(req: Request):
         except Exception:
             pass
     info["disks"] = sysinfo.source_disks(core.settings, areas, sizes, lambda p: common.disp(req, p))
-    return JSONResponse(info)
+    if core.db_ready and not access.is_admin_role(req.user):
+        info["jobs_running"] = int(core.db.scalar("SELECT COUNT(*) FROM jobs WHERE owner_id=? AND status='running'",
+                                                 (req.user["id"],)) or 0)
+    return info
 
 
 def create_app(core):

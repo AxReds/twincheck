@@ -17,7 +17,7 @@ from .vault import Vault, audit, utcnow
 from .web.security import LoginLimiter, SessionStore
 
 # importing the services registers the job kinds
-from .services import dedupe, metadata, moves, scan, undo, verify  # noqa: F401,E402
+from .services import dedupe, metadata, moves, scan, undo, verify, maintenance  # noqa: F401,E402
 from .db import transfer  # noqa: F401,E402
 from .exif import ExifTool
 

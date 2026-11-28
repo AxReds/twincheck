@@ -909,7 +909,7 @@
     "review.example_orientation": "z. B. 1",
     "review.example_title": "z. B. Urlaub",
     "review.example_description": "z. B. Familienfoto",
-    "analysis.reason.never_analyzed": "Diese Bibliothek wurde noch nie analysiert.",
+    "analysis.reason.never_analyzed": "Noch keine Analyseergebnisse. Starten Sie Bibliothek analysieren. Dateien werden nur gelesen: nichts wird verschoben oder geändert.",
     "analysis.reason.older_version": "Ihre Bibliothek wurde mit einer älteren TwinCheck-Version analysiert. Führen Sie Bibliothek analysieren aus, um aktuelle Ergebnisse zu sehen. Dateien werden nur gelesen: nichts wird verschoben oder geändert.",
     "analysis.changed_since": "Dateien auf dem Datenträger haben sich seit der Analyse vom {date} geändert.",
     "org.last_preview": {
@@ -1168,6 +1168,149 @@
     "header.cpu_value.cores": {
       "one": "{count} Kern",
       "other": "{count} Kerne"
-    }
+    },
+    "dashboard.analysis_needed": "Analyse erforderlich",
+    "dashboard.files": "Indexierte Dateien",
+    "dashboard.duplicates": "Zu prüfende Duplikate",
+    "dashboard.metadata": "Zu prüfende Metadaten",
+    "dashboard.ready": "Bereit zum Organisieren",
+    "dashboard.no_data": "Noch keine Daten",
+    "dashboard.no_preview": "Noch keine Vorschau",
+    "dashboard.preview_ready": "Letzte Vorschau",
+    "dashboard.review_duplicates": "Duplikate prüfen",
+    "dashboard.review_metadata": "Metadaten prüfen",
+    "dashboard.open_preview": "Vorschau öffnen",
+    "dashboard.libraries": "Bibliotheken",
+    "dashboard.library": "Bibliothek",
+    "dashboard.details": "Details",
+    "dashboard.free": "Freier Speicher",
+    "dashboard.same_disk_label": "Gleicher Datenträger",
+    "dashboard.indexed_size": "Indexierte Größe",
+    "dashboard.all_jobs": "Alle Aufträge",
+    "dashboard.all_libraries": "Alle Bibliotheken",
+    "dashboard.users_total": "Benutzer insgesamt",
+    "dashboard.users_disabled": "Gesperrt / deaktiviert",
+    "dashboard.failed_24h": "Fehlgeschlagene Anmeldungen in 24 Stunden",
+    "dashboard.system": "System",
+    "dashboard.version": "TwinCheck-Version",
+    "dashboard.years": "Fotos und Videos pro Jahr",
+    "dashboard.types": "Dateitypen",
+    "dashboard.chart_data": "Diagrammdaten",
+    "dashboard.year": "Jahr",
+    "dashboard.other": "Andere",
+    "dashboard.operations": "Letzte Vorgänge",
+    "dashboard.operation_id": "#",
+    "dashboard.cameras": "Häufigste Kameras",
+    "dashboard.how": "So funktioniert TwinCheck",
+    "dashboard.no_duplicates": "Keine zu verschiebenden Duplikate in diesem Bereich",
+    "reset.connection": "Verbindung",
+    "reset.maintenance": "Wartung",
+    "reset.title": "Analysedaten zurücksetzen",
+    "reset.all_users": "Alle Benutzer",
+    "reset.scope": "Bereich",
+    "reset.history": "Auch Verlauf und Rückgängig löschen",
+    "reset.diagnostics": "Auch Diagnose löschen",
+    "reset.security": "Auch Sicherheitsprotokoll löschen",
+    "reset.step1": "1. Bereich und Optionen",
+    "reset.step2": "2. Vorschau",
+    "reset.step3": "3. Bestätigen",
+    "reset.deleted": "Zu löschende Daten",
+    "reset.kept": "Was erhalten bleibt",
+    "reset.export_first": "Zuerst Export herunterladen",
+    "reset.preview": "Zurücksetzen voranzeigen",
+    "reset.run": "Analysedaten zurücksetzen",
+    "reset.type_reset": "RESET eingeben",
+    "reset.password": "Admin-Passwort",
+    "reset.last_schema_change": "Letzte Schemaänderung",
+    "reset.test_passed": "✓ Test bestanden.",
+    "reset.test_failed": "Test fehlgeschlagen.",
+    "reset.done": "Analysedaten zurückgesetzt. Bibliothek analysieren baut die Ergebnisse neu auf.",
+    "dashboard.empty": "Noch keine Daten – starten Sie Bibliothek analysieren.",
+    "dashboard.same_disk": "Quelle und Ziel auf demselben Datenträger: sofortiges Verschieben ohne Kopie.",
+    "dashboard.different_disks": "Verschiedene Datenträger: Dateien werden kopiert, geprüft und dann von der Quelle entfernt.",
+    "dashboard.scope_user": "Meine Quellen: Duplikate in Ihren zugewiesenen Ordnern, nicht zwischen Benutzern.",
+    "dashboard.scope_all": "Alle Bibliotheken: Duplikatgruppen je Benutzer in dessen zugewiesenen Ordnern. Kein Vergleich zwischen Benutzern.",
+    "dashboard.scope_global": "Global: identische Dateien zwischen Bibliotheken verschiedener Benutzer. Erfordert eine separate globale Analyse.",
+    "reset.intro": "Nur Analysedaten nach Vorschau und Bestätigung entfernen. Keine Bibliotheksdatei wird geöffnet, verschoben oder geändert. Laufende oder wartende Aufträge verhindern den Reset.",
+    "reset.history_warning": "Bereits erfolgte Verschiebungen können in TwinCheck nicht mehr rückgängig gemacht werden. Ihre Dateien bleiben an ihrem Ort.",
+    "reset.kept_list": "Benutzer, Passwörter, Rollen, Gruppen, Quell-/Zielordner, alle Einstellungen, ausgeschlossene Namen, Sprach-/Design-/Zeilen-/Hinweispräferenzen, Datenbankkonfiguration und verschlüsselter Tresor. Verlauf, Diagnose und Sicherheitsprotokoll bleiben ohne Auswahl erhalten.",
+    "reset.no_files": "Nur Datenbankeinträge werden gelöscht. Ihre Dateien bleiben an ihrem Ort.",
+    "reset.disk_check_hint": "Nach dem Wechsel wird die neue Datenbank mit dem Datenträger verglichen. Stichproben-/Vollhashes lesen Dateibytes und dauern länger; Unterschiede gehen zur Prüfung, ohne automatische Änderungen.",
+    "reset.test_sqlite": "{target} existiert noch nicht: Eine neue, leere Datenbank wird beim Datenbankwechsel in /state angelegt. Ihre aktuelle Datenbank bleibt unverändert.",
+    "reset.test_mariadb": "Die leere MariaDB-Datenbank wird beim Wechsel vorbereitet. Ihre aktuelle Datenbank bleibt unverändert.",
+    "reset.test_existing": "Vorhandene TwinCheck-Datenbank: Schema {version}; {files}. Wiederverwendung nach Bestätigung. Die aktuelle Datenbank bleibt unverändert.",
+    "dashboard.freed": "{size} freigebbar",
+    "dashboard.media": "{photos} · {videos}",
+    "dashboard.decisions": "{decided} · {flagged}",
+    "dashboard.libraries_disks": "{libraries} auf {disks}",
+    "dashboard.running_pill": {
+      "one": "Aufträge: {count} laufen",
+      "other": "Aufträge: {count} laufen"
+    },
+    "dashboard.completed_24h": {
+      "one": "{count} in den letzten 24 Stunden",
+      "other": "{count} in den letzten 24 Stunden"
+    },
+    "dashboard.undated": {
+      "one": "{count} ohne Datum werden nicht angezeigt",
+      "other": "{count} ohne Datum werden nicht angezeigt"
+    },
+    "dashboard.bytes": {
+      "one": "{count} Byte",
+      "other": "{count} Bytes"
+    },
+    "dashboard.media.photos": {
+      "one": "{count} Foto",
+      "other": "{count} Fotos"
+    },
+    "dashboard.media.videos": {
+      "one": "{count} Video",
+      "other": "{count} Videos"
+    },
+    "dashboard.libraries_disks.libraries": {
+      "one": "{count} Bibliothek",
+      "other": "{count} Bibliotheken"
+    },
+    "dashboard.libraries_disks.disks": {
+      "one": "{count} Datenträger",
+      "other": "{count} Datenträgern"
+    },
+    "dashboard.decisions.decided": {
+      "one": "{count} entschieden",
+      "other": "{count} entschieden"
+    },
+    "dashboard.decisions.flagged": {
+      "one": "{count} markiert",
+      "other": "{count} markiert"
+    },
+    "dashboard.completed_24h.count": {
+      "one": "{count} Auftrag abgeschlossen",
+      "other": "{count} Aufträge abgeschlossen"
+    },
+    "dashboard.undated.count": {
+      "one": "{count} Datei",
+      "other": "{count} Dateien"
+    },
+    "reset.test_existing.files": {
+      "one": "{count} Datei",
+      "other": "{count} Dateien"
+    },
+    "reset.count.files": "Indexierte Dateien",
+    "reset.count.jobs": "Aufträge",
+    "reset.count.review_items": "Metadaten",
+    "reset.count.plan_items": "Vorschau",
+    "reset.count.dup_groups": "Duplikatgruppen",
+    "reset.count.manifest": "Manifest",
+    "reset.count.move_journal": "Vorschau: Verschiebungen rückgängig",
+    "reset.count.meta_changes": "Vorschau: Metadaten rückgängig",
+    "reset.count.run_log": "Diagnose",
+    "reset.count.security": "Sicherheitsprotokoll",
+    "error.reset_busy": "Reset verweigert: Ein Auftrag läuft oder wartet. Warten Sie auf den Abschluss aller Aufträge.",
+    "error.reset_stale": "Daten seit der Vorschau geändert. Erstellen Sie eine neue Vorschau.",
+    "error.wrong_password": "Das Admin-Passwort ist falsch. Nichts wurde zurückgesetzt.",
+    "error.reset_use_wizard": "Verwenden Sie den Datenbank-Wartungsassistenten.",
+    "error.no_duplicates": "Keine zu verschiebenden Duplikate in diesem Bereich.",
+    "job.kind.reset_analysis": "Analysedaten zurücksetzen",
+    "reset.test_empty_sqlite": "Die leere SQLite-Datenbank wird beim Wechsel vorbereitet. Ihre aktuelle Datenbank bleibt unverändert."
   }
 }

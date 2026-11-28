@@ -4,6 +4,57 @@ All notable changes are documented here, following
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.1-rc.14] - 2026-11-28
+
+Pre-release only. Exact `1.0.1-rc.14` and `rc` images only; stable aliases, main
+and OPEN/DRAFT PR #27 remain unchanged. Image tag `1` remains absent.
+
+### Owner verification and changes
+
+- Owner-verified on rc.13 and closed with `verified`: #115, #116, #118.
+  Other previously pending owner checks remain open and untouched.
+- U50 (#120): Home dashboard with scoped KPIs, Libraries/Jobs and admin Users/System,
+  accessible offline inline-SVG year/type charts, recent operations, stored Top cameras,
+  contextual empty states and collapsible five-step help.
+- P7 (#121): compact version/jobs/theme/user header; library/system details move Home,
+  and user-menu panels no longer cover navigation or survive page changes.
+- P5b (#122): one warning-border Analysis needed notice, normal-colour text, read-only
+  assurance and separate Analyze button; no duplicate missing-analysis state.
+- B38 (#123): Home previously aggregated all pending user/global groups, whereas the
+  duplicate page read the admin's own scope or a separately analysed cross-user scope,
+  also filtering own groups by a single latest job. All-library links now sum the same
+  within-user groups as their target, without confusing them with global analysis.
+- P9 (#124): consistent role-specific no-source guidance; counted byte plurals in ten locales.
+- B39 (#125): latest selected-folder historical totals were mixed with current all-folder
+  reliable/review counts. Displayed file counters now share one current scoped population.
+- P10 (#126): zero-group preview disabled with an explanation; old empty duplicate plans
+  show only their message/back link and cannot be confirmed.
+- P8 (#127): connection tests lead with pass/fail and their consequence, current schema/files,
+  no redundant absent-structure row. Last update is correctly labelled Last schema change;
+  disk-check choices have a plain-language explanation.
+- U51 (#128): fixed-admin-only Connection/Maintenance tabs and scope/options → exact-count
+  preview/export → RESET/password reset wizard. Exclusive background reset preserves
+  all library bytes, accounts/settings/preferences/vault; optional history/log clears are
+  scoped, and a Security Log event always survives clearing.
+
+### Upgrade
+
+No migration from rc.13: schema remains 6; no `DB_MIGRATED` for a current database.
+Existing user decisions are unchanged. Recompute saved rc.13 Organize previews once
+for the additional indexed-input fingerprint; full disk validation remains mandatory
+on opening/confirmation/execution. No application dependency, environment parameter,
+Internet call or container hardening change.
+
+### Validation
+
+- Complete original and new suites: 144 tests passed on SQLite; 144 passed with isolated
+  MariaDB variants enabled, including independent optional clears and vault-write rollback.
+- All ten locales are complete; translation and parameter/document consistency checks pass.
+- Light/Dark × 1600/1280/900/375 px: 600 passing DOM/CSS scenarios.
+- Native publication gates cover eight combinations, original open-select/filter/exclusion
+  checks, 30 reloads plus 30 dashboard navigations, at most one dashboard request in flight,
+  one refresh per 30 seconds, stopped polling after navigation and health/home below two seconds.
+
 ## [1.0.1-rc.13] - 2026-11-28
 
 Pre-release only. Publish only exact `1.0.1-rc.13` and `rc` images for amd64/arm64 after

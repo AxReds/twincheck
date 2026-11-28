@@ -6,7 +6,9 @@ offline. The Content-Security-Policy allows only same-origin resources.
 ```
 static/index.html          empty shell (no visible text: everything comes from the locale files)
 static/css/app.css         logical CSS properties only (RTL-safe), no fixed widths
-static/js/app.js           boot, fixed header with live metrics, navigation, router
+static/js/app.js           boot, compact version/jobs/theme/user header, navigation, router
+static/js/dashboard.js     scoped dashboard, shared analysis notice, handwritten inline SVG charts
+static/js/maintenance.js   admin-only preview/confirm/reset wizard
 static/js/i18n.js          minimal i18n: t(key, params), Intl.PluralRules, Intl number/date/size formats
 static/js/api.js           JSON client with CSRF header and translated errors
 static/js/dom.js           DOM helpers (text nodes only, never innerHTML)
@@ -70,9 +72,13 @@ Selecting a subfolder scans and counts only that subtree; it does not scan the
 destination or change missing/hash bookkeeping for files outside the selection.
 Whole-source scans retain their existing source-plus-destination behaviour.
 
-`GET /api/sysinfo` every 5 s while the tab is visible (`document.visibilitychange` pauses it). On
-narrow screens the metrics collapse into a panel opened by the *System* button; logo and user menu
-stay visible.
+The header shows only logo/version, a scoped running-jobs pill, theme toggle and user menu.
+`GET /api/sysinfo` retains its five-second visible-only jobs/database-status refresh.
+Technical metrics and library/storage details live in Home. The user menu expands the
+header instead of overlaying navigation and always closes on page changes.
+Home requests `/api/dashboard` once per refresh, at most every 30 seconds. Existing poll
+serialization/visibility controls and navigation aborts prevent overlapping requests.
+Charts are handwritten inline SVG with translated accessible names and text data alternatives.
 
 When an account must change its password, the normal shell and every poller are
 replaced once by a header without live metrics and the password-change form.
@@ -91,8 +97,10 @@ Only Scan exposes an analysis action. The other pages show the last analysis tim
 an empty/stale notice linking to Scan, and their read/action controls.
 Job-trigger buttons are disabled while a request or the resulting job is active.
 
-Without a valid completed analysis, Home, Duplicates, Metadata and Organize show a localized
-no-results notice rather than zero-result claims. History remains independent of analysis.
+Without a valid completed analysis, Home, Duplicates, Metadata and Organize show one localized
+Analysis needed notice rather than zero-result claims. No-source guidance takes precedence.
+Administrators' all-library cards and links are explicitly scoped; individual sources and
+cross-user global duplicates are distinct. History remains independent of analysis.
 The sign-in notice close button is positioned inside its first-line corner. Navigation focuses
 the main container without a container ring; keyboard controls retain `:focus-visible` outlines.
 Review dimensions are formatted as `width × height` in the field table and caption.

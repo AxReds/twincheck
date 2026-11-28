@@ -932,7 +932,7 @@
     "review.example_orientation": "ad es. 1",
     "review.example_title": "ad es. Vacanze",
     "review.example_description": "ad es. Foto di famiglia",
-    "analysis.reason.never_analyzed": "Questa libreria non è mai stata analizzata.",
+    "analysis.reason.never_analyzed": "Non ci sono ancora risultati di analisi. Esegui Analizza libreria per vederli. Legge soltanto i file: nulla viene spostato o modificato.",
     "analysis.reason.older_version": "La libreria è stata analizzata con una versione precedente di TwinCheck. Esegui Analizza libreria per vedere i risultati attuali. Legge soltanto i file: nulla viene spostato o modificato.",
     "analysis.changed_since": "I file su disco sono cambiati dall'analisi del {date}.",
     "org.last_preview": {
@@ -1241,6 +1241,162 @@
       "many": "{count} core",
       "one": "{count} core",
       "other": "{count} core"
-    }
+    },
+    "dashboard.analysis_needed": "Analisi necessaria",
+    "dashboard.files": "File indicizzati",
+    "dashboard.duplicates": "Duplicati da controllare",
+    "dashboard.metadata": "Metadati da controllare",
+    "dashboard.ready": "Pronti da organizzare",
+    "dashboard.no_data": "Nessun dato disponibile",
+    "dashboard.no_preview": "Nessuna anteprima disponibile",
+    "dashboard.preview_ready": "Ultima anteprima",
+    "dashboard.review_duplicates": "Controlla duplicati",
+    "dashboard.review_metadata": "Controlla metadati",
+    "dashboard.open_preview": "Apri anteprima",
+    "dashboard.libraries": "Librerie",
+    "dashboard.library": "Libreria",
+    "dashboard.details": "Dettagli",
+    "dashboard.free": "Spazio libero",
+    "dashboard.same_disk_label": "Stesso disco",
+    "dashboard.indexed_size": "Dimensione indicizzata",
+    "dashboard.all_jobs": "Tutti i lavori",
+    "dashboard.all_libraries": "Tutte le librerie",
+    "dashboard.users_total": "Utenti totali",
+    "dashboard.users_disabled": "Bloccati / disabilitati",
+    "dashboard.failed_24h": "Accessi falliti in 24 ore",
+    "dashboard.system": "Sistema",
+    "dashboard.version": "Versione TwinCheck",
+    "dashboard.years": "Foto e video per anno",
+    "dashboard.types": "Tipi di file",
+    "dashboard.chart_data": "Dati del grafico",
+    "dashboard.year": "Anno",
+    "dashboard.other": "Altro",
+    "dashboard.operations": "Operazioni recenti",
+    "dashboard.operation_id": "#",
+    "dashboard.cameras": "Fotocamere più usate",
+    "dashboard.how": "Come funziona TwinCheck",
+    "dashboard.no_duplicates": "Nessun duplicato da spostare in questo ambito",
+    "reset.connection": "Connessione",
+    "reset.maintenance": "Manutenzione",
+    "reset.title": "Azzera dati di analisi",
+    "reset.all_users": "Tutti gli utenti",
+    "reset.scope": "Ambito",
+    "reset.history": "Cancella anche Cronologia e annullamento",
+    "reset.diagnostics": "Cancella anche Diagnostica",
+    "reset.security": "Cancella anche Registro sicurezza",
+    "reset.step1": "1. Ambito e opzioni",
+    "reset.step2": "2. Anteprima",
+    "reset.step3": "3. Conferma",
+    "reset.deleted": "Dati da cancellare",
+    "reset.kept": "Cosa viene conservato",
+    "reset.export_first": "Scarica prima un’esportazione",
+    "reset.preview": "Anteprima azzeramento",
+    "reset.run": "Azzera dati di analisi",
+    "reset.type_reset": "Digita RESET",
+    "reset.password": "Password admin",
+    "reset.last_schema_change": "Ultima modifica dello schema",
+    "reset.test_passed": "✓ Test riuscito.",
+    "reset.test_failed": "Test non riuscito.",
+    "reset.done": "Dati di analisi azzerati. Esegui Analizza libreria per ricostruire i risultati.",
+    "dashboard.empty": "Nessun dato disponibile – esegui Analizza libreria per visualizzarlo.",
+    "dashboard.same_disk": "Origine e destinazione sullo stesso disco: spostamenti immediati, senza copia.",
+    "dashboard.different_disks": "Dischi diversi: i file vengono copiati, verificati e poi rimossi dall’origine.",
+    "dashboard.scope_user": "Le mie origini: duplicati nelle tue cartelle assegnate, non tra utenti.",
+    "dashboard.scope_all": "Tutte le librerie: gruppi di duplicati di ogni utente nelle sue cartelle assegnate. Gli utenti non vengono confrontati tra loro.",
+    "dashboard.scope_global": "Globale: file identici tra librerie di utenti diversi. Richiede un’analisi globale separata, non solo Analizza libreria.",
+    "reset.intro": "Visualizza l’anteprima e conferma la rimozione dei soli dati di analisi. Nessun file viene aperto, spostato o modificato. Lavori in esecuzione o in coda bloccano l’azzeramento.",
+    "reset.history_warning": "Gli spostamenti già eseguiti non potranno più essere annullati da TwinCheck. I file rimangono dove sono.",
+    "reset.kept_list": "Utenti, password, ruoli, gruppi, cartelle di origine/destinazione, tutte le impostazioni, nomi esclusi, preferenze di lingua/tema/righe/avvisi, configurazione database e archivio cifrato. Cronologia, Diagnostica e Registro sicurezza sono conservati se non selezionati.",
+    "reset.no_files": "Verranno cancellati solo i dati nel database. I file rimangono dove sono.",
+    "reset.disk_check_hint": "Dopo il cambio confronta il nuovo database con il disco. Gli hash a campione/completi leggono i file e richiedono più tempo; le differenze vanno in revisione, senza modifiche automatiche.",
+    "reset.test_sqlite": "{target} non esiste ancora: un nuovo database vuoto verrà creato in /state premendo Cambia database. Il database attuale non viene modificato.",
+    "reset.test_mariadb": "Il database MariaDB vuoto verrà preparato premendo Cambia database. Il database attuale non viene modificato.",
+    "reset.test_existing": "Database TwinCheck esistente: schema {version}; {files}. Verrà riutilizzato dopo conferma. Il database attuale non viene modificato.",
+    "dashboard.freed": "{size} liberabili",
+    "dashboard.media": "{photos} · {videos}",
+    "dashboard.decisions": "{decided} · {flagged}",
+    "dashboard.libraries_disks": "{libraries} su {disks}",
+    "dashboard.running_pill": {
+      "one": "Lavori: {count} in esecuzione",
+      "many": "Lavori: {count} in esecuzione",
+      "other": "Lavori: {count} in esecuzione"
+    },
+    "dashboard.completed_24h": {
+      "one": "{count} nelle ultime 24 ore",
+      "many": "{count} nelle ultime 24 ore",
+      "other": "{count} nelle ultime 24 ore"
+    },
+    "dashboard.undated": {
+      "one": "{count} senza data non mostrate",
+      "many": "{count} senza data non mostrate",
+      "other": "{count} senza data non mostrate"
+    },
+    "dashboard.bytes": {
+      "one": "{count} byte",
+      "many": "{count} byte",
+      "other": "{count} byte"
+    },
+    "dashboard.media.photos": {
+      "one": "{count} foto",
+      "many": "{count} foto",
+      "other": "{count} foto"
+    },
+    "dashboard.media.videos": {
+      "one": "{count} video",
+      "many": "{count} video",
+      "other": "{count} video"
+    },
+    "dashboard.libraries_disks.libraries": {
+      "one": "{count} libreria",
+      "many": "{count} librerie",
+      "other": "{count} librerie"
+    },
+    "dashboard.libraries_disks.disks": {
+      "one": "{count} disco",
+      "many": "{count} dischi",
+      "other": "{count} dischi"
+    },
+    "dashboard.decisions.decided": {
+      "one": "{count} deciso",
+      "many": "{count} decisi",
+      "other": "{count} decisi"
+    },
+    "dashboard.decisions.flagged": {
+      "one": "{count} segnalato",
+      "many": "{count} segnalati",
+      "other": "{count} segnalati"
+    },
+    "dashboard.completed_24h.count": {
+      "one": "{count} lavoro completato",
+      "many": "{count} lavori completati",
+      "other": "{count} lavori completati"
+    },
+    "dashboard.undated.count": {
+      "one": "{count} file",
+      "many": "{count} file",
+      "other": "{count} file"
+    },
+    "reset.test_existing.files": {
+      "one": "{count} file",
+      "many": "{count} file",
+      "other": "{count} file"
+    },
+    "reset.count.files": "File indicizzati",
+    "reset.count.jobs": "Job",
+    "reset.count.review_items": "Metadati",
+    "reset.count.plan_items": "Anteprima",
+    "reset.count.dup_groups": "Gruppi di duplicati",
+    "reset.count.manifest": "Manifest",
+    "reset.count.move_journal": "Anteprima annullamento spostamenti",
+    "reset.count.meta_changes": "Anteprima annullamento metadati",
+    "reset.count.run_log": "Diagnostica",
+    "reset.count.security": "Registro sicurezza",
+    "error.reset_busy": "Azzeramento rifiutato: un lavoro è in esecuzione o in coda. Attendi che tutti finiscano.",
+    "error.reset_stale": "I dati sono cambiati dopo l’anteprima. Genera una nuova anteprima.",
+    "error.wrong_password": "La password admin non è corretta. Nulla è stato azzerato.",
+    "error.reset_use_wizard": "Usa la procedura Manutenzione database per azzerare i dati.",
+    "error.no_duplicates": "Nessun duplicato da spostare in questo ambito.",
+    "job.kind.reset_analysis": "Azzera dati di analisi",
+    "reset.test_empty_sqlite": "Il database SQLite vuoto verrà preparato premendo Cambia database. Il database attuale non viene modificato."
   }
 }

@@ -217,11 +217,11 @@ export function jobCard(job, onChange) {
   if (job.status === 'completed' && ['organize_apply', 'dedupe_apply'].includes(job.kind) && job.result)
     actions.push(h('a', { class: 'history-result', href: '#/report?operation=' + job.id },
       t('report.moved_link', { count: job.result.moved || 0 })));
-  if (job.status === 'running' || job.status === 'queued') actions.push(button('job.pause', () => act(job, 'pause', onChange)));
-  if (['paused', 'interrupted', 'failed'].includes(job.status) && !['export', 'import', 'migrate'].includes(job.kind)) {
+  if (job.kind !== 'reset_analysis' && (job.status === 'running' || job.status === 'queued')) actions.push(button('job.pause', () => act(job, 'pause', onChange)));
+  if (['paused', 'interrupted', 'failed'].includes(job.status) && !['export', 'import', 'migrate', 'reset_analysis'].includes(job.kind)) {
     actions.push(button('job.resume', () => act(job, 'resume', onChange), 'primary'));
   }
-  if (['running', 'queued', 'paused', 'interrupted'].includes(job.status)) actions.push(button('job.cancel', () => act(job, 'cancel', onChange), 'danger-outline'));
+  if (job.kind !== 'reset_analysis' && ['running', 'queued', 'paused', 'interrupted'].includes(job.status)) actions.push(button('job.cancel', () => act(job, 'cancel', onChange), 'danger-outline'));
   if (job.status === 'completed' && job.apply_kind && (job.kind !== 'analyze_library' || job.result?.metadata?.fills > 0))
     actions.push(h('a', { class: 'btn primary', href: '#/plans/' + job.id }, t('job.open_plan')));
   const count = job.progress_total > 0

@@ -215,6 +215,7 @@ def scan_job(ctx: JobContext) -> dict:
                     if st2.st_size != st.st_size or st2.st_mtime_ns != st.st_mtime_ns:
                         continue  # changed while hashing: retried at next scan
                 except OSError as exc:
+                    db.execute("UPDATE files SET phase_hash='error' WHERE id=?", (r["id"],))
                     ctx.log("FILE_UNREADABLE", level="WARNING", path=r["cur_path"], error=exc.strerror or str(exc.errno))
                     unreadable += 1
                     continue
