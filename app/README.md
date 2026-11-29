@@ -155,6 +155,45 @@ movement; keyboard, dismissal and focus restoration are tested. Year charts have
 a fixed height, maximum-based y-axis and readable scrollable labels. Single-type
 donuts render a full ring and 100% legend. All chart text is localized.
 
+## Database recovery and file selection (rc.16)
+
+The encrypted vault records the current Database ID and a connection generation.
+Legacy vaults acquire the ID only after a successful configured-database inspection.
+A missing configured SQLite file is never silently replaced with an empty database.
+Startup connection failures expose admin-only recovery; authentication and console
+password reset use the existing vault-held scrypt hashes, independently of SQL.
+Wrong/missing master keys remain fatal, not recovery credentials.
+
+Database checks use read-only inspection connections. The explicit writable probe
+rolls back its transaction. Locate/Edit Connection tests are bound to the session,
+exact effective parameters and current Database ID; different IDs require Switch.
+The browser sends the current database namespace so requests from an old page cannot
+operate on reused record IDs after switching or reconnecting. Legacy API clients
+without that header retain their existing explicit-confirmation behavior.
+
+Server-side picker purposes restrict library folders to DATA_DIR (`/data` in the
+container), SQLite files and archives to STATE_DIR (`/state`). Non-admin browsing
+never lists other users' folders. Every selection is confined and type-checked again;
+new-file selection validates a basename and refuses an existing target. Browse/stat
+operations do not read media bytes or create files. Client-side upload remains the
+secondary way to bring an archive from outside the container into state.
+
+`access.library_filter` is the shared current-source predicate for aggregates,
+duplicate members, metadata/reviews and planning. Prefixes are case-sensitive on
+both engines. Assigned source paths and owner IDs must agree; destination/duplicate
+trees do not become analysis sources. Administrator folder analysis resolves the
+assigned owner rather than creating administrator-owned orphan records.
+Maintenance orphan cleanup is previewed, fingerprint-checked and exclusive. It
+removes index/hash/review/plan analysis rows only, preserves valid current duplicate
+groups and detaches retained undo records from deleted index references. No `/data`
+file is opened or changed by cleanup. Schema remains 6, with no migration.
+
+The admin-only System snapshot is embedded in the existing dashboard response and
+available through `GET /api/admin/system`; base users receive 403 and the legacy
+header endpoint returns only their job/database/disks data. CPU load/process samples,
+host/container memory and uptime use proc/cgroup sources; storage uses statvfs.
+No temperature, networking, update checks, privileges or external calls are added.
+
 ## Reset analysis data (admin only)
 
 Before using this destructive **database-record** operation, stop the container and back
