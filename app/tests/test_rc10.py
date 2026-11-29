@@ -99,6 +99,7 @@ class Rc10Data(unittest.TestCase):
                     owner = admin.get("/api/me").json()["id"]
                     root = inst.data / "lib"
                     root.mkdir()
+                    self.assertEqual(admin.patch("/api/admin/users/" + owner, {"sources": [{"path": "lib"}]}).status, 200)
                     with db.transaction():
                         for n in range(1101):
                             dbm.log(db, "REVIEW_SKIPPED", owner_id=owner, path=str(root / str(n)))
@@ -145,6 +146,7 @@ class Rc10Data(unittest.TestCase):
                     files = [db.insert("INSERT INTO files (owner_id,cur_path,cur_path_hash,media_kind,present,status,chosen_date,chosen_date_source) VALUES (?,?,?,?,?,?,?,?)",
                                        (uid, root + "/" + str(n), str(n), "image", n != 4, "indexed",
                                         "2001-02-03T04:05:06" if n == 2 else None, "exif" if n == 2 else None)) for n in range(5)]
+                    db.execute("UPDATE files SET phase_meta='analysed'")
                     for fid, kind, status in ((files[0], "no_date", "pending"), (files[0], "move_conflict", "pending"),
                                               (files[1], "no_date", "saved"), (files[4], "no_date", "pending")):
                         db.execute("INSERT INTO review_items (owner_id,file_id,kind,status,decision,job_id) VALUES (?,?,?,?,?,?)",

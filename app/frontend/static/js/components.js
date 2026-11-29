@@ -1,6 +1,6 @@
 // Reusable UI pieces: job progress, polling, source picker, folder browser.
 import { h, button, badge, progress, mount, toast, instant, field, modal, dataView } from './dom.js';
-import { t, fmt } from './i18n.js';
+import { t, fmt, currentLang, setLanguage } from './i18n.js';
 import { get, post, ApiError } from './api.js';
 
 const pollers = new Set();
@@ -14,6 +14,16 @@ export function stopPolling() {
 }
 
 const STATUS_CLASS = { queued: 'muted', running: 'info', paused: 'warn', interrupted: 'warn', completed: 'ok', failed: 'error', cancelled: 'muted' };
+
+export function langSelect(locales, onChange) {
+  const select = h('select', { 'aria-label': t('common.language'), class: 'lang-select' },
+    locales.map((locale) => h('option', { value: locale.code, selected: locale.code === currentLang() }, locale.name)));
+  select.addEventListener('change', async () => {
+    await setLanguage(select.value);
+    if (onChange) onChange(select.value);
+  });
+  return select;
+}
 
 let dismissCombo = null;
 document.addEventListener('pointerdown', (event) => { if (dismissCombo) dismissCombo(event); });
@@ -129,10 +139,11 @@ export function comboBox({ options, value = '', onChange = () => {}, searchKey =
 
 export function analysisSummary(population) {
   if (!population) return null;
+  const counters = { ...population, flagged: population.needs_recheck || 0 };
   return h('div', { class: 'analysis-population' },
-    h('p', { class: 'summary' }, t('meta.compact_summary', population), ' ',
-      h('span', { tabindex: '0', role: 'note', title: t('meta.latest_population', population) + ' ' + t('meta.current_population', population),
-        'aria-label': t('meta.latest_population', population) + ' ' + t('meta.current_population', population) }, 'ⓘ')));
+    h('p', { class: 'summary' }, t('meta.compact_summary', counters), ' ',
+      h('span', { tabindex: '0', role: 'note', title: t('meta.latest_population', counters) + ' ' + t('meta.current_population', population) + ' ' + t('meta.flagged_help'),
+        'aria-label': t('meta.latest_population', counters) + ' ' + t('meta.current_population', population) + ' ' + t('meta.flagged_help') }, 'ⓘ')));
 }
 
 export function tablePaging(userId, name, go) {
@@ -189,7 +200,30 @@ export function tablePaging(userId, name, go) {
 
 export function jobBadge(status) { return badge(t('job.status.' + status), STATUS_CLASS[status] || ''); }
 
+export function libraryScope(state, name, fallback = 'user', global = false) {
+  const key = `tc-scope:${state.user.id}:${name}`;
+  let stored = fallback;
+  try { stored = localStorage.getItem(key) || stored; }
+  catch (error) { toast(t('common.rows_storage_unavailable'), 'warn'); }
+  const query = new URLSearchParams(location.hash.split('?')[1] || '');
+  const select = h('select', { class: 'library-scope' },
+    h('option', { value: 'user' }, t('dup.scope_user')),
+    state.perms.see_all_sources ? h('option', { value: 'all' }, t('dashboard.all_libraries')) : null,
+    global && state.perms.global_dedupe ? h('option', { value: 'global' }, t('dup.scope_global')) : null);
+  select.value = query.get('scope') || stored;
+  if (!select.value) select.value = 'user';
+  const remember = () => {
+    try { localStorage.setItem(key, select.value); }
+    catch (error) { toast(t('common.rows_storage_unavailable'), 'warn'); }
+  };
+  select.addEventListener('change', remember);
+  select.addEventListener('tc:scope-save', remember);
+  if (query.has('scope')) remember();
+  return select;
+}
+
 export function stepGuide(current, status) {
+  const done = status?.completed_steps || (status?.exists ? [1] : []);
   const steps = [
     [1, 'analysis.step_analyze', '#/analyze'],
     [2, 'analysis.step_review', '#/duplicates'],
@@ -198,11 +232,11 @@ export function stepGuide(current, status) {
   ];
   return h('ol', { class: 'step-guide', 'aria-label': t('analysis.steps') },
     steps.map(([number, label, href]) => h('li', {
-      class: number === current ? 'current' : (status?.exists && number < current ? 'done' : ''),
+      class: number === current ? 'current' : (done.includes(number) ? 'done' : ''),
       'aria-current': number === current ? 'step' : undefined,
     }, number === current
       ? h('span', {}, t(label))
-      : h('a', { href }, status?.exists && number < current ? t('analysis.step_done', { step: t(label) }) : t(label)))));
+      : h('a', { href }, done.includes(number) ? t('analysis.step_done', { step: t(label) }) : t(label)))));
 }
 
 export function databaseNotice(state) {
@@ -380,8 +414,8 @@ export async function waitForJob(id, onUpdate) {
   }
 }
 
-export async function sourceSelect(allowAll = false) {
-  const data = await get('/api/sources');
+export async function sourceSelect(allowAll = false, scope = 'user') {
+  const data = await get('/api/sources' + (scope === 'all' ? '?scope=all' : ''));
   const sel = h('select', {},
     allowAll ? h('option', { value: '' }, t('sources.all')) : null,
     data.sources.map((s) => h('option', { value: s.id }, s.label + (s.same_as_source ? '' : ' → ' + s.dest))));

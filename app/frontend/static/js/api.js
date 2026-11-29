@@ -2,6 +2,7 @@
 import { t, has } from './i18n.js';
 
 let csrf = '';
+let databaseNamespace = '';
 let authGeneration = 0;
 const reads = new Set();
 export function cancelReads() {
@@ -9,6 +10,7 @@ export function cancelReads() {
   reads.clear();
 }
 export function setCsrf(v) { csrf = v || ''; authGeneration++; }
+export function setDatabaseNamespace(value) { databaseNamespace = value || ''; }
 
 export class ApiError extends Error {
   constructor(status, code, params) {
@@ -30,6 +32,7 @@ export function errorText(code, params = {}) {
 export async function api(method, url, body, opts = {}) {
   const generation = authGeneration;
   const headers = { 'X-Requested-With': 'twincheck' };
+  if (databaseNamespace) headers['X-Database-Namespace'] = databaseNamespace;
   if (csrf) headers['X-CSRF-Token'] = csrf;
   let payload;
   if (body instanceof Blob) { payload = body; headers['Content-Type'] = 'application/octet-stream'; }
@@ -48,6 +51,7 @@ export async function api(method, url, body, opts = {}) {
   try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
   if (!r.ok) {
     const err = new ApiError(r.status, (data && data.error) || 'http_' + r.status, data && data.params);
+    if (err.code === 'database_changed') window.dispatchEvent(new CustomEvent('po:database-changed'));
     if (r.status === 401 && !opts.allow401) window.dispatchEvent(new CustomEvent('po:unauthenticated'));
     if (r.status === 403 && err.code === 'password_change_required') window.dispatchEvent(new CustomEvent('po:password-required'));
     throw err;

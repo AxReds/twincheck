@@ -11,7 +11,7 @@ import os
 import stat
 
 from ..db.schema import utcnow
-from ..fsutil import ext_of, is_within, media_kind, path_hash, sha256_file
+from ..fsutil import PathError, ext_of, is_within, media_kind, path_hash, sha256_file
 from ..jobs import JobContext, register
 
 BATCH = 200
@@ -59,9 +59,18 @@ def iter_dirs(root: str, patterns: list[str], ctx: JobContext | None = None):
     """Sorted depth-first walk without following symbolic links.
     Yields (relative component tuple, absolute dir, [file entries])."""
     stack = [()]
+    excluded_roots = []
+    if ctx:
+        patterns = [*patterns, ctx.app.settings_section("organize").get("duplicates_folder", "Duplicates")]
+        from . import access
+        user = ctx.app.user(ctx.owner_id)
+        excluded_roots = [os.path.realpath(area["dest"]) for area in access.areas(ctx.app.settings.data_dir.as_posix(), user or {})
+                          if area["dest"] != area["path"]]
     while stack:
         rel = stack.pop()
         d = os.path.join(root, *rel)
+        if any(is_within(os.path.realpath(d), excluded) for excluded in excluded_roots):
+            continue
         try:
             entries = sorted(os.scandir(d), key=lambda e: e.name)
         except OSError as exc:
@@ -139,6 +148,12 @@ def scan_job(ctx: JobContext) -> dict:
     source_id: str = ctx.params["source_id"]
     partial = ctx.params.get("partial_scan", False)
     patterns = ctx.app.settings_section("scan").get("exclude", [])
+    from . import access
+    user = ctx.app.user(ctx.owner_id)
+    assigned = access.areas(ctx.app.settings.data_dir.as_posix(), user or {})
+    planned_root = ctx.params.get("root") or (roots[0] if roots else "")
+    if not planned_root or not any(is_within(os.path.realpath(planned_root), os.path.realpath(area["path"])) for area in assigned):
+        raise PathError("source_not_assigned")
     cp = ctx.checkpoint
     phase = cp.get("phase", "walk")
     indexed = cp.get("indexed", 0)
@@ -146,6 +161,8 @@ def scan_job(ctx: JobContext) -> dict:
 
     if phase == "walk":
         for ri, root in enumerate(roots):
+            if not any(is_within(os.path.realpath(root), os.path.realpath(area["path"])) for area in assigned):
+                continue
             if ri < cp.get("root_index", 0) or not os.path.isdir(root):
                 continue
             last = tuple(cp.get("last_dir") or ()) if ri == cp.get("root_index", 0) else ()

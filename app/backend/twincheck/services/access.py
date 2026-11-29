@@ -50,6 +50,38 @@ def areas(data_dir: str, user: dict) -> list[dict]:
     return out
 
 
+def library_filter(core, owner_id: str | None = None, path_column: str = "cur_path",
+                   owner_column: str = "owner_id", include_destinations: bool = False) -> tuple[str, tuple]:
+    """Current assigned source paths only, never destination/duplicate trees."""
+    users = core.vault.snapshot().get("users", {})
+    clauses, params = [], []
+    folder = core.settings_section("organize").get("duplicates_folder", "Duplicates")
+
+    for uid, user in users.items():
+        if owner_id is not None and uid != owner_id:
+            continue
+        assigned = areas(core.settings.data_dir.as_posix(), user)
+        roots = {os.path.realpath(area[key]) for area in assigned
+                 for key in (("path", "dest") if include_destinations else ("path",))}
+        for root in sorted(roots):
+            prefix = root.rstrip("/") + "/"
+            clause = f"({owner_column}=? AND ({path_column}=? OR SUBSTR({path_column},1,?)=?)"
+            values = [uid, root, len(prefix), prefix]
+            for dest in assigned if not include_destinations else []:
+                target = os.path.realpath(dest["dest"])
+                if target != os.path.realpath(dest["path"]):
+                    dest_prefix = target.rstrip("/") + "/"
+                    clause += f" AND NOT ({path_column}=? OR SUBSTR({path_column},1,?)=?)"
+                    values.extend((target, len(dest_prefix), dest_prefix))
+            if not include_destinations:
+                clause += f" AND INSTR(SUBSTR({path_column},?),?)=0"
+                values.extend((len(root) + 1, "/" + folder + "/"))
+            clause += ")"
+            clauses.append(clause)
+            params.extend(values)
+    return "(" + (" OR ".join(clauses) or "0=1") + ")", tuple(params)
+
+
 def adhoc_source(data_dir: str, rel: str) -> dict:
     rel = clean_relative(rel)
     p = os.path.normpath(os.path.join(data_dir, rel)) if rel else os.path.normpath(data_dir)

@@ -61,7 +61,9 @@ export async function runRc15Regressions(page, role = 'admin') {
     const header = await page.locator('.topbar').boundingBox();
     await details.locator('summary').click();
     assert(JSON.stringify(await page.locator('.topbar').boundingBox()) === JSON.stringify(header), 'Library Details changed header');
-    assert(await details.locator('.table-wrap').evaluate((node) => node.getBoundingClientRect().right <= innerWidth), 'Library Details overflow');
+    assert(await details.locator('.library-block').evaluateAll((nodes) =>
+      nodes.every((node) => node.getBoundingClientRect().right <= innerWidth &&
+        node.querySelectorAll('.kv dt').length === 6)), 'Library Details overflow or missing labels');
   }
   const injected = { ...data, years: [{ year: '2026', media_kind: 'image', n: 1000000 }],
     types: [{ type: 'Other', n: 1000000 }, { type: 'JPG', n: 0 }] };

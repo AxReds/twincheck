@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import secrets
 import threading
+import time
 
 from . import VERSION, events
 from .config import Settings, ensure_state_dirs
@@ -49,6 +50,7 @@ class App:
         self.maintenance_paused: list[int] = []
         self.pending_rotation: dict | None = None
         self.lock = threading.RLock()
+        self.started_at = time.monotonic()
 
     # -- startup -------------------------------------------------------------------------
     def identity(self, name: str) -> str:
@@ -109,17 +111,40 @@ class App:
             return
         db = self.make_db(params)
         try:
+            self.check_sqlite_path(params)
+            info = dbm.inspect(db)
+            if info["database_missing"]:
+                raise DBError("database_missing")
+            expected = self.vault.data.get("database_id")
+            if expected and info["db_id"] != expected:
+                raise DBError("db_id_mismatch")
             dbm.prepare(db, allow_migrate=allow_migrate)
+            if not expected:
+                with self.vault.transaction() as data:
+                    data["database_id"] = get_meta(db, "db_id")
             self.attach(db)
         except DBError as exc:
             self.db_error = {"code": exc.code, **exc.params}
             self.db = db if exc.code in ("needs_migration",) else None
             self.db_ready = False
             events.console("DB_CONNECT_FAILED", level=30, reason=exc.code)
+            if self.db is None:
+                db.close()
         except Exception as exc:  # unreachable server etc.
             self.db_error = {"code": "unreachable"}
             self.db_ready = False
             events.console("DB_CONNECT_FAILED", level=30, reason=type(exc).__name__)
+
+    @property
+    def recovery_mode(self) -> bool:
+        return not self.db_ready and (self.db_error or {}).get("code") in (
+            "database_missing", "unreachable", "access_denied", "db_id_mismatch", "structure_absent")
+
+    @property
+    def database_namespace(self) -> str | None:
+        data = self.vault.data or {}
+        identity = data.get("database_id")
+        return f"{identity}:{data.get('database_epoch', 0)}" if identity else None
 
     def attach(self, db: Database) -> None:
         lock = dbm.InstanceLock(db, self.instance_id)

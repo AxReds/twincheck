@@ -3,6 +3,8 @@ locales, personal settings and the header metrics endpoint."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import secrets
 import time
@@ -15,6 +17,7 @@ from ..db import manager as dbm
 from ..db.engine import DBError
 from ..passwords import check_strength, hash_password, verify_password
 from ..services import access
+from ..fsutil import PathError, confine
 from ..vault import default_vault, utcnow
 from . import common
 from .common import fail, need_db, require
@@ -25,6 +28,18 @@ router = Router()
 
 # routes that stay usable during maintenance or before a password change
 OPEN_PATHS = {"/api/login", "/api/logout", "/api/bootstrap", "/api/me", "/api/me/password", "/api/me/lang", "/api/me/theme", "/healthz"}
+RECOVERY_PATHS = OPEN_PATHS | {"/api/admin/db", "/api/admin/db/test", "/api/admin/db/switch",
+                              "/api/admin/db/migrate-schema", "/api/admin/db/current/check",
+                              "/api/admin/db/connection/test", "/api/admin/db/connection/save",
+                              "/api/picker", "/api/picker/validate"}
+
+
+def asset_response(body: bytes | str, req: Request, content_type: str) -> Response:
+    body = body.encode("utf-8") if isinstance(body, str) else body
+    etag = '"' + hashlib.sha256(body).hexdigest() + '"'
+    matches = [value.strip().removeprefix("W/") for value in req.headers.get("if-none-match", "").split(",")]
+    return Response(body, 304 if etag in matches or "*" in matches else 200, content_type,
+                    {"cache-control": "no-cache", "etag": etag})
 
 
 class ASGIApp:
@@ -71,6 +86,8 @@ class ASGIApp:
             resp = JSONResponse({"error": "internal_error", "params": {}}, 500)
         for k, v in SECURITY_HEADERS.items():
             resp.headers.setdefault(k, v)
+        if scope.get("twincheck_authenticated") and scope["path"].startswith("/api/"):
+            resp.headers["x-database-namespace"] = self.core.database_namespace or ""
         resp.headers.setdefault("cache-control", "no-store")
         await resp.send(send, head_only=scope["method"] == "HEAD")
 
@@ -99,7 +116,24 @@ class ASGIApp:
         await loop.run_in_executor(POOL, self.authenticate, req, route)
         if route.opts.get("raw"):
             return await route.handler(req, receive)
-        return await loop.run_in_executor(POOL, route.handler, req)
+        return await loop.run_in_executor(POOL, self.call_handler, req, route)
+
+    def check_namespace(self, req: Request) -> None:
+        namespace = req.headers.get("x-database-namespace")
+        if req.path not in OPEN_PATHS and namespace and namespace != self.core.database_namespace:
+            fail(409, "database_changed")
+
+    def call_handler(self, req: Request, route) -> Response:
+        if route.opts.get("public"):
+            return route.handler(req)
+        if req.method not in ("GET", "HEAD") and req.headers.get("x-database-namespace") and req.path not in OPEN_PATHS:
+            with self.core.lock:
+                self.check_namespace(req)
+                if self.core.maintenance and not route.opts.get("maintenance_ok"):
+                    fail(503, "maintenance", reason=self.core.maintenance)
+                return route.handler(req)
+        self.check_namespace(req)
+        return route.handler(req)
 
     def authenticate(self, req: Request, route) -> None:
         core = self.core
@@ -113,12 +147,14 @@ class ASGIApp:
                 user = core.user(sess["user_id"])
                 groups = (core.vault.data or {}).get("groups", {})
                 group_off = any(not groups.get(g, {}).get("active", True) for g in (user or {}).get("groups", []))
-                if user and user.get("active", True) and not group_off and user.get("session_epoch", 0) == sess["epoch"]:
+                if user and user.get("active", True) and not group_off and user.get("session_epoch", 0) == sess["epoch"] \
+                        and (not core.recovery_mode or user["role"] == "admin"):
                     req.user, req.session = user, sess
                 else:
                     core.sessions.drop(token)
         req.lang = (req.user or {}).get("lang") or req.cookies.get(LANG_COOKIE) or \
             ((core.vault.data or {}).get("settings") or {}).get("default_lang") or "en"
+        req.scope["twincheck_authenticated"] = bool(req.user)
         # CSRF: state-changing requests must be same-origin and carry the token
         if req.method not in ("GET", "HEAD"):
             origin = req.headers.get("origin")
@@ -137,6 +173,9 @@ class ASGIApp:
             return
         if not req.user:
             fail(401, "not_authenticated")
+        if core.recovery_mode and req.path not in RECOVERY_PATHS:
+            fail(503, "db_recovery")
+        self.check_namespace(req)
         if req.user.get("must_change_password") and req.path not in OPEN_PATHS:
             fail(403, "password_change_required")
         if core.maintenance and req.method not in ("GET", "HEAD") and not route.opts.get("maintenance_ok") \
@@ -168,12 +207,19 @@ class ASGIApp:
             if theme not in ("auto", "light", "dark"):
                 theme = "auto"
             html = await loop.run_in_executor(POOL, Path(target).read_text)
-            resp = Response(html.replace('data-theme="auto"', f'data-theme="{theme}"', 1),
-                            content_type="text/html; charset=utf-8", headers={"cache-control": "no-store"})
+            html = html.replace('data-theme="auto"', f'data-theme="{theme}"', 1)
+            if req.user or (self.core.vault.data or {}).get("settings", {}).get("show_version_on_login", True):
+                html = html.replace('/static/css/app.css"', f'/static/css/app.css?v={VERSION}"')
+                html = html.replace('/static/js/app.js"', f'/static/js/app.js?v={VERSION}"')
+            resp = asset_response(html, req, "text/html; charset=utf-8")
+            resp.headers["vary"] = "Cookie"
             resp.set_cookie(THEME_COOKIE, theme, max_age=31536000, http_only=False)
             return resp
         ctype = {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "svg": "image/svg+xml",
                  "html": "text/html; charset=utf-8", "json": "application/json"}.get(target.rsplit(".", 1)[-1])
+        if ctype and target.endswith((".html", ".css", ".js")):
+            body = await asyncio.get_running_loop().run_in_executor(POOL, Path(target).read_bytes)
+            return asset_response(body, req, ctype)
         resp = file_response(target, req, ctype)
         resp.headers["cache-control"] = "no-cache"
         return resp
@@ -198,8 +244,9 @@ def bootstrap(req: Request):
     if req.user:
         from .. import BUILD_DATE
         out.update(user=common.user_public(req.user), csrf=req.session["csrf"], version=VERSION, build_date=BUILD_DATE,
+                   database_namespace=core.database_namespace,
                    security_banner=req.session.get("security_banner"),
-                   maintenance=core.maintenance, db=core.db_status(),
+                   maintenance=core.maintenance, db=core.db_status(), recovery_mode=core.recovery_mode,
                    permissions={p: access.can(req.user, p) for p in access.PERMISSIONS})
     return JSONResponse(out)
 
@@ -241,6 +288,14 @@ def db_params_from(body: dict, core) -> dict:
     p = body.get("database") or {}
     t = p.get("type", "sqlite")
     if t == "sqlite":
+        if p.get("path"):
+            try:
+                path = confine(core.settings.state_dir, p["path"], must_exist=False)
+            except PathError as exc:
+                fail(400, exc.code)
+            if path.suffix.lower() not in (".sqlite", ".sqlite3", ".db") or path.is_dir():
+                fail(400, "bad_sqlite_name")
+            return {"type": "sqlite", "path": str(path)}
         name = (p.get("filename") or "twincheck.sqlite3").strip()
         if "/" in name or name.startswith(".") or not name.endswith((".sqlite3", ".sqlite", ".db")):
             fail(400, "bad_sqlite_name")
@@ -316,6 +371,8 @@ def setup_complete(req: Request):
                               "active": True, "lang": lang, "groups": [], "sources": [], "session_epoch": 0,
                               "must_change_password": False, "created_at": utcnow()}
         data["database"] = params
+        data["database_id"] = dbm.get_meta(db, "db_id")
+        data["database_epoch"] = 0
         data["setup_complete"] = True
         data["settings"]["default_lang"] = lang
         from ..vault import audit
@@ -361,6 +418,9 @@ def login(req: Request):
         events.console("LOGIN_FAILED", level=30, username=username, ip=req.client_ip)
         time.sleep(0.3)
         fail(401, "bad_credentials")
+    if core.recovery_mode and user["role"] != "admin":
+        core.security_audit(user, "LOGIN_FAILED", ip=req.client_ip)
+        fail(503, "db_recovery_admin_only")
     core.limiter.success([f"user:{username.lower()}"])
     core.sessions.drop(req.cookies.get(SESSION_COOKIE))
     token, sess = core.sessions.create(user, req.client_ip)
@@ -536,7 +596,30 @@ def set_theme(req: Request):
 # ---------------------------------------------------------------------------------------
 @router.get("/api/sysinfo")
 def system_info(req: Request):
-    return JSONResponse(system_info_data(req))
+    data = system_info_data(req)
+    if not access.is_admin_role(req.user):
+        data = {key: data[key] for key in ("database", "version", "jobs_running", "jobs_active", "jobs_progress", "disks")}
+    return JSONResponse(data)
+
+
+@router.get("/api/admin/system")
+def admin_system(req: Request):
+    return JSONResponse(admin_system_data(req))
+
+
+def admin_system_data(req: Request, metrics: dict | None = None) -> dict:
+    require(req, "see_all_sources")
+    core = common.app()
+    from .. import BUILD_DATE
+    data = dict(metrics or system_info_data(req))
+    data["cpu"] = {**data["cpu"], "process": sysinfo.process_cpu_percent()}
+    data["uptime"] = {**data["uptime"], "app": max(0, time.monotonic() - core.started_at)}
+    data["server_time"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    data["build_date"] = BUILD_DATE
+    data["health"] = json.loads(healthz(req).body)
+    info = dbm.inspect(core.db) if core.db_ready else None
+    data["database"] = {**data["database"], "size": info.get("size") if info else None}
+    return data
 
 
 def system_info_data(req: Request) -> dict:
@@ -548,23 +631,36 @@ def system_info_data(req: Request) -> dict:
         for u in core.vault.data["users"].values():
             for a in access.areas(data_dir, u):
                 a = dict(a)
+                a["owner_id"] = u["id"]
+                a["library_label"] = a["label"]
                 a["label"] = f"{u['username']}: {a['label']}"
                 areas.append(a)
     else:
-        areas = access.areas(data_dir, req.user)
+        areas = [{**area, "owner_id": req.user["id"], "library_label": area["label"]}
+                 for area in access.areas(data_dir, req.user)]
     sizes = {}
     if core.db_ready:
         try:
-            q = "SELECT source_id, SUM(size) AS total FROM files WHERE present=1"
-            args: tuple = ()
-            if not access.is_admin_role(req.user):
-                q += " AND owner_id=?"
-                args = (req.user["id"],)
-            for r in core.db.query(q + " GROUP BY source_id", args):
-                sizes[r["source_id"]] = int(r["total"] or 0)
-        except Exception:
-            pass
+            for area in areas:
+                where, args = access.library_filter(core, area["owner_id"])
+                root = os.path.realpath(area["path"])
+                prefix = root.rstrip("/") + "/"
+                total = core.db.scalar(f"SELECT SUM(size) FROM files WHERE present=1 AND {where} "
+                                       "AND (cur_path=? OR SUBSTR(cur_path,1,?)=?)", (*args, root, len(prefix), prefix))
+                if total is not None:
+                    sizes[(area["owner_id"], area["id"])] = int(total)
+        except DBError as exc:
+            fail(503, "db_unavailable", reason=exc.code)
     info["disks"] = sysinfo.source_disks(core.settings, areas, sizes, lambda p: common.disp(req, p))
+    info["jobs_active"], info["jobs_progress"] = 0, None
+    if core.db_ready:
+        owner = None if access.is_admin_role(req.user) else req.user["id"]
+        rows = core.db.query("SELECT progress_done,progress_total FROM jobs WHERE status IN ('running','queued','paused')" +
+                             (" AND owner_id=?" if owner else ""), (owner,) if owner else ())
+        info["jobs_active"] = len(rows)
+        measured = [min(100, 100 * row["progress_done"] / row["progress_total"]) for row in rows if row["progress_total"]]
+        if measured:
+            info["jobs_progress"] = round(sum(measured) / len(measured), 1)
     if core.db_ready and not access.is_admin_role(req.user):
         info["jobs_running"] = int(core.db.scalar("SELECT COUNT(*) FROM jobs WHERE owner_id=? AND status='running'",
                                                  (req.user["id"],)) or 0)

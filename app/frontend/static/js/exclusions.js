@@ -2,6 +2,7 @@
 import { h, mount, button, table, field, modal, badge } from './dom.js';
 import { t } from './i18n.js';
 import { post } from './api.js';
+import { iconButton } from './icons.js';
 
 const DESCRIPTIONS = {
   '.*': 'hidden', '@eaDir': 'synology_thumbnails', '#recycle': 'synology_recycle',
@@ -53,11 +54,12 @@ export function excludedNames(scan, defaults) {
     rows.length ? table(['exclusions.pattern', 'exclusions.description', ''], rows.map((row, index) => h('tr', {},
       h('td', {}, h('code', {}, row.pattern), defaults.includes(row.pattern) ? [' ', badge(t('exclusions.default'), 'muted')] : null),
       h('td', {}, row.description || (DESCRIPTIONS[row.pattern] ? t('exclusions.default.' + DESCRIPTIONS[row.pattern]) : '')),
-      h('td', { class: 'actions' }, button('admin.edit', () => edit(index), 'small'), button('common.remove', async () => {
+      h('td', {}, h('div', { class: 'actions' }, iconButton('admin.edit', 'pencil', row.pattern, () => edit(index)),
+        iconButton('common.remove', 'trash', row.pattern, async () => {
         if (await modal({ titleKey: 'common.remove', body: h('p', {}, t('exclusions.remove_confirm', { pattern: row.pattern })) })) {
           rows.splice(index, 1); render();
         }
-      }, 'small danger-outline'))))) : h('p', {}, t('exclusions.empty')),
+      }, true)))))) : h('p', {}, t('exclusions.empty')),
     h('div', { class: 'actions' }, button('exclusions.add', () => edit()), button('exclusions.restore', async () => {
       if (await modal({ titleKey: 'exclusions.restore', body: h('p', {}, t('exclusions.restore_confirm')) })) {
         rows = defaults.map((pattern) => ({ pattern, description: '' })); render();

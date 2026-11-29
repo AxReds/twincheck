@@ -1,10 +1,11 @@
 // Tool pages: home, scan, duplicates, metadata, organise, plans, report & undo, jobs, logs, personal settings.
-import { h, mount, button, field, table, modal, toast, badge, instant, dataView } from '../dom.js';
+import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post } from '../api.js';
-import { jobList, jobCard, sourceSelect, folderBrowser, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls } from '../components.js';
+import { jobList, jobCard, sourceSelect, folderBrowser, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope } from '../components.js';
 import { reviewCounts, list as reviewQueue } from './review.js';
 import { renderDashboard, analysisNotice as missingAnalysisNotice } from '../dashboard.js';
+import { pickPath } from '../picker.js';
 
 function page(main, titleKey, introKey, ...body) {
   const guide = body[0]?.classList?.contains('step-guide') ? body.shift() : null;
@@ -30,7 +31,7 @@ async function startJob(url, body, then, control = null) {
   finally {
     if (control && jobId) waitForJob(jobId).catch(() => {}).finally(() => {
       delete control.dataset.pending;
-      if (control.isConnected) control.disabled = false;
+      if (control.isConnected) control.disabled = control.getAttribute('aria-disabled') === 'true';
     });
     else if (control?.isConnected) {
       delete control.dataset.pending;
@@ -74,9 +75,11 @@ export async function home(main, state) {
 function card(k, v) { return h('div', { class: 'card' }, h('div', { class: 'card-label' }, t(k)), h('div', { class: 'card-value' }, v)); }
 
 // --- scan -------------------------------------------------------------------------------------
-function noSources(state) {
+function noSources(state, tool = '') {
   return state.perms.manage_users
-    ? h('p', { class: 'notice warn' }, t('admin.no_sources'), ' ',
+    ? h('p', { class: 'notice' }, t('admin.no_sources'), ' ',
+      tool ? t('library.no_sources_admin', { scope: t('dashboard.all_libraries') }) : null, ' ',
+      tool ? h('a', { href: '#/' + tool + '?scope=all' }, t('dashboard.all_libraries')) : null, ' ',
       h('a', { href: '#/admin/users' }, t('nav.admin'), ' → ', t('admin.users')),
       ': ', t('admin.edit'), ' → ', t('admin.sources'))
     : h('p', { class: 'notice warn' }, t('scan.no_sources'));
@@ -120,6 +123,10 @@ export async function scan(main, state) {
       table(['dashboard.library', 'admin.col_user', 'dashboard.indexed_size'], allLibraries.libraries.map((library) =>
         h('tr', {}, h('td', {}, library.label), h('td', {}, library.owner), h('td', {}, fmt.bytes(library.indexed_bytes)))))) : null,
     sources.length ? field('scan.source', select) : noSources(state),
+    button('picker.browse', async () => {
+      const path = await pickPath();
+      if (path) { state.scanPath = path.path; updateSelection(); }
+    }),
     browser, h('p', {}, t('scan.adhoc_selected'), ' ', adhocLabel), noSelection,
     h('div', { class: 'actions' },
       (sources.length || canBrowse) ? (analyzeButton = button('scan.analyze_library', (event) => {
@@ -145,11 +152,9 @@ export async function duplicates(main, state) {
   let offset = 0;
   const list = h('div', {});
   const summary = h('p', { class: 'summary' });
-  const scopeSel = state.perms.see_all_sources ? h('select', {}, h('option', { value: 'user' }, t('dup.scope_user')),
-    h('option', { value: 'all' }, t('dashboard.all_libraries')),
-    state.perms.global_dedupe ? h('option', { value: 'global' }, t('dup.scope_global')) : null) : null;
+  const scopeSel = libraryScope(state, 'duplicates', 'user', true);
+  scopeSel.value = filters.get('scope');
   const scope = () => (scopeSel ? scopeSel.value : 'user');
-  if (scopeSel) scopeSel.value = filters.get('scope');
   const storedStatus = await get('/api/analysis/status?scope=' + scope());
   let flowStatus = scope() === 'user' ? { ...await analysisState(), no_sources: storedStatus.no_sources } : storedStatus;
   let flowScope = scope();
@@ -160,9 +165,19 @@ export async function duplicates(main, state) {
   const previewButton = button('dup.plan', (event) => startJob('/api/duplicates/plan', { scope: scope() },
     openPlanWhenReady, event.currentTarget), 'primary');
   const csvLink = h('a', { class: 'btn', download: '' }, t('dup.export_csv'));
+  previewButton.disabled = true;
+  previewButton.title = t('common.loading');
+  previewButton.setAttribute('aria-description', previewButton.title);
+  csvLink.setAttribute('aria-disabled', 'true');
+  csvLink.setAttribute('aria-description', previewButton.title);
+  csvLink.addEventListener('click', (event) => {
+    if (csvLink.getAttribute('aria-disabled') === 'true') event.preventDefault();
+  });
   const actions = h('div', { class: 'actions' }, previewButton, csvLink);
   const pagination = tablePaging(state.user.id, 'duplicates', (o) => { offset = o; refresh(); });
   const load = async () => {
+    previewButton.disabled = true;
+    csvLink.setAttribute('aria-disabled', 'true');
     const generation = ++loadGeneration;
     const requestedScope = scope();
     const d = await get(`/api/duplicates?scope=${requestedScope}&offset=${offset}&limit=${pagination.query()}`);
@@ -175,15 +190,22 @@ export async function duplicates(main, state) {
     }
     const needsScopedAnalysis = scope() !== 'user' && status.empty && !status.no_sources;
     mount(notice, needsScopedAnalysis ? analysisNotice(status) :
-      status.no_sources || status.own_no_sources ? noSources(state) : analysisNotice(scope() === 'user' ? { ...status, ...flowStatus } : status));
+      scope() === 'user' && (status.no_sources || status.own_no_sources) ? noSources(state, 'duplicates') : analysisNotice(scope() === 'user' ? { ...status, ...flowStatus } : status));
     scopeHint.textContent = t('dashboard.scope_' + scope());
     csvLink.href = '/api/duplicates.csv?scope=' + scope();
-    actions.hidden = status.empty || status.no_sources;
-    mount(actions, actions.hidden ? null : [previewButton, csvLink]);
-    previewButton.disabled = !d.total || (scope() === 'all' && !state.perms.global_dedupe);
+    const empty = !d.total || status.empty || status.no_sources;
+    const reason = t(scope() === 'user' && status.no_sources ? (state.perms.manage_users ? 'admin.no_sources' : 'scan.no_sources') :
+      status.empty ? 'analysis.no_results' : 'dashboard.no_duplicates');
+    previewButton.disabled = empty || (scope() === 'all' && !state.perms.global_dedupe);
+    previewButton.title = previewButton.disabled ? (!empty ? t('error.forbidden') : reason) : '';
+    previewButton.setAttribute('aria-description', previewButton.title);
+    csvLink.setAttribute('aria-disabled', String(empty));
+    csvLink.title = empty ? reason : '';
+    csvLink.setAttribute('aria-description', empty ? reason : '');
+    if (empty) csvLink.removeAttribute('href');
     emptyHint.hidden = Boolean(d.total) || status.empty || status.no_sources;
     summary.hidden = status.empty || status.no_sources;
-    if (status.empty || status.no_sources) { mount(list); return; }
+    if (status.empty || status.no_sources) { mount(list, h('p', { class: 'empty-state muted' }, reason)); return; }
     if (!await pagination.check(d.total, d.groups.length) || generation !== loadGeneration) return;
     summary.textContent = t('dup.summary', { count: d.total, size: fmt.bytes(d.recoverable) });
     mount(list, d.groups.length && !flowStatus.empty ? d.groups.map((g) => group(g)) : h('p', { class: 'muted' }, t('dup.none')),
@@ -213,7 +235,7 @@ export async function duplicates(main, state) {
   page(main, 'dup.title', 'dup.intro',
     stepGuide(2, flowStatus), notice,
     h('div', { class: 'filters' }, scopeSel ? field('dup.scope', scopeSel) : null,
-      button('logs.clear', () => { if (scopeSel) scopeSel.value = 'user'; filters.save({ scope: 'user' }); offset = 0; refresh(); })),
+      button('logs.clear', () => { if (scopeSel) { scopeSel.value = 'user'; scopeSel.dispatchEvent(new Event('tc:scope-save')); } filters.save({ scope: 'user' }); offset = 0; refresh(); })),
     scopeHint, actions, emptyHint,
     h('p', { class: 'hint' }, t('dup.rule')), summary, list);
   await load();
@@ -230,48 +252,69 @@ function metadataResult(data) {
 }
 
 export async function metadata(main, state, [view] = []) {
-  const query = new URLSearchParams(location.hash.split('?')[1] || '');
-  const scope = state.perms.see_all_sources && query.get('scope') === 'all' ? 'all' : 'user';
+  const scopeSelect = libraryScope(state, 'metadata');
+  const scope = scopeSelect.value;
+  scopeSelect.addEventListener('change', () => {
+    const query = new URLSearchParams(location.hash.split('?')[1] || '');
+    query.set('scope', scopeSelect.value);
+    location.hash = '#/metadata?' + query;
+  });
   const storedStatus = await get('/api/analysis/status?scope=' + scope);
   const flowStatus = scope === 'user' ? { ...await analysisState(), no_sources: storedStatus.no_sources } : storedStatus;
   const data = await get('/api/metadata/results?scope=' + scope);
   const queue = h('section', { class: 'review-queue' });
+  const automatic = h('a', { class: 'btn primary' }, t('job.open_plan'));
+  if (data.plan_job_id) automatic.href = '#/plans/' + data.plan_job_id;
+  actionAvailability(automatic, flowStatus.exists && data.summary?.fills > 0,
+    t('meta.empty_fills', { count: data.review_pending || 0 }));
+  const write = button('review.write_plan', (event) => startJob('/api/review/plan', { scope }, openPlanWhenReady, event.currentTarget), 'primary');
+  actionAvailability(write, flowStatus.exists && data.review_write_pending > 0, t('review.no_saved_edits'));
   page(main, 'meta.title', 'meta.intro',
     stepGuide(2, flowStatus), scope === 'all' && flowStatus.empty && !flowStatus.no_sources ? analysisNotice(flowStatus) :
-      flowStatus.no_sources || flowStatus.own_no_sources ? noSources(state) : analysisNotice(flowStatus),
-    scope === 'all' ? h('p', { class: 'dashboard-scope' }, t('dashboard.all_libraries')) : null,
+      scope === 'user' && (flowStatus.no_sources || flowStatus.own_no_sources) ? noSources(state, 'metadata') : analysisNotice(flowStatus),
+    field('dup.scope', scopeSelect), h('p', { class: 'hint scope-hint' }, t('library.scope_' + scope)),
     flowStatus.exists ? metadataResult(data) : null,
+    data.population?.not_analysed > 0 ? h('p', { class: 'notice' }, t('meta.not_analysed', { count: data.population.not_analysed }), ' ',
+      h('a', { href: '#/analyze' }, t('nav.scan'))) : null,
     queue,
-    flowStatus.exists && data.summary?.fills > 0 ? h('div', { class: 'automatic-fills' },
+    h('div', { class: 'automatic-fills' },
       h('h2', {}, t('review.auto_fill')),
-      h('a', { class: 'btn primary', href: '#/plans/' + data.plan_job_id }, t('job.open_plan'))) : null,
+      automatic),
     h('details', { class: 'panel metadata-help' }, h('summary', {}, t('meta.how_completion_works')),
       h('p', { class: 'hint' }, t('review.short_date_help')), h('p', { class: 'hint' }, t('review.write_help')),
       h('ul', { class: 'rules' }, ['meta.rule_copy', 'meta.rule_never_invent', 'meta.rule_never_overwrite', 'meta.rule_conflicts', 'meta.rule_video_utc', 'meta.rule_backup']
         .map((k) => h('li', {}, t(k))))),
-    flowStatus.exists && !flowStatus.empty && data.review_write_pending > 0 ? h('div', { class: 'actions' }, button('review.write_plan',
-      (event) => startJob('/api/review/plan', {}, openPlanWhenReady, event.currentTarget), 'primary')) : null,
+    h('div', { class: 'actions' }, write),
     h('a', { class: 'small history-link', href: '#/jobs' }, t('analysis.history')));
-  if (flowStatus.exists && !flowStatus.empty && !flowStatus.no_sources) await reviewQueue(queue, state, { embedded: true, scope, flowStatus });
+  await reviewQueue(queue, state, { embedded: true, scope, flowStatus });
 }
 
 // --- organise ---------------------------------------------------------------------------------
 export async function organize(main, state) {
-  const { select, sources } = await sourceSelect();
-  const flowStatus = await analysisState();
+  const scopeSelect = libraryScope(state, 'organize');
+  const scope = scopeSelect.value;
+  const { select, sources } = await sourceSelect(false, scope);
+  scopeSelect.addEventListener('change', () => { location.hash = '#/organize?scope=' + scopeSelect.value; });
+  const selection = () => sources.find((source) => source.id === select.value);
+  const params = () => ({ source_id: select.value, ...(scope === 'all' ? { owner: selection()?.owner_id } : {}) });
+  const flowStatus = scope === 'all' ? await get('/api/analysis/status?scope=all') : await analysisState();
+  const previewButton = button('org.plan', (event) => startJob('/api/organize/plan', params(), openPlanWhenReady, event.currentTarget), 'primary');
+  previewButton.disabled = !sources.length || !flowStatus.exists || flowStatus.empty;
+  previewButton.title = t(!sources.length && scope === 'user' ? (state.perms.manage_users ? 'admin.no_sources' : 'scan.no_sources') : 'analysis.no_results');
+  previewButton.setAttribute('aria-description', previewButton.title);
   const previewBox = h('div', { class: 'organize-preview-banner' });
   const updatePreview = dataView(previewBox);
   const loadPreview = async () => {
-    if (!flowStatus.exists || flowStatus.empty) {
+    if (!flowStatus.exists || flowStatus.empty || !select.value) {
       mount(previewBox);
       return;
     }
-    const data = await get('/api/organize/preview?source_id=' + encodeURIComponent(select.value));
+    const data = await get('/api/organize/preview?' + new URLSearchParams({ ...params(), scope }));
     updatePreview(data.preview, (preview) => preview ? h('div', { class: 'notice' + (preview.stale ? ' warn' : '') },
       h('p', {}, t('org.last_preview', { id: preview.id, date: fmt.date(preview.date), count: preview.count })),
       preview.stale ? h('p', {}, t('org.stale.' + preview.reason)) : null,
       h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#/plans/' + preview.id }, t('job.open_plan')),
-        button('org.recompute', (event) => startJob('/api/organize/plan', { source_id: select.value }, openPlanWhenReady, event.currentTarget)),
+        button('org.recompute', (event) => startJob('/api/organize/plan', params(), openPlanWhenReady, event.currentTarget)),
         button('org.discard', async () => {
           try { await post(`/api/organize/preview/${preview.id}/discard`); await loadPreview(); }
           catch (e) { toast(e.message, 'error'); }
@@ -280,15 +323,14 @@ export async function organize(main, state) {
   select.addEventListener('change', loadPreview);
   page(main, 'org.title', 'org.intro',
     stepGuide(3, flowStatus), sources.length ? analysisNotice(flowStatus) : null,
+    field('dup.scope', scopeSelect), h('p', { class: 'hint scope-hint' }, t('library.scope_' + scope)),
     previewBox,
     h('ul', { class: 'rules' }, ['org.rule_structure', 'org.rule_no_date', 'org.rule_no_rename', 'org.rule_companions', 'org.rule_mtime', 'org.rule_volumes']
       .map((k) => h('li', {}, t(k)))),
-    sources.length ? field('scan.source', select) : noSources(state),
-    sources.length && flowStatus.exists && !flowStatus.empty
-      ? h('div', { class: 'actions' }, button('org.plan', (event) => startJob(
-        '/api/organize/plan', { source_id: select.value }, openPlanWhenReady, event.currentTarget), 'primary')) : null,
+    sources.length ? field('scan.source', select) : scope === 'user' ? noSources(state, 'organize') : null,
+    h('div', { class: 'actions' }, previewButton),
     h('h2', {}, t('org.jobs')));
-  const jl = jobList(main, 'kind=organize_plan&limit=5');
+  const jl = jobList(main, 'kind=organize_plan&limit=5' + (scope === 'user' ? '&owner=' + encodeURIComponent(state.user.id) : ''));
   await loadPreview();
   return { destroy: jl.stop };
 }
@@ -372,10 +414,14 @@ export async function plan(main, state, [id]) {
 }
 
 // --- report, manifest, undo, verify --------------------------------------------------------------
-export async function report(main) {
-  const r = await get('/api/report');
+export async function report(main, state) {
+  const scopeSelect = libraryScope(state, 'history', state.perms.see_all_sources ? 'all' : 'user');
+  const r = await get('/api/report?scope=' + scopeSelect.value);
+  scopeSelect.addEventListener('change', () => { location.hash = '#/report?scope=' + scopeSelect.value; });
   const flowStatus = await analysisState();
-  const rows = r.files.map((x) => h('tr', {}, h('td', {}, t('file.status.' + x.status)), h('td', {}, t('file.kind.' + x.media_kind)), h('td', {}, fmt.number(x.n)), h('td', {}, fmt.bytes(x.bytes))));
+  const rows = r.files.map((x) => h('tr', {}, h('td', {}, t('file.status.' + x.status),
+    h('p', { class: 'hint small' }, t('file.status_help.' + x.status))),
+    h('td', {}, t('file.kind.' + x.media_kind)), h('td', {}, fmt.number(x.n)), h('td', {}, fmt.bytes(x.bytes))));
   const man = r.manifest.map((x) => h('tr', {}, h('td', {}, t('manifest.action.' + x.action)), h('td', {}, fmt.number(x.n)), h('td', {}, fmt.number(x.undone || 0))));
   const selected = new URLSearchParams(location.hash.split('?')[1] || '').get('operation');
   const operations = (r.operations || []).map((op) => h('tr', { id: 'operation-' + op.id,
@@ -384,7 +430,10 @@ export async function report(main) {
     h('td', {}, fmt.number(op.count)), h('td', {}, op.user),
     h('td', {}, fmt.number(op.undone))));
   page(main, 'report.title', 'report.intro',
-    stepGuide(4, flowStatus),
+    stepGuide(4, { ...flowStatus, completed_steps: r.completed_steps }),
+    field('dup.scope', scopeSelect), h('p', { class: 'hint scope-hint' }, t('library.scope_' + scopeSelect.value)),
+    scopeSelect.value === 'user' && r.no_sources ? noSources(state, 'report') : null,
+    h('p', { class: 'summary' }, reviewCounts(r.review_counts)),
     h('h2', {}, t('report.operations')),
     table(['logs.col_time', 'report.col_kind', 'report.col_count', 'admin.col_user', 'report.col_undone'], operations),
     h('p', { class: 'hint' }, t('report.global_undo_note')),

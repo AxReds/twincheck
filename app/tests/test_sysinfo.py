@@ -90,6 +90,24 @@ class Metrics(unittest.TestCase):
     def test_not_before_login(self):
         self.assertEqual(self.inst.client().get("/api/sysinfo").status, 401)
 
+    def test_system_section_requires_admin_and_separates_host_container_memory(self):
+        _, user = make_user(self.a, "system-fixture", [])
+        self.assertEqual(user.get("/api/admin/system").status, 403)
+        public_metrics = user.get("/api/sysinfo").json()
+        self.assertNotIn("cpu", public_metrics)
+        self.assertNotIn("memory", public_metrics)
+        self.assertIsNone(user.get("/api/dashboard").json()["system"])
+        response = self.a.get("/api/admin/system")
+        self.assertEqual(response.status, 200, response.text)
+        data = response.json()
+        self.assertIn("host", data["memory"])
+        self.assertIn("container", data["memory"])
+        self.assertIn("process", data["cpu"])
+        self.assertGreaterEqual(data["uptime"]["app"], 0)
+        self.assertEqual(data["health"], {"status": "ok"})
+        self.assertEqual(data["volumes"]["data"]["reserved"],
+                         max(0, data["volumes"]["data"]["total"] - data["volumes"]["data"]["used"] - data["volumes"]["data"]["free"]))
+
 
 class FrontendAssets(unittest.TestCase):
     def test_offline_assets_and_logo(self):

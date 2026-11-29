@@ -41,6 +41,21 @@ Container-level tests (permissions, network, kill/resume): `bash docker/tests/ru
 
 ## Frontend regressions
 
+rc.16 retains the existing scenarios and adds scope/disabled-action, canonical
+Flagged, picker/test invalidation, camera/chart, normal-user row and System threshold
+checks. The real-server gate warms the asset cache, restarts the synthetic instance
+and signs in without F5, checking first-shell/header/menu geometry and strong
+ETag/no-cache/304 responses for both accounts at every viewport/theme combination.
+
+```sh
+PYTHONPATH=app/tests python -B -m browser_rc16
+```
+
+Run this in the project virtualenv with host Playwright and Chromium installed;
+these tools are not application/container dependencies. It owns and stops every
+temporary HTTP/application server and uses generated accounts/libraries only.
+Keep the existing live regression functions as additional publication gates.
+
 rc.15 retains all scenarios and adds five dashboard regressions: exact unchanged
 header/navigation/content geometry with the user overlay open, keyboard/dismissal
 and focus restoration, ten-locale rendered Jobs plurals without adjacent repeated

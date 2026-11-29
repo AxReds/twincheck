@@ -1,8 +1,9 @@
-import { h, mount, table, instant, dataView } from './dom.js';
+import { h, mount, table, instant, dataView, svg } from './dom.js';
 import { t, fmt } from './i18n.js';
 import { get } from './api.js';
 import { poll, kv, refreshBlocked } from './components.js';
 import { icon } from './icons.js';
+import { renderSystem } from './system.js';
 
 export function analysisNotice(status) {
   return h('div', { class: 'notice analysis-needed', role: 'status' },
@@ -15,25 +16,34 @@ export function emptyState(key = 'dashboard.empty') {
   return h('div', { class: 'dashboard-empty' }, icon('folder-search'), h('p', {}, t(key)));
 }
 
-function svg(tag, attrs, children = []) {
-  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
-  for (const child of children) el.append(child instanceof Node ? child : document.createTextNode(child));
-  return el;
+export function cameraName(make, model) {
+  make = (make || '').trim();
+  model = (model || '').trim();
+  return make && model.toLocaleLowerCase().startsWith(make.toLocaleLowerCase()) ? model : [make, model].filter(Boolean).join(' ');
 }
 
-function yearChart(rows, undated) {
+function diskUsage(volume) {
+  return [
+    h('p', {}, '/data', ' · ', t('disk.usage', {
+      used: fmt.bytes(volume.used), free: fmt.bytes(volume.free), total: fmt.bytes(volume.total),
+    })),
+    volume.reserved > 0 ? h('p', { class: 'hint' }, t('disk.reserved', { size: fmt.bytes(volume.reserved) })) : null,
+  ];
+}
+
+function yearChart(rows, undated, availableWidth) {
   if (!rows.length) return h('div', {}, emptyState('dashboard.no_years'),
     h('p', { class: 'hint' }, t('dashboard.undated', { count: undated })));
   const years = [...new Set(rows.map((row) => row.year))];
-  const maximum = Math.max(...rows.map((row) => row.n), 1);
-  const width = Math.max(260, 65 + years.length * 52);
+  const largest = Math.max(...rows.map((row) => row.n), 1);
+  const unit = 10 ** Math.floor(Math.log10(largest / 4));
+  const step = Math.max(1, [1, 2, 5, 10].find((factor) => factor * unit >= largest / 4) * unit);
+  const maximum = Math.ceil(largest / step) * step;
+  const width = Math.max(260, availableWidth, 65 + years.length * 52);
   const axisWidth = Math.max(55, fmt.number(maximum).length * 8 + 12);
   const plotWidth = width - axisWidth - 15;
   const bars = [];
-  for (let tick = 0; tick <= 4; tick++) {
-    const value = Math.round(maximum * tick / 4);
-    if (tick && value === Math.round(maximum * (tick - 1) / 4)) continue;
+  for (let value = 0; value <= maximum; value += step) {
     const y = 180 - value / maximum * 160;
     bars.push(svg('line', { x1: axisWidth, x2: width - 15, y1: y, y2: y, class: 'chart-grid' }));
     bars.push(svg('text', { x: axisWidth - 8, y: y + 4, 'text-anchor': 'end', class: 'chart-axis-label' }, [fmt.number(value)]));
@@ -50,11 +60,11 @@ function yearChart(rows, undated) {
     }
     bars.push(svg('text', { x: x + step / 2, y: 210, 'text-anchor': 'middle', class: 'chart-label' }, [year]));
   });
-  const chart = svg('svg', { viewBox: `0 0 ${width} 240`, role: 'img', 'aria-label': t('dashboard.years'), class: 'dashboard-chart' }, bars);
+  const chart = svg('svg', { viewBox: `0 0 ${width} 240`, preserveAspectRatio: 'none', role: 'img', 'aria-label': t('dashboard.years'), class: 'dashboard-chart' }, bars);
   chart.style.minInlineSize = width + 'px';
   return h('div', {}, h('div', { class: 'chart-scroll', tabindex: '0', role: 'region', 'aria-label': t('dashboard.years') }, chart),
-    h('p', { class: 'chart-legend' }, h('span', { class: 'legend-image' }, t('file.kind.image')), ' · ',
-      h('span', { class: 'legend-video' }, t('file.kind.video'))),
+    h('p', { class: 'chart-legend' }, h('span', { class: 'legend-image' }, t('dashboard.photos')), ' · ',
+      h('span', { class: 'legend-video' }, t('dashboard.videos'))),
     h('details', {}, h('summary', {}, t('dashboard.chart_data')),
       table(['dashboard.year', 'report.col_kind', 'report.col_count'], rows.map((row) => h('tr', {},
         h('td', {}, row.year), h('td', {}, t('file.kind.' + row.media_kind)), h('td', {}, fmt.number(row.n)))))),
@@ -88,13 +98,13 @@ export async function renderDashboard(main, state, noSources) {
   const update = dataView(content);
   let refreshedAt = -Infinity;
   let previousReady = null;
-  mount(main, h('h1', {}, t('home.title')), h('p', { class: 'intro' }, t('home.intro')), content);
-  const load = async () => {
-    if (Date.now() - refreshedAt < 30000) return;
-    refreshedAt = Date.now();
-    const data = await get('/api/dashboard');
+  let latestData = null;
+  mount(main, content);
+  const draw = (data) => {
     if (!content.isConnected || [...content.querySelectorAll('.dashboard-card')].some((card) => refreshBlocked(card))) return;
-    update(data, () => {
+    const columns = innerWidth > 600 ? 2 : 1;
+    const chartWidth = Math.floor((content.clientWidth - (columns - 1) * 16) / columns - 25);
+    update([data, content.clientWidth], () => {
       const status = data.analysis_status;
       const ready = status.exists;
       const guideOpen = previousReady === ready ? content.querySelector('.how-it-works')?.open : !ready;
@@ -112,18 +122,20 @@ export async function renderDashboard(main, state, noSources) {
       const libraryBody = libraries.length ? [
         h('p', {}, t('dashboard.libraries_disks', { libraries: libraries.length,
           disks: new Set(libraries.map((library) => library.source.device ?? library.source.mount_point)).size })),
-        h('p', {}, '/data · ', fmt.bytes(volume.used), ' / ', fmt.bytes(volume.total)),
+        diskUsage(volume),
         volume.total ? h('progress', { max: volume.total, value: volume.used, 'aria-label': t('header.data'),
           class: volume.level === 'critical' ? 'crit' : volume.level === 'warning' ? 'warn' : '' }) : null,
         h('p', {}, t(libraries.every((library) => library.same_volume === true) ? 'dashboard.same_disk' :
           libraries.some((library) => library.same_volume === false) ? 'dashboard.different_disks' : 'common.na')),
         h('details', { class: 'library-details' }, h('summary', {}, t('dashboard.details')),
-          table(['dashboard.library', 'admin.col_user', 'header.source', 'header.destination', 'dashboard.free', 'dashboard.same_disk_label', 'dashboard.indexed_size'],
-            libraries.map((library) => h('tr', {}, h('td', {}, library.label), h('td', {}, library.owner),
-              h('td', {}, h('code', {}, library.source_path)), h('td', {}, h('code', {}, library.dest_path)),
-              h('td', { class: library.dest.level === 'critical' ? 'crit' : library.dest.level === 'warning' ? 'warn' : '' }, fmt.bytes(library.dest.free)),
-              h('td', {}, t(library.same_volume === null ? 'common.na' : library.same_volume ? 'common.yes' : 'common.no')),
-              h('td', {}, library.indexed_bytes == null ? '—' : fmt.bytes(library.indexed_bytes)))))),
+          libraries.map((library) => h('section', { class: 'library-block' },
+            h('h3', {}, library.library_label || (library.label.startsWith(library.owner + ': ') ?
+              library.label.slice(library.owner.length + 2) : library.label)),
+            kv([['admin.col_user', library.owner], ['header.source', h('code', {}, library.source_path)],
+              ['header.destination', h('code', {}, library.dest_path)], ['dashboard.free', fmt.bytes(library.dest.free)],
+              ['dashboard.same_disk_label', t(library.same_volume === null ? 'common.na' : library.same_volume ? 'common.yes' : 'common.no')],
+              ['dashboard.indexed_size', library.indexed_bytes == null ? '—' : fmt.bytes(library.indexed_bytes)]]),
+            diskUsage(library.dest)))),
       ] : emptyState('dashboard.no_libraries');
       const jobBody = [
         h('dl', { class: 'dashboard-counters' }, ['running', 'queued', 'paused', 'failed'].map((key) => [
@@ -144,7 +156,7 @@ export async function renderDashboard(main, state, noSources) {
             'amber', 'file-text', '#/metadata' + scopeQuery, 'dashboard.review_metadata'),
           tile('dashboard.ready', data.preview ? fmt.number(data.preview.count) : '—', data.preview ? t('dashboard.preview_ready') : t('dashboard.no_preview'),
             'green', 'folder-tree', data.preview ? '#/plans/' + data.preview.id + '?status=planned' : '#/organize', 'dashboard.open_preview')),
-        h('div', { class: 'dashboard-four' }, panel('dashboard.libraries', libraryBody),
+        h('div', { class: data.users ? 'dashboard-four' : 'dashboard-two' }, panel('dashboard.libraries', libraryBody),
           panel('nav.jobs', jobBody, '#/jobs?status=all', 'dashboard.all_jobs'),
           data.users && state.perms.manage_users ? panel('admin.users', userBody, '#/admin/users', 'dashboard.details', false) : null,
           system && state.perms.manage_users ? panel('dashboard.system', kv([['header.host', system.host],
@@ -152,21 +164,32 @@ export async function renderDashboard(main, state, noSources) {
             ['header.memory', fmt.bytes(system.memory.used) + ' / ' + fmt.bytes(system.memory.total)],
             ['header.database', t('db.type.' + system.database.type)], ['header.uptime', fmt.duration(system.uptime.container)],
             ['dashboard.version', system.version]]), null, 'dashboard.details', false) : null),
-        h('div', { class: 'dashboard-two' }, panel('dashboard.years', ready ? yearChart(data.years, data.undated) : emptyState()),
+        h('div', { class: 'dashboard-two' }, panel('dashboard.years', ready ? yearChart(data.years, data.undated, chartWidth) : emptyState()),
           panel('dashboard.types', ready ? typeChart(data.types) : emptyState())),
         h('div', { class: 'dashboard-two' },
           panel('dashboard.operations', data.operations.length ? table(['dashboard.operation_id', 'report.col_kind', 'report.col_count', 'admin.col_user', 'logs.col_time'],
             data.operations.map((operation) => h('tr', {}, h('td', {}, operation.job_id), h('td', {}, t('report.operation.' + operation.action)),
               h('td', {}, fmt.number(operation.n)), h('td', {}, operation.user), h('td', {}, instant(operation.date))))) : emptyState('dashboard.no_operations'), '#/report', 'nav.report'),
           panel('dashboard.cameras', ready && data.cameras.length ? h('ul', { class: 'camera-list' }, data.cameras.map((camera) =>
-            h('li', {}, h('span', {}, [camera.make, camera.model].filter(Boolean).join(' ')), ' · ', fmt.number(camera.n),
-              h('progress', { max: Math.max(...data.cameras.map((row) => row.n)), value: camera.n, 'aria-label': [camera.make, camera.model].join(' ') })))) : emptyState(ready ? 'dashboard.no_cameras' : 'dashboard.empty'))),
+            h('li', {}, h('span', {}, cameraName(camera.make, camera.model)), ' · ', fmt.number(camera.n),
+              h('progress', { max: Math.max(...data.cameras.map((row) => row.n)), value: camera.n, 'aria-label': cameraName(camera.make, camera.model) })))) : emptyState(ready ? 'dashboard.no_cameras' : 'dashboard.empty'))),
+        system && state.perms.manage_users ? renderSystem(system) : null,
         h('details', { class: 'panel how-it-works', open: guideOpen }, h('summary', {}, t('dashboard.how')),
+          h('p', { class: 'intro' }, t('home.intro')),
           h('ol', { class: 'flow' }, ['scan', 'duplicates', 'metadata', 'organize', 'report'].map((step) =>
             h('li', {}, h('a', { href: '#/' + (step === 'scan' ? 'analyze' : step) }, t('nav.' + step)), h('p', {}, t('home.step_' + step)))))),
       ];
     });
   };
+  const load = async () => {
+    if (Date.now() - refreshedAt < 30000) return;
+    refreshedAt = Date.now();
+    latestData = await get('/api/dashboard');
+    draw(latestData);
+  };
+  const resize = new ResizeObserver(() => { if (latestData && !document.hidden) draw(latestData); });
+  resize.observe(content);
   await load();
-  return { destroy: poll(load, 30000) };
+  const stop = poll(load, 30000);
+  return { destroy: () => { stop(); resize.disconnect(); } };
 }

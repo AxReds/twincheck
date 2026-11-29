@@ -1,8 +1,8 @@
 // Application shell: boot, fixed header with live system metrics, navigation, router.
 import { h, mount, clear, toast, dataView } from './dom.js';
-import { t, fmt, setLanguage, listLocales, browserLanguage, onLanguage, currentLang } from './i18n.js';
-import { get, post, setCsrf, cancelReads } from './api.js';
-import { poll, stopPolling, resumePolling, databaseNotice, refreshBlocked } from './components.js';
+import { t, fmt, setLanguage, listLocales, browserLanguage, onLanguage } from './i18n.js';
+import { get, post, setCsrf, cancelReads, setDatabaseNamespace } from './api.js';
+import { poll, stopPolling, resumePolling, databaseNotice, refreshBlocked, langSelect } from './components.js';
 import { setThemeUser, themeSelect, themeToggle } from './theme.js';
 import { icon } from './icons.js';
 import { renderSetup } from './views/setup.js';
@@ -18,7 +18,7 @@ const root = document.getElementById('app');
 const ROUTES = [
   [/^#\/?$/, () => tool.home], [/^#\/home$/, () => tool.home], [/^#\/analyze(?:\?.*)?$/, () => tool.scan],
   [/^#\/duplicates(?:\?.*)?$/, () => tool.duplicates], [/^#\/metadata(?:\/(review))?(?:\?.*)?$/, () => tool.metadata],
-  [/^#\/metadata\/review\/(\d+)$/, () => review.item], [/^#\/organize$/, () => tool.organize], [/^#\/plans\/(\d+)(?:\?.*)?$/, () => tool.plan],
+  [/^#\/metadata\/review\/(\d+)$/, () => review.item], [/^#\/organize(?:\?.*)?$/, () => tool.organize], [/^#\/plans\/(\d+)(?:\?.*)?$/, () => tool.plan],
   [/^#\/report(?:\?.*)?$/, () => tool.report], [/^#\/jobs(?:\?.*)?$/, () => tool.jobs], [/^#\/logs(?:\?.*)?$/, () => tool.logs], [/^#\/me$/, () => tool.me],
   [/^#\/admin\/users(?:\?.*)?$/, () => admin.users], [/^#\/admin\/groups(?:\?.*)?$/, () => admin.groups], [/^#\/admin\/settings$/, () => admin.settings],
   [/^#\/admin\/database$/, () => admin.database], [/^#\/admin\/transfer$/, () => transferView.transfer],
@@ -31,17 +31,11 @@ const NAV = [
   ['#/organize', 'nav.organize', 'folder-tree'], ['#/report', 'nav.report', 'undo-2'], ['#/jobs', 'nav.jobs', 'activity'],
 ];
 
-export function langSelect(onChange) {
-  const sel = h('select', { 'aria-label': t('common.language'), class: 'lang-select' },
-    state.locales.map((l) => h('option', { value: l.code, selected: l.code === currentLang() }, l.name)));
-  sel.addEventListener('change', async () => { await setLanguage(sel.value); if (onChange) onChange(sel.value); });
-  return sel;
-}
-
 async function boot() {
   state.locales = await listLocales();
   const b = await get('/api/bootstrap', { allow401: true });
   state.boot = b;
+  setDatabaseNamespace(b.authenticated ? b.database_namespace : null);
   setThemeUser(b.authenticated ? b.user : null);
   const cookieLang = (document.cookie.match(/(?:^|; )tc_lang=([^;]+)/) || [])[1];
   const preferred = (b.user && b.user.lang) || (cookieLang && decodeURIComponent(cookieLang)) || browserLanguage(state.locales) || b.default_lang || 'en';
@@ -66,10 +60,12 @@ function clearSession() {
   stopPolling();
   stopMetrics();
   if (state.view?.destroy) state.view.destroy();
+  review.clearPreviewCache();
   state.view = null;
   shell = null;
   routeGeneration++;
   setCsrf('');
+  setDatabaseNamespace(null);
   state.user = null;
   setThemeUser(null);
   state.perms = {};
@@ -114,10 +110,10 @@ async function renderShell() {
           securityBanner.remove();
         } catch (e) { toast(e.message, 'error'); }
       } }, '✕')) : null;
-  mount(root, header, nav, databaseBanner, securityBanner, main);
+  mount(root, header, state.boot.recovery_mode ? null : nav, databaseBanner, securityBanner, main);
   stopMetrics();
   resumePolling();
-  state.stopMetrics = poll(refreshMetrics, 5000, header);
+  if (!state.boot.recovery_mode) state.stopMetrics = poll(refreshMetrics, 5000, header);
   await route();
   if (restoreMenuFocus) header.querySelector('.user-btn').focus({ preventScroll: true });
 }
@@ -139,7 +135,7 @@ function userMenu() {
   const u = state.user;
   const panel = h('div', { class: 'menu-panel', id: 'user-menu-panel', hidden: true },
     h('div', { class: 'menu-who' }, h('strong', {}, u.username), h('span', { class: 'muted' }, t('role.' + u.role))),
-    h('label', { class: 'menu-row' }, icon('languages'), t('common.language'), ' ', langSelect(async (code) => {
+    h('label', { class: 'menu-row' }, icon('languages'), t('common.language'), ' ', langSelect(state.locales, async (code) => {
       try { await post('/api/me/lang', { lang: code }); } catch (e) { toast(e.message, 'error'); }
     })),
     h('label', { class: 'menu-row' }, icon('sun-moon'), t('theme.label'), ' ', themeSelect()),
@@ -208,6 +204,14 @@ document.addEventListener('click', (e) => {
   if (menu && !menu.contains(e.target)) closeUserMenu(true);
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeUserMenu(true); });
+let databaseReloading = false;
+window.addEventListener('po:database-changed', () => {
+  if (databaseReloading) return;
+  databaseReloading = true;
+  stopPolling();
+  cancelReads();
+  location.reload();
+});
 
 async function logout() {
   try { await post('/api/logout'); } catch (e) { /* ignore */ }
@@ -229,8 +233,9 @@ function drawMetrics() {
   const m = lastMetrics;
   if (!m || !shell) return;
   shell.updateMetrics(m, () => [
-    h('a', { class: 'jobs-pill btn small', href: '#/jobs?status=running' },
-      t('dashboard.running_pill', { count: m.jobs_running }))]);
+    m.jobs_active ? h('a', { class: 'jobs-pill btn small', href: '#/jobs?status=open' }, '⟳ ',
+      t('dashboard.active_jobs', { count: m.jobs_active }),
+      m.jobs_progress == null ? '' : ' · ' + fmt.percent(m.jobs_progress)) : null]);
 }
 
 export async function route() {
@@ -246,6 +251,11 @@ export async function route() {
   if (state.view && state.view.destroy) state.view.destroy();
   state.view = null;
   const hash = location.hash || '#/home';
+  if (state.boot.recovery_mode && hash !== '#/admin/database') {
+    history.replaceState(null, '', '#/admin/database');
+    state.view = await admin.database(activeShell.main, state);
+    return;
+  }
   if (hash.startsWith('#/admin/audit')) {
     history.replaceState(null, '', hash.replace('#/admin/audit', '#/security-activity'));
     return route();

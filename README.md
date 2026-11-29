@@ -44,6 +44,51 @@ See the [TwinCheck roadmap](docs/ROADMAP.md) for planned improvements.
 [Vote on roadmap issues](https://github.com/AxReds/twincheck/issues?q=is:open+label:roadmap+sort:reactions-+1-desc)
 with a 👍, or propose new ideas in [Discussions](https://github.com/AxReds/twincheck/discussions/categories/ideas).
 
+## Database controls and current-library scope (rc.16)
+
+Settings → Database has **Current Database**, **Switch Database**, and **Maintenance**.
+Current Database checks reachability, response time, a rolled-back write, integrity,
+schema columns/version and the Database ID stored in the encrypted vault.
+Locate Database File reconnects a renamed/moved SQLite file; Edit Connection updates
+MariaDB settings (empty password keeps the stored value). Both require a successful
+test of exactly those settings and the same Database ID. No data is copied.
+Use Switch Database for a different database, and Export & Migration to move data.
+Testing the database already in use refuses switching and points to Current Database.
+Database changes reload open pages so cached record IDs cannot target another database.
+
+If the configured SQLite file is missing or MariaDB is unreachable, TwinCheck starts
+in limited recovery mode. Only the fixed admin can sign in; only Database recovery
+controls remain available. Admin credentials already live in the encrypted vault,
+not the operational database: no recovery password or back door is added. The
+existing console password-reset procedure works without the database. The master
+key and intact vault are still required.
+
+Browse dialogs select library folders inside `/data` and databases/archives inside
+`/state`, with breadcrumbs, size/date columns, keyboard controls and Escape.
+Creation accepts a new file name only. Traversal and symlinks escaping the root are
+rejected again on selection. Existing browser upload remains available for archives
+on the client device; folder-name settings are names, not filesystem paths.
+TwinCheck cannot see host paths: fix the `/state` volume mapping in Portainer or
+Compose first if the host folder moved.
+
+Home, Duplicates, Metadata and History use current assigned folders, not old owner
+IDs alone. Destinations and reserved duplicate folders are not analysis sources.
+Metadata, Organize and History share the All libraries/My sources scope controls;
+Metadata remembers the last scope, and Home opens the all-library view for admins.
+Flagged means existing date decisions needing explicit re-check, a subset of To review.
+The displayed review date is the chosen organizing date, not a claim about original
+EXIF reliability. Missing metadata analysis is shown separately.
+
+The administrative System section shows CPU load and process CPU, host/container
+memory, data/state storage, uptime, database and version/health cards. It uses local
+proc/cgroup metrics and statvfs, refreshes with visible-only dashboard polling, and
+does not expose hardware metrics to base users. Storage warns at 85% and 95% used.
+
+Maintenance → Remove orphan analysis data previews and confirms database-record
+cleanup outside current sources. It never touches library files, retains undo/history
+records and logs the action. Back up state/database first. Schema remains 6:
+**no migration** from rc.15; existing date decisions and container hardening are unchanged.
+
 ## Requirements
 
 * Docker Engine with Docker Compose **v2.20+** (Linux host; x86-64 or ARM64).

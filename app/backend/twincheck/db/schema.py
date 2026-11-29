@@ -329,6 +329,7 @@ def create_structure(db: Database, version: int = CURRENT_VERSION) -> None:
         set_meta(db, "created_at", utcnow())
         set_meta(db, "created_by_app", VERSION)
     set_meta(db, "updated_at", utcnow())
+    set_meta(db, "schema_change", {"kind": "created", "version": version})
 
 
 def migrate(db: Database, target: int = CURRENT_VERSION) -> tuple[int, int]:
@@ -336,9 +337,13 @@ def migrate(db: Database, target: int = CURRENT_VERSION) -> tuple[int, int]:
     current = structure_version(db) or 0
     if current > target:
         raise DBError("schema_too_new", version=current, supported=target)
+    if current == target:
+        return current, target
     for v in range(current + 1, target + 1):
         for op in MIGRATIONS[v]:
             _apply_op(db, op)
         set_meta(db, "schema_version", v)
     set_meta(db, "updated_at", utcnow())
+    if current < target:
+        set_meta(db, "schema_change", {"kind": "migration", "version": target, "from": current})
     return current, target

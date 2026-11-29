@@ -60,6 +60,9 @@ def scoped_file(req: Request, row: dict | None) -> dict:
     row = own_row(req, row)
     if not access.file_in_scope(app().settings.data_dir.as_posix(), req.user, row):
         fail(404, "not_found")
+    where, args = access.library_filter(app(), row["owner_id"], include_destinations=True)
+    if not app().db.scalar(f"SELECT id FROM files WHERE id=? AND {where}", (row["id"], *args)):
+        fail(404, "not_found")
     return row
 
 

@@ -425,6 +425,9 @@ def metadata_analyze(ctx: JobContext) -> dict:
         where += " AND source_id=?"
         args.append(source_id)
     from . import access
+    library_where, library_args = access.library_filter(ctx.app, ctx.owner_id)
+    where += " AND " + library_where
+    args.extend(library_args)
     user = ctx.app.user(ctx.owner_id)
     in_scope = (lambda row: access.file_in_scope(ctx.app.settings.data_dir.as_posix(), user, row)) if user else (lambda row: True)
     last_id = ctx.checkpoint.get("last_id", 0)
@@ -529,6 +532,9 @@ def apply_fill(ctx: JobContext, item: dict, et: ExifTool) -> str:
     from . import access
     if f["owner_id"] != item["owner_id"] or not access.file_in_scope(ctx.app.settings.data_dir.as_posix(), user, f):
         return "outside_source"
+    where, args = access.library_filter(ctx.app, item["owner_id"])
+    if not db.scalar(f"SELECT id FROM files WHERE id=? AND {where}", (f["id"], *args)):
+        return "outside_source"
     try:
         st = os.stat(f["cur_path"])
     except OSError:
@@ -611,10 +617,16 @@ def review_plan(ctx: JobContext) -> dict:
     seq, n = 0, 0
     db.execute("DELETE FROM plan_items WHERE plan_job_id=?", (ctx.id,))
     from . import access
-    user = ctx.app.user(ctx.owner_id)
-    for it in db.query("SELECT r.*, f.media_kind, f.ext, f.cur_path, f.meta_read, f.owner_id, f.size, f.mtime_ns, f.present FROM review_items r JOIN files f ON f.id=r.file_id "
-                       "WHERE r.owner_id=? AND r.status='saved' AND r.applied=0 AND f.present=1 ORDER BY r.id", (ctx.owner_id,)):
+    owner = None if ctx.params.get("scope") == "all" else ctx.owner_id
+    where, args = access.library_filter(ctx.app, owner, "f.cur_path", "f.owner_id")
+    rows = db.query("SELECT r.*, f.media_kind, f.ext, f.cur_path, f.meta_read, f.owner_id, f.size, f.mtime_ns, f.present FROM review_items r JOIN files f ON f.id=r.file_id "
+                    f"WHERE {where} AND f.present=1 AND EXISTS (SELECT id FROM review_items saved WHERE saved.file_id=r.file_id "
+                    "AND saved.owner_id=r.owner_id AND saved.status='saved' AND saved.applied=0) ORDER BY r.id", args)
+    for it in review_state.active(rows):
         ctx.check()
+        user = ctx.app.user(it["owner_id"])
+        if it["status"] != "saved" or it["applied"] or review_state.status(it) != "decided":
+            continue
         if not access.file_in_scope(ctx.app.settings.data_dir.as_posix(), user, it):
             continue
         decision = json.loads(it["decision"] or "{}")
@@ -639,7 +651,7 @@ def review_plan(ctx: JobContext) -> dict:
             seq += 1
             n += 1
             db.execute("INSERT INTO plan_items (plan_job_id, owner_id, kind, seq, file_id, src, payload, status) VALUES (?,?,?,?,?,?,?,?)",
-                       (ctx.id, ctx.owner_id, "meta_review", seq, it["file_id"], it["cur_path"], json.dumps({"fills": fills}), "planned"))
+                       (ctx.id, it["owner_id"], "meta_review", seq, it["file_id"], it["cur_path"], json.dumps({"fills": fills}), "planned"))
     return {"planned": n}
 
 

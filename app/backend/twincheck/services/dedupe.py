@@ -69,7 +69,7 @@ def _groups(db, owner_id: str | None, after: tuple, scope_filter=None):
         if after and (g["size"], g["sha256"]) <= after:
             continue
         if scope_filter:
-            scoped = db.query("SELECT cur_path FROM files WHERE size=? AND sha256=? AND present=1 "
+            scoped = db.query("SELECT id,cur_path FROM files WHERE size=? AND sha256=? AND present=1 "
                               "AND media_kind IN ('image','video') AND status<>'dup_moved' AND owner_id=?",
                               (g["size"], g["sha256"], owner_id))
             if sum(1 for row in scoped if scope_filter(row)) < 2:
@@ -81,7 +81,9 @@ def analyze(ctx: JobContext, scope: str, owner_filter: str | None) -> dict:
     db = ctx.db
     from . import access
     user = ctx.app.user(owner_filter) if owner_filter else None
-    scope_filter = (lambda row: access.path_in_scope(ctx.app.settings.data_dir.as_posix(), user, row["cur_path"])) if user else None
+    library_where, library_args = access.library_filter(ctx.app, owner_filter)
+    library_ids = {row["id"] for row in db.query(f"SELECT id FROM files WHERE {library_where}", library_args)}
+    scope_filter = lambda row: row["id"] in library_ids
     cp = ctx.checkpoint
     if not cp.get("started"):
         with db.transaction():
@@ -95,7 +97,7 @@ def analyze(ctx: JobContext, scope: str, owner_filter: str | None) -> dict:
     after = tuple(ctx.checkpoint.get("after") or ())
     groups, dups = ctx.checkpoint.get("groups", 0), ctx.checkpoint.get("dups", 0)
     file_count = ctx.checkpoint.get("files", groups + dups)
-    pending = list(_groups(db, owner_filter, after, scope_filter))
+    pending = list(_groups(db, owner_filter, after, scope_filter if owner_filter else None))
     total = len(pending) + groups
     for g in pending:
         ctx.check()

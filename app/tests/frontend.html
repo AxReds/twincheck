@@ -44,6 +44,7 @@ const populationFixture = () => ({
   analysed: (paginationCount || 53) + 6, unreadable: 1, total: paginationCount || 53,
   pending: paginationCount || 53, decided: 0, current: (paginationCount || 53) + 6,
   reliable: 5, review_files: paginationCount || 53, other: 1,
+  flagged: 0, needs_recheck: 0,
 });
 let authenticated = interactive ? localStorage.getItem('fixture_signed_out') !== '1' : true;
 let rejectLogin = !interactive;
@@ -58,6 +59,9 @@ const metrics = {
   volumes: { data: { total: 1024, used: 512, used_pct: 50 }, state: { total: 1024, used: 512, used_pct: 50 } },
   uptime: { system: 100, container: 50 }, version: 'test', database: { type: 'sqlite', connected: true, schema_version: 3 },
   jobs_running: 0, disks: [],
+  jobs_active: 1, jobs_progress: 43,
+  server_time: '2026-11-24T20:00:00Z', build_date: '2026-11-24T20:00:00Z',
+  health: { status: 'ok' },
 };
 window.fetch = async (url, opts = {}) => {
   const path = String(url).split('?')[0];
@@ -224,6 +228,19 @@ window.fetch = async (url, opts = {}) => {
     options: JSON.parse(opts.body), counts: { files: 54, review_items: 50, jobs: 2, dup_groups: 1, plan_items: 3, security: 0 }, fingerprint: 'synthetic',
   };
   else if (path === '/api/admin/db/reset/confirm') data = { job_id: 1 };
+  else if (path === '/api/admin/db/orphans/preview') data = { counts: { files: 0, review_items: 0, plan_items: 0 }, fingerprint: 'synthetic' };
+  else if (path === '/api/picker') data = { root: '/state', path: '', total: 3, offset: 0, entries: [
+    { name: 'folder', path: 'folder', directory: true, selectable: false },
+    { name: 'synthetic.sqlite3', path: 'synthetic.sqlite3', directory: false, selectable: true, size: 1024, date: '2026-11-24T20:00:00Z' },
+    { name: 'not-a-database.txt', path: 'not-a-database.txt', directory: false, selectable: false, size: 10 },
+  ] };
+  else if (path === '/api/picker/validate') {
+    const selection = JSON.parse(opts.body);
+    data = { path: selection.new_name || selection.path, absolute_path: '/state/' + (selection.new_name || selection.path) };
+  }
+  else if (path === '/api/admin/db/test') data = { type: 'sqlite', reachable: true, compatible: true,
+    is_current: JSON.parse(opts.body).database?.path === '/state/synthetic.sqlite3', schema_version: 6,
+    app_schema_version: 6, structure: 'present', db_id: 'synthetic', files: 2, open_jobs: 0 };
   else if (path === '/api/admin/settings/exclusions/test') {
     const body = JSON.parse(opts.body);
     const code = body.exclude.some((pattern) => !pattern.trim()) ? 'exclusion_empty' :
@@ -345,7 +362,7 @@ await test('B2/P7: one compact running-jobs pill stays visible, bounded and alig
   assert(!visible(document.querySelector('.metrics-toggle')), 'compact toggle is visible on desktop');
   assert(Math.abs(rect.y + rect.height / 2 - brand.y - brand.height / 2) < 2, 'metrics left the reserved desktop header row');
   assert(chips.length === 1 && chips[0].classList.contains('jobs-pill'), 'technical metrics remain in the top bar');
-  assert(chips[0].getAttribute('href') === '#/jobs?status=running', 'pill has the wrong jobs filter');
+  assert(chips[0].getAttribute('href') === '#/jobs?status=open' && chips[0].textContent.includes(fmt.percent(43)), 'pill has the wrong jobs filter or lacks progress');
   assert(rect.left >= 0 && rect.right <= innerWidth, 'jobs pill leaves the viewport');
   assert(!document.querySelector('.disk-panel,.metrics-toggle'), 'removed technical panel remains');
 });
@@ -517,7 +534,7 @@ await test('B8: admin can discover Administration and edit own source assignment
   await go('#/admin/users');
   assert(document.querySelector('.user-btn.active'), 'Administration does not highlight the user menu button');
   assert(document.querySelectorAll('.active').length === 1, 'admin pages highlight more than one element');
-  [...document.querySelectorAll('main button')].find((el) => el.textContent === t('admin.edit')).click();
+  document.querySelector('main button.icon-button[aria-label^="' + t('admin.edit') + '"]').click();
   await sleep();
   const editor = document.querySelector('.modal .sources-editor');
   assert(editor, 'admin cannot edit own sources');
@@ -607,7 +624,7 @@ await test('B9: duplicate groups explain shared dates, unknown dates and keeper 
 await test('U10/U11/U38: metadata has one readable summary, explained populations and immediate review', async () => {
   await go('#/metadata');
   assert(document.querySelector('main .summary').textContent.includes(t('meta.compact_summary', {
-    analysed: 54, unreadable: 0, reliable: 4, review_files: 50, total: 50, pending: 50, decided: 0 })),
+    analysed: 54, unreadable: 0, reliable: 4, review_files: 50, flagged: 0, pending: 50, decided: 0 })),
     'metadata result is not human-readable');
   assert(document.querySelector('.analysis-population [role="note"]').title.includes('54'), 'population detail is not explained in the tooltip');
   assert(document.querySelector('.start-review').getAttribute('href') === '#/metadata/review/1', 'Start review does not open first pending item');
@@ -654,9 +671,10 @@ await test('U14/B24: Review is inside Metadata, with one entry and complete stat
   assert(document.querySelector('.mainnav a.active[href="#/metadata"]'), 'Metadata tab is not highlighted');
   const options = [...document.querySelector('.review-queue select').options].map((el) => el.value);
   assert(options.join(',') === 'all,pending,decided', 'review status filter must show All / To review / Decided');
-  assert(!document.querySelector('.automatic-fills'), 'automatic preview shown despite zero fills');
+  assert(document.querySelector('.automatic-fills a').getAttribute('aria-disabled') === 'true' &&
+    !document.querySelector('.automatic-fills a').hasAttribute('href'), 'zero-fill automatic preview remains actionable');
   assert(document.querySelector('.analysis-population .summary').textContent.includes(t('meta.compact_summary', {
-    analysed: 54, unreadable: 0, reliable: 4, review_files: 50, total: 50, pending: 50, decided: 0 })),
+    analysed: 54, unreadable: 0, reliable: 4, review_files: 50, flagged: 0, pending: 50, decided: 0 })),
     'live review summary is inconsistent');
   await go('#/review/1');
   assert(location.hash === '#/metadata/review/1', 'review item legacy route does not redirect');
@@ -743,7 +761,7 @@ await test('B28/B30: re-analysis retains skip and decisions in badge, filters an
     assert(document.querySelector('main').textContent.includes('synthetic-1.jpg') &&
       !document.querySelector('main').textContent.includes('synthetic-2.jpg'), 'pending list disagrees with badges');
     const summary = document.querySelector('main .summary').textContent;
-    const select = document.querySelector('main select');
+    const select = document.querySelector('.review-queue .filters select');
     select.value = 'decided'; select.dispatchEvent(new Event('change')); await sleep();
     assert(!document.querySelector('main').textContent.includes('synthetic-1.jpg') &&
       document.querySelector('main').textContent.includes('synthetic-2.jpg'), 'decided list disagrees with badges');
@@ -1146,8 +1164,8 @@ await test('U12: empty and stale states lead to Scan with one update action', as
     analysisStatus = { exists: false, empty: true, stale: false, analyzed_at: null, active_job: null };
     await go('#/duplicates');
     assert(document.querySelectorAll('main .notice a[href="#/analyze"]').length === 1 &&
-      ![...document.querySelectorAll('main button')].some((b) => b.textContent === t('dup.plan')),
-      'empty Duplicates state does not offer only Analyze library');
+      [...document.querySelectorAll('main button')].find((b) => b.textContent === t('dup.plan'))?.disabled,
+      'empty Duplicates state lacks Analyze or an explained disabled Preview');
     analysisStatus = { exists: true, empty: false, stale: true, analyzed_at: saved.analyzed_at, active_job: null };
     await go('#/metadata');
     assert(document.querySelector('main .notice.warn a[href="#/analyze"]'), 'stale Metadata state lacks update link');
@@ -1289,9 +1307,8 @@ await test('B10/U7: theme persists through real reload and logout/login', async 
       await ready('.auth-card');
       doc = frame.contentDocument;
       assert(doc.querySelector('.auth-card') && doc.documentElement.dataset.theme === expected, 'login page lost remembered theme after logout');
-      const loginSelector = doc.querySelector('.theme-select');
-      loginSelector.value = expected === 'dark' ? 'light' : 'dark';
-      loginSelector.dispatchEvent(new frame.contentWindow.Event('change'));
+      assert(!doc.querySelector('.theme-select'), 'login retains the redundant Theme dropdown');
+      doc.querySelector('.theme-toggle').click();
       await sleep();
       const form = doc.querySelector('form');
       form.querySelector('input[type="text"]').value = 'synthetic-user';
@@ -1305,7 +1322,9 @@ await test('B10/U7: theme persists through real reload and logout/login', async 
 });
 await test('B12: login remembers the last authenticated user, not the previous selector choice', async () => {
   await interactiveFixture(async ({ frame, loaded, ready }) => {
-    assert(frame.contentDocument.querySelector('.theme-select').value === 'auto', 'first visit with no history must use Auto');
+    assert(!frame.contentDocument.querySelector('.theme-select') &&
+      frame.contentDocument.documentElement.dataset.theme === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+      'first visit with no history must use the Auto palette without a dropdown');
     for (const username of ['dark-user', 'light-user', 'dark-user']) {
       let doc = frame.contentDocument;
       const form = doc.querySelector('form');
@@ -1320,7 +1339,8 @@ await test('B12: login remembers the last authenticated user, not the previous s
       await loggedOut;
       await ready('.auth-card');
       doc = frame.contentDocument;
-      assert(doc.documentElement.dataset.theme === expected && doc.querySelector('.theme-select').value === expected,
+      assert(doc.documentElement.dataset.theme === expected && !doc.querySelector('.theme-select') &&
+        doc.querySelector('.theme-toggle').getAttribute('aria-label') === t(expected === 'dark' ? 'theme.to_light' : 'theme.to_dark'),
         'logout login theme does not belong to the last user: ' + username);
     }
   }, true);
@@ -1546,6 +1566,8 @@ await test('B36: History does not gate global counts or undo on the admin privat
   } finally { analysisStatus = previous; await go('#/home'); }
 });
 await test('U41/U42: reusable previews explain staleness and History lists linked operations', async () => {
+  const previousSources = sourceData;
+  sourceData = { sources: [{ id: 'current', owner_id: user.id, label: 'Current', path_rel: 'mine', path: 'mine', dest: 'mine', same_as_source: true }] };
   savedPreviewFixture = { id: 73, date: '2026-11-27T20:00:00Z', count: 38, stale: true, reason: 'decisions' };
   operationsFixture = [{ id: 74, type: 'move', date: '2026-11-27T20:00:00Z', count: 38, user: 'synthetic', undone: 0 }];
   try {
@@ -1558,7 +1580,7 @@ await test('U41/U42: reusable previews explain staleness and History lists linke
     const { jobCard } = await import('../frontend/static/js/components.js');
     const card = jobCard({ id: 74, kind: 'organize_apply', status: 'completed', result: { moved: 38 } });
     assert(card.querySelector('a[href="#/report?operation=74"]').textContent === t('report.moved_link', { count: 38 }), 'completion link missing');
-  } finally { savedPreviewFixture = null; operationsFixture = []; await go('#/home'); }
+  } finally { savedPreviewFixture = null; operationsFixture = []; sourceData = previousSources; await go('#/home'); }
 });
 await test('U43/U44: version under logo and role-aware menu naming/order replace old navigation', async () => {
   assert(document.querySelector('.brand-version').textContent === 'v1.0.1-rc.12' &&
@@ -1592,7 +1614,7 @@ await test('U45: Jobs Metadata and Diagnostics filters survive route reconstruct
 });
 await test('U46/U39b: flagged counts exclude decisions from To review and examples are clearly hints', async () => {
   const { reviewCounts } = await import('../frontend/static/js/views/review.js');
-  assert(reviewCounts({ total: 53, pending: 52, decided: 1 }) === 'Flagged: 53 items · To review: 52 items · Decided: 1 item', 'review counts are misleading');
+  assert(reviewCounts({ total: 53, pending: 52, decided: 1, needs_recheck: 1 }) === 'Flagged: 1 item · To review: 52 items · Decided: 1 item', 'review counts are misleading');
   await go('#/metadata');
   assert([...document.querySelector('.review-queue select').options].map((option) => option.textContent).join('/') === 'All/To review/Decided', 'review status labels differ');
   assert(document.querySelector('thead').textContent.includes(t('review.col_decision')), 'Decision column missing in default filter');
@@ -1693,7 +1715,7 @@ await test('P2: every counted string renders 0, 1 and 2 with complete plural for
           assert(rendered && !/\{\w+\}|…/.test(rendered), code + ':' + key + ':' + count + ' did not render');
         }
       }
-      const mixed = t('meta.compact_summary', { analysed: 1, unreadable: 2, reliable: 0, total: 2, pending: 1, decided: 0 });
+      const mixed = t('meta.compact_summary', { analysed: 1, unreadable: 2, reliable: 0, flagged: 1, pending: 1, decided: 0 });
       assert(!/\{\w+\}|…/.test(mixed), code + ': independent counters failed');
       if (code === 'en') assert(t('security.failed_since', { count: 1 }).includes('1 failed sign-in attempt since') &&
         t('security.failed_since', { count: 2 }).includes('2 failed sign-in attempts since'), 'English singular/plural regression');
@@ -1706,7 +1728,7 @@ await test('P3/P4: review dimensions and History wording are exact', async () =>
   dimensionsFixture = true;
   try {
     await go('#/metadata/review/1');
-    assert(document.querySelector('.preview-caption').textContent.includes('512 × 771'), 'caption lacks dimension separator');
+    assert(!document.querySelector('.preview-caption'), 'preview repeats file name/dimensions');
     assert([...document.querySelectorAll('tbody code')].some((node) => node.textContent === '512 × 771'), 'field table lacks dimension separator');
     assert(fmt.dimensions('512x771') === '512 × 771' && fmt.dimensions('512 × 771') === '512 × 771', 'dimension formats are not preserved');
     assert(t('home.step_report') === 'See what was done, verify, and undo if needed.', 'Home step wording wrong');
@@ -1730,7 +1752,8 @@ await test('P5: absent and legacy analysis never show fabricated zero or histori
           'analysis-needed explanation missing on ' + route);
         assert(main.querySelectorAll('.analysis-needed').length === 1, 'missing-analysis notice is duplicated on ' + route);
         assert(!main.innerText.includes(t('dup.none')) && !main.innerText.includes(t('dup.summary', { count: 0, size: fmt.bytes(0) })), 'fake zero result on ' + route);
-        assert(!main.querySelector('.cards .card, .review-queue tbody, .start-review:not([hidden]), .automatic-fills'), 'historical analysis-dependent results remain on ' + route);
+        assert(!main.querySelector('.cards .card, .review-queue tbody, .start-review:not([aria-disabled="true"]), .automatic-fills a:not([aria-disabled="true"])'),
+          'historical analysis-dependent results or enabled actions remain on ' + route);
       }
     }
     await go('#/report');
@@ -1911,7 +1934,7 @@ await test('U50/P7: scoped dashboard tiles, SVG text alternatives, responsive ca
     'KPI number/icon/footer missing');
   assert(document.querySelector('.dashboard-kpi.red a').getAttribute('href') === '#/duplicates?scope=all', 'Home duplicate link lost its all-library scope');
   assert(document.querySelector('.dashboard-kpi.amber a').getAttribute('href') === '#/metadata?scope=all', 'Home metadata link lost its all-library scope');
-  assert(document.querySelectorAll('.dashboard svg[role="img"][aria-label]').length === 2 &&
+  assert(document.querySelectorAll('.dashboard-chart[role="img"][aria-label], .dashboard-donut[role="img"][aria-label]').length === 2 &&
     document.querySelector('.dashboard details table') && document.querySelector('.chart-legend'), 'charts lack names or text alternatives');
   assert(!document.querySelector('.how-it-works').open, 'how-it-works must collapse when data exists');
   for (const card of document.querySelectorAll('.dashboard-kpi,.dashboard-card')) {
@@ -1958,10 +1981,10 @@ await test('P9/P10: no-source notice is singular and an empty duplicate preview 
 await test('P8/U51: database sub-tabs, reset options OFF, exact preview and typed/password confirmation', async () => {
   await go('#/admin/database');
   const tabs = [...document.querySelectorAll('[role="tab"]')];
-  assert(tabs.length === 2 && tabs[0].textContent === t('reset.connection') && tabs[1].textContent === t('reset.maintenance'),
+  assert(tabs.length === 3 && tabs[0].textContent === t('db.current_tab') && tabs[1].textContent === t('db.switch_tab') && tabs[2].textContent === t('reset.maintenance'),
     'database tabs missing');
   assert(document.querySelector('.database-connection').innerText.includes(t('reset.last_schema_change')), 'schema timestamp still called Last update');
-  tabs[1].click(); await sleep(); await sleep();
+  tabs[2].click(); await sleep(); await sleep();
   assert([...document.querySelectorAll('.database-maintenance input[type="checkbox"]')].every((input) => !input.checked),
     'reset options are not OFF');
   assert(document.querySelector('.database-maintenance .notice.error').textContent === t('reset.history_warning'), 'undo warning missing');
@@ -2012,7 +2035,7 @@ await test('B40: opening the overlay preserves header navigation and content geo
   assert(document.activeElement === panel.querySelector('button'), 'End does not focus last action');
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert(panel.hidden && document.activeElement === btn, 'Escape does not close and restore focus');
-  btn.click(); document.querySelector('main h1').click();
+  btn.click(); document.querySelector('main .dashboard').click();
   assert(panel.hidden && document.activeElement === btn, 'outside click does not close and restore focus');
   btn.click();
   const jobs = document.querySelector('.jobs-pill');
@@ -2114,14 +2137,106 @@ await test('P14/P15: fixed scaled year bars readable axes bounded Details and co
         donut.parentElement.querySelector('li').textContent.includes(fmt.percent(100)), 'single type lacks localized 100 percent legend/title');
       const details = document.querySelector('.library-details');
       details.open = true;
-      const table = details.querySelector('.table-wrap');
-      assert(table.getBoundingClientRect().right <= innerWidth && getComputedStyle(table).overflowX === 'auto', 'Libraries Details escapes card');
+      const blocks = [...details.querySelectorAll('.library-block')];
+      assert(blocks.length === dashboardFixture.libraries.length && blocks.every((block) =>
+        block.getBoundingClientRect().right <= innerWidth && block.querySelectorAll('.kv dt').length === 6), 'Libraries Details escapes card or loses labels');
       for (const card of document.querySelectorAll('.dashboard-card,.dashboard-kpi')) {
         const bounds = card.getBoundingClientRect();
         assert(bounds.left >= 0 && bounds.right <= innerWidth, 'dashboard overflow');
       }
     }
   } finally { dashboardFixture = null; analysisStatus = saved; await go('#/home'); }
+});
+await test('rc.16 P10: empty-scope actions remain visible, disabled and explained', async () => {
+  const saved = analysisStatus;
+  try {
+    analysisStatus = { exists: false, empty: true, no_sources: true, own_no_sources: true };
+    await go('#/duplicates?scope=user');
+    const preview = [...document.querySelectorAll('main button')].find((node) => node.textContent === t('dup.plan'));
+    const csv = [...document.querySelectorAll('main a')].find((node) => node.textContent === t('dup.export_csv'));
+    assert(visible(preview) && preview.disabled && preview.title && preview.getAttribute('aria-description'), 'Preview disappeared or lacks a disabled reason');
+    assert(visible(csv) && csv.getAttribute('aria-disabled') === 'true' && !csv.hasAttribute('href') &&
+      csv.title && csv.getAttribute('aria-description'), 'CSV disappeared or remains actionable without groups');
+    assert(document.querySelector('.empty-state') && !document.querySelector('main .notice.warn'), 'empty scope lacks informational guidance');
+    await go('#/duplicates?scope=all');
+    assert(!document.querySelector('main').textContent.includes(t('admin.no_sources')), 'All libraries shows a private no-source notice');
+  } finally { analysisStatus = saved; await go('#/home'); }
+});
+await test('rc.16 B42: Metadata remembers scope and Flagged means only needs re-check', async () => {
+  await go('#/metadata?scope=user');
+  const scope = document.querySelector('.library-scope');
+  scope.value = 'all'; scope.dispatchEvent(new Event('change')); await sleep(); await sleep();
+  assert(document.querySelector('.library-scope').value === 'all', 'Metadata lacks an operable Scope selector');
+  assert(requests.some((request) => request.url.startsWith('/api/metadata/results?scope=all')) &&
+    requests.some((request) => request.url.startsWith('/api/review?') && request.url.includes('scope=all')), 'Metadata counters/list scopes diverge');
+  assert(document.querySelector('.analysis-population .summary').textContent.includes(t('meta.compact_summary.flagged', { count: 0 })),
+    'Flagged displays total review items instead of the needs-recheck subset');
+  await go('#/home'); await go('#/metadata');
+  assert(document.querySelector('.library-scope').value === 'all', 'menu forgot the last Metadata scope');
+  await go('#/metadata?scope=user'); await go('#/home');
+});
+await test('rc.16 P17/P17b: picker, exact test invalidation and same-database refusal', async () => {
+  await go('#/admin/database');
+  [...document.querySelectorAll('[role="tab"]')].find((node) => node.textContent === t('db.switch_tab')).click();
+  const panel = document.querySelector('.database-switch');
+  assert(panel.querySelectorAll('input[type="radio"]').length === 2 && !panel.querySelector('input[type="text"]'), 'database type cards or Browse-only SQLite selection missing');
+  assert(panel.querySelectorAll('code').length === 1 && panel.querySelector('code').textContent === '', 'new SQLite path was prefilled');
+  [...panel.querySelectorAll('button')].find((node) => node.textContent === t('picker.browse')).click(); await sleep(); await sleep();
+  const dialog = document.querySelector('.picker-dialog');
+  assert(dialog?.open && [...dialog.querySelectorAll('button')].find((node) => node.textContent === 'not-a-database.txt').disabled,
+    'picker failed to open or permits unsupported files');
+  assert(dialog.querySelectorAll('th').length === 3, 'picker lacks name/size/date columns');
+  [...dialog.querySelectorAll('button')].find((node) => node.textContent === 'synthetic.sqlite3').click();
+  [...dialog.querySelectorAll('button')].find((node) => node.textContent === t('browser.choose')).click(); await sleep(); await sleep();
+  [...panel.querySelectorAll('button')].find((node) => node.textContent === t('db.test_new')).click(); await sleep(); await sleep();
+  assert(panel.textContent.includes(t('db.same_current')) &&
+    [...panel.querySelectorAll('button')].find((node) => node.textContent === t('db.switch')).disabled, 'same-database target is not refused clearly');
+  const maria = panel.querySelector('input[value="mariadb"]');
+  maria.checked = true; maria.dispatchEvent(new Event('change')); await sleep();
+  assert([...panel.querySelectorAll('input:not([type="radio"])')].every((node) => !node.value) &&
+    [...panel.querySelectorAll('button')].find((node) => node.textContent === t('db.switch')).disabled, 'changing settings kept a stale test or prefilled MariaDB credentials');
+  await go('#/home');
+});
+await test('rc.16 P18/P19: camera make prefix and round full-width chart axes', async () => {
+  const { cameraName } = await import('../frontend/static/js/dashboard.js');
+  assert(cameraName('Canon', 'Canon DIGITAL IXUS 70') === 'Canon DIGITAL IXUS 70' &&
+    cameraName('SONY', 'sony Alpha') === 'sony Alpha' && cameraName('Canon', 'EOS 80D') === 'Canon EOS 80D',
+    'camera make/model rule regressed');
+  try {
+    dashboardFixture = { years: [{ year: '2026', media_kind: 'image', n: 55 }, { year: '2026', media_kind: 'video', n: 37 }] };
+    await go('#/home');
+    const chart = document.querySelector('.dashboard-chart');
+    assert([...chart.querySelectorAll('.chart-axis-label')].map((node) => node.textContent).join('/') === '0/20/40/60',
+      'year ticks are not nice round values');
+    assert(Math.abs(chart.getBoundingClientRect().width - chart.parentElement.clientWidth) <= 2, 'year chart does not use its card width');
+    assert(document.querySelector('.chart-legend').textContent === t('dashboard.photos') + ' · ' + t('dashboard.videos'), 'year legend is not capitalized/plural');
+  } finally { dashboardFixture = null; await go('#/home'); }
+});
+await test('rc.16 P23: normal-user Libraries and Jobs fill their row', async () => {
+  const role = user.role;
+  try {
+    user.role = 'user';
+    await go('#/home');
+    const row = [...document.querySelectorAll('.dashboard > .dashboard-two')].find((node) => node.querySelectorAll('.dashboard-card').length === 2 &&
+      node.querySelector('.dashboard-card h2').textContent === t('dashboard.libraries'));
+    const cards = [...row.querySelectorAll('.dashboard-card')];
+    const expected = innerWidth > 600 ? (row.clientWidth - 16) / 2 : row.clientWidth;
+    assert(cards.every((node) => Math.abs(node.getBoundingClientRect().width - expected) <= 2), 'normal-user row retains empty admin-card gaps');
+  } finally { user.role = role; await go('#/home'); }
+});
+await test('rc.16 System: six admin cards and exact storage warning thresholds', async () => {
+  await go('#/home');
+  const system = document.querySelector('.system-section');
+  assert(system && system.querySelectorAll('.system-card').length === 6, 'admin System cards missing');
+  const { renderSystem } = await import('../frontend/static/js/system.js');
+  const section = renderSystem({ ...metrics, volumes: {
+    data: { total: 1000, used: 850, free: 100, used_pct: 85, device: 1, reserved: 50 },
+    state: { total: 1000, used: 950, free: 50, used_pct: 95, device: 1, reserved: 0 },
+  } });
+  assert(section.querySelectorAll('progress.warn').length === 1 && section.querySelectorAll('progress.crit').length === 1,
+    'System storage does not warn exactly at 85/95 percent');
+  assert(section.textContent.includes(t('system.same_disk')) &&
+    section.textContent.includes(t('disk.reserved', { size: fmt.bytes(50) })), 'same disk/reserved notes missing');
 });
 }
 window.testResults = results;

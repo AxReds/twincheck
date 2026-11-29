@@ -117,6 +117,27 @@ the user-menu overlay and fixes dashboard scopes, messages, counts and chart
 overflow. All rc.14 owner verification is still required on rc.15.
 No environment, application dependency or container-security change is added.
 
+### Candidate rc.16 database recovery
+
+Only `1.0.1-rc.16` and `rc` may move after publication; stable aliases are unchanged.
+From rc.15, schema remains 6 (**no migration**). No environment parameter, application
+dependency, outbound service or container privilege is added.
+
+If the configured database cannot be opened, the hardened application still serves
+the fixed-admin Database recovery page. Its authentication uses the encrypted vault.
+Keep the master key; use the existing `reset-admin-password` console command if needed.
+Locate SQLite File / Edit MariaDB Connection require the vault's same Database ID,
+while Switch Database is reserved for a different target. Neither copies data.
+The picker sees only container paths under `/data` or `/state`; fix host volume
+mappings in Portainer/Compose before browsing a moved state directory.
+
+Test recovery only on an isolated copy: stop and back up state/database, preserve the
+key separately, use copied or read-only library mounts and a different published port.
+For SQLite, rename only the copied database file, then restart the copy and locate
+that file through Current Database. For MariaDB, isolate the copy from the production
+database, use a cloned database, stop that test database and restart only the copy.
+Do not rename production files or stop the production MariaDB to simulate failure.
+
 ### Previous candidate rc.14
 
 Deploy `ghcr.io/axreds/twincheck:1.0.1-rc.14` after publication, or the moving `rc` alias.

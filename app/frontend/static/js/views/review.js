@@ -1,11 +1,22 @@
 // Review queue and review screen (media on one side, all target fields on the other).
-import { h, mount, button, field, table, toast, badge } from '../dom.js';
+import { h, mount, button, field, table, toast, badge, actionAvailability } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post } from '../api.js';
 import { tablePaging, waitForJob, poll, stepGuide, analysisSummary, pageFilters } from '../components.js';
 
 const KINDS = ['', 'meta_conflict', 'no_date', 'date_utc', 'move_conflict', 'verify_mismatch', 'reconcile_missing', 'reconcile_modified', 'reconcile_new', 'reconcile_moved'];
 const previewRequests = new Map();
+
+function releasePreview(promise) {
+  promise.then((value) => { if (value?.url) URL.revokeObjectURL(value.url); }, (error) => {
+    if (error.name !== 'AbortError') console.warn('PREVIEW_CACHE_RELEASE_FAILED', error.name);
+  });
+}
+
+export function clearPreviewCache() {
+  for (const promise of previewRequests.values()) releasePreview(promise);
+  previewRequests.clear();
+}
 
 function requestPreview(id) {
   if (!previewRequests.has(id)) {
@@ -36,7 +47,8 @@ export async function list(main, state, options = {}) {
       h('a', { class: 'btn', href: '#/analyze' }, t('scan.analyze_library')));
   const counts = h('p', { class: 'summary' });
   const population = h('div', {});
-  const start = h('a', { class: 'btn primary start-review', hidden: true }, t('meta.start_review'));
+  const start = h('a', { class: 'btn primary start-review' }, t('meta.start_review'));
+  actionAvailability(start, false, t('analysis.no_results'));
   const pagination = tablePaging(state.user.id, 'review', (o) => { offset = o; refresh(); });
   const load = async () => {
     if (!flowStatus.exists || flowStatus.empty) {
@@ -51,12 +63,16 @@ export async function list(main, state, options = {}) {
     if (!await pagination.check(d.total, d.items.length)) return;
     counts.textContent = reviewCounts(d.review_counts);
     const first = await get('/api/review?status=pending&limit=10' + scopeQuery + (kind.value ? '&kind=' + encodeURIComponent(kind.value) : ''));
-    start.hidden = !first.items.length;
     if (first.items.length) start.href = '#/metadata/review/' + first.items[0].id;
+    actionAvailability(start, Boolean(first.items.length), t('review.empty'));
     if (!options.embedded) mount(population, analysisSummary(d.population));
-    mount(box, d.items.length ? table(['review.col_kind', 'review.col_file', 'review.col_folder', 'review.col_date',
+    mount(box, d.items.length ? table([...(options.scope === 'all' ? ['admin.col_user'] : []), 'review.col_kind', 'review.col_file', 'review.col_folder', 'review.chosen_date',
       'review.col_decision', ''],
-      d.items.map((r) => h('tr', {}, h('td', {}, badge(t('review.kind.' + r.kind), 'warn')),
+      d.items.map((r) => h('tr', {}, options.scope === 'all' ? h('td', {}, r.user) : null,
+        h('td', {}, badge(t(r.status === 'decided' ? 'review.status.decided' :
+          r.status === 'needs_recheck' ? 'review.status.needs_recheck' :
+          r.kind === 'no_date' && r.file?.chosen_date ? 'review.status.pending' : 'review.kind.' + r.kind),
+          r.status === 'decided' ? 'ok' : 'warn')),
         h('td', {}, r.file ? h('code', {}, r.file.name) : h('code', {}, r.details.path || '')),
         h('td', {}, r.file ? h('code', {}, r.file.folder) : ''),
         h('td', {}, r.file ? fmt.localDate(r.file.chosen_date) : ''),
@@ -85,8 +101,7 @@ export async function list(main, state, options = {}) {
 }
 
 export function reviewCounts(counts = {}) {
-  return t('review.live_counts', { total: counts.total || 0, decided: counts.decided || 0, pending: counts.pending || 0 }) +
-    (counts.needs_recheck ? ' · ' + t('review.recheck_count', { count: counts.needs_recheck }) : '');
+  return t('review.live_counts', { flagged: counts.needs_recheck || 0, decided: counts.decided || 0, pending: counts.pending || 0 });
 }
 
 function mediaView(reviewId, f) {
@@ -128,7 +143,7 @@ function mediaView(reviewId, f) {
   const stop = poll(show, 2500);
   return { el: box, stop, destroy: () => {
     const current = previewRequests.get(reviewId);
-    if (current) current.then((value) => { if (value?.url) URL.revokeObjectURL(value.url); });
+    if (current) releasePreview(current);
     previewRequests.delete(reviewId);
   } };
 }
@@ -275,8 +290,6 @@ export async function item(main, state, [id]) {
           ])) : null,
         rows.length ? table(['review.col_field', 'review.col_values', 'review.col_edit'], rows) : null),
       h('aside', { class: 'review-preview' },
-        media ? media.el : h('div', { class: 'media' }, h('p', { class: 'muted' }, t('review.no_file'))),
-        f ? h('p', { class: 'preview-caption' }, h('code', {}, f.name), ' ',
-          r.fields?.find((row) => row.field === 'dimensions')?.candidates?.map((candidate) => fmt.dimensions(candidate.value)).join(' · ')) : null)));
+        media ? media.el : h('div', { class: 'media' }, h('p', { class: 'muted' }, t('review.no_file'))))));
   return { destroy: () => { document.querySelector('.preview-dialog')?.close(); if (media) { media.stop(); media.destroy(); } } };
 }

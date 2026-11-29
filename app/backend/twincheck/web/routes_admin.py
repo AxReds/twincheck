@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
@@ -13,8 +14,8 @@ from ..crypto import KeyError_, generate_key, parse_key
 from ..db import manager as dbm
 from ..db import transfer
 from ..db.engine import DBError
-from ..db.schema import CURRENT_VERSION, DATA_TABLES, get_meta
-from ..fsutil import PathError
+from ..db.schema import CURRENT_VERSION, DATA_TABLES, get_meta, columns_at
+from ..fsutil import PathError, confine
 from ..passwords import check_strength, generate_password, hash_password, verify_password
 from ..services import access
 from ..services import maintenance
@@ -403,7 +404,11 @@ def db_status(req: Request):
             info = dbm.inspect(core.db)
         except Exception:
             info = None
+    if info and core.db_ready:
+        where, args = access.library_filter(core)
+        info["files"] = int(core.db.scalar(f"SELECT COUNT(*) FROM files WHERE present=1 AND {where}", args) or 0)
     return JSONResponse({"status": core.db_status(), "current": _mask(core.vault.data.get("database")), "info": info,
+                         "database_id": core.vault.data.get("database_id"), "recovery_mode": core.recovery_mode,
                          "error": core.db_error, "previous": [_mask(p) for p in core.vault.data.get("previous_databases", [])],
                          "maintenance": core.maintenance, "app_schema_version": CURRENT_VERSION})
 
@@ -421,10 +426,13 @@ def _params(req: Request, body: dict) -> dict:
         if not p:
             fail(404, "not_found")
         return dict(p)
+    database = body.get("database") or {}
+    if database.get("type", "sqlite") == "sqlite" and not database.get("path") and not database.get("filename"):
+        fail(400, "bad_sqlite_name")
     p = db_params_from(body, core)
     if p["type"] == "mariadb" and not p["password"] and body.get("keep_password"):
         cur = core.vault.data.get("database") or {}
-        if cur.get("type") == "mariadb" and cur.get("host") == p["host"] and cur.get("user") == p["user"]:
+        if cur.get("type") == "mariadb":
             p["password"] = cur.get("password", "")
     return p
 
@@ -439,8 +447,113 @@ def db_test(req: Request):
     except DBError as exc:
         fail(400, exc.code)
     info = inspect_params(core, p)
-    info["is_current"] = core.db is not None and core.db.label == core.make_db(p).label
+    info["is_current"] = (info.get("db_id") is not None and info["db_id"] == core.vault.data.get("database_id")) or \
+        core.make_db(core.vault.data["database"]).label == core.make_db(p).label
     return JSONResponse(info)
+
+
+@router.post("/api/admin/db/current/check", maintenance_ok=True)
+def check_current(req: Request):
+    require(req, "switch_database")
+    core = common.app()
+    db = core.make_db(core.vault.data["database"])
+    checks = []
+    started = time.monotonic()
+    try:
+        info = dbm.inspect(db)
+        reachable = info["reachable"] and not info["database_missing"]
+        checks.append({"name": "reachable", "ok": reachable, "ms": round((time.monotonic() - started) * 1000, 1),
+                       "hint": "database_missing" if not reachable else None})
+        if not reachable:
+            checks.extend({"name": name, "ok": False, "hint": "db_unavailable"} for name in ("schema", "identity", "writable", "integrity"))
+            return JSONResponse({"checks": checks})
+        expected = columns_at(CURRENT_VERSION)
+        schema_matches = info["schema_version"] == CURRENT_VERSION and all(
+            table in db.tables() and {column.name for column in columns} <= set(db.columns(table))
+            for table, columns in expected.items())
+        checks.append({"name": "schema", "ok": schema_matches})
+        checks.append({"name": "identity", "ok": info["db_id"] == core.vault.data.get("database_id")})
+        class RollbackProbe(Exception):
+            pass
+        try:
+            with db.transaction():
+                db.execute("UPDATE schema_meta SET value=? WHERE name='db_id'", ("twincheck-write-probe",))
+                raise RollbackProbe()
+        except RollbackProbe:
+            checks.append({"name": "writable", "ok": True})
+        except DBError as exc:
+            checks.append({"name": "writable", "ok": False, "hint": exc.code})
+        if db.kind == "sqlite":
+            ok = db.scalar("PRAGMA quick_check") == "ok"
+        else:
+            results = db.query("CHECK TABLE files, jobs, review_items QUICK")
+            ok = bool(results) and all(row["Msg_text"] == "OK" for row in results)
+        checks.append({"name": "integrity", "ok": ok})
+    except DBError as exc:
+        checks.append({"name": "reachable" if not checks else "integrity", "ok": False, "hint": exc.code})
+    finally:
+        db.close()
+    return JSONResponse({"checks": checks})
+
+
+@router.post("/api/admin/db/connection/test", maintenance_ok=True)
+def test_connection(req: Request):
+    require(req, "switch_database")
+    core = common.app()
+    params = _params(req, req.json())
+    try:
+        core.check_sqlite_path(params)
+    except DBError as exc:
+        fail(400, exc.code)
+    info = inspect_params(core, params)
+    info["same_identity"] = bool(info.get("db_id")) and info["db_id"] == core.vault.data.get("database_id")
+    if info["same_identity"] and info.get("compatible"):
+        token = secrets.token_urlsafe(24)
+        req.session["connection_test"] = {"token": token, "params": params}
+        info["test_token"] = token
+    else:
+        req.session.pop("connection_test", None)
+    return JSONResponse(info)
+
+
+@router.post("/api/admin/db/connection/save", maintenance_ok=True)
+def save_connection(req: Request):
+    require(req, "switch_database")
+    core, body = common.app(), req.json()
+    params = _params(req, body)
+    tested = req.session.get("connection_test") or {}
+    if not body.get("confirm") or tested.get("params") != params or tested.get("token") != body.get("test_token"):
+        fail(409, "connection_test_required")
+    info = inspect_params(core, params)
+    if not info.get("db_id") or info["db_id"] != core.vault.data.get("database_id"):
+        fail(409, "db_id_mismatch")
+    old_params = dict(core.vault.data["database"])
+    old_ready = core.db_ready
+    old_error = core.db_error
+    core.begin_maintenance("connection_update")
+    try:
+        core.detach()
+        db = core.make_db(params)
+        core.attach(db)
+        with core.vault.transaction() as data:
+            data["database"] = params
+            data["database_epoch"] = data.get("database_epoch", 0) + 1
+            audit(data, req.user["username"], "DB_CONNECTION_UPDATED", db_type=db.kind)
+        req.session.pop("connection_test", None)
+        core.jobs.start()
+    except BaseException as exc:
+        core.detach()
+        if old_ready:
+            core.attach(core.make_db(old_params))
+        else:
+            core.db_error = old_error
+        if isinstance(exc, (DBError, OSError)):
+            events.console("DB_CONNECT_FAILED", level=30, reason=exc.code if isinstance(exc, DBError) else "vault_write_failed")
+            fail(400, exc.code if isinstance(exc, DBError) else "vault_write_failed")
+        raise
+    finally:
+        core.end_maintenance()
+    return JSONResponse({"ok": True})
 
 
 @router.post("/api/admin/db/reset/preview")
@@ -453,6 +566,47 @@ def reset_preview(req: Request):
             return JSONResponse(maintenance.preview(core, maintenance.options(core, req.json())))
     except DBError as exc:
         fail(409 if exc.code == "reset_busy" else 400, exc.code, **exc.params)
+
+
+@router.post("/api/admin/db/orphans/preview")
+def orphan_preview(req: Request):
+    require(req, "reset_analysis")
+    core = common.app()
+    need_db()
+    try:
+        with core.lock, core.jobs._lock:
+            return JSONResponse(maintenance.orphan_preview(core))
+    except DBError as exc:
+        core.maintenance = None
+        core.jobs.unblock()
+        fail(409, exc.code, **exc.params)
+
+
+@router.post("/api/admin/db/orphans/confirm")
+def orphan_confirm(req: Request):
+    require(req, "reset_analysis")
+    core, body = common.app(), req.json()
+    need_db()
+    if body.get("confirm") is not True:
+        fail(400, "confirmation_required")
+    with core.lock, core.jobs._lock:
+        if core.maintenance:
+            fail(503, "maintenance")
+        try:
+            preview = maintenance.orphan_preview(core)
+            if preview["fingerprint"] != body.get("fingerprint"):
+                fail(409, "reset_stale")
+            core.maintenance = "remove_orphan_analysis"
+            core.jobs.blocked = True
+            jid = core.jobs.submit("remove_orphan_analysis", req.user["id"], preview, force=True)
+            core.jobs.start_now(jid)
+        except DBError as exc:
+            fail(409, exc.code, **exc.params)
+        except BaseException:
+            core.maintenance = None
+            core.jobs.unblock()
+            raise
+    return JSONResponse({"job_id": jid}, 202)
 
 
 @router.post("/api/admin/db/reset/confirm")
@@ -498,7 +652,9 @@ def db_switch(req: Request):
     except DBError as exc:
         fail(400, exc.code)
     new_db = core.make_db(new_params)
-    if core.db is not None and new_db.label == core.db.label:
+    info = inspect_params(core, new_params)
+    if new_db.label == core.make_db(core.vault.data["database"]).label or \
+            info.get("db_id") and info["db_id"] == core.vault.data.get("database_id"):
         fail(400, "same_database")
     old_params = core.vault.data.get("database")
     old_label = core.db.label if core.db else "none"
@@ -538,6 +694,8 @@ def db_switch(req: Request):
                         prev.insert(0, old_params)
                     data["previous_databases"] = prev[:10]
                 data["database"] = new_params
+                data["database_id"] = get_meta(new_db, "db_id")
+                data["database_epoch"] = data.get("database_epoch", 0) + 1
                 audit(data, req.user["username"], "DB_SWITCHED", old_db=old_label, new_db=new_db.label)
         except Exception:
             # rollback: back to the previous database, nothing lost
@@ -666,6 +824,14 @@ def _passphrase(body: dict) -> str:
 
 
 def _archive_path(core, body: dict) -> str:
+    if body.get("archive_path"):
+        try:
+            path = confine(core.settings.state_dir, body["archive_path"])
+        except PathError as exc:
+            fail(400, exc.code)
+        if path.suffix.lower() != ".tcarc" or not path.is_file():
+            fail(400, "invalid_archive_name")
+        return str(path)
     name = body.get("archive") or ""
     where = body.get("location", "imports")
     if not ARCHIVE_RE.match(name) or where not in ("imports", "exports"):

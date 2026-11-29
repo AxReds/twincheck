@@ -3,6 +3,7 @@
 import { t, fmt } from './i18n.js';
 
 const listeners = new WeakMap();
+const availabilityGuards = new WeakSet();
 export function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -27,12 +28,27 @@ export function h(tag, attrs, ...children) {
 function append(el, children) {
   for (const c of children.flat(Infinity)) {
     if (c === null || c === undefined || c === false) continue;
+    if (el.tagName === 'CODE' && typeof c === 'string' && c.includes('/')) {
+      const parts = c.split('/');
+      parts.forEach((part, index) => {
+        el.appendChild(h('span', { class: 'path-component' }, part + (index < parts.length - 1 ? '/' : '')));
+        if (index < parts.length - 1) el.appendChild(document.createElement('wbr'));
+      });
+      continue;
+    }
     el.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
   }
 }
 
 export function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
 export function mount(el, ...children) { clear(el); append(el, children); return el; }
+
+export function svg(tag, attrs, children = []) {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+  for (const child of children) element.append(child instanceof Node ? child : document.createTextNode(child));
+  return element;
+}
 
 function reconcile(current, next) {
   if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) {
@@ -102,6 +118,28 @@ export function field(labelKey, input, hintKey) {
 
 export function button(labelKey, onClick, cls = '', params) {
   return h('button', { type: 'button', class: 'btn ' + cls, onclick: onClick }, t(labelKey, params));
+}
+
+export function actionAvailability(control, enabled, reason) {
+  control.setAttribute('aria-disabled', String(!enabled));
+  control.title = enabled ? '' : reason;
+  control.setAttribute('aria-description', control.title);
+  if (control.tagName === 'BUTTON') control.disabled = !enabled;
+  else {
+    control.setAttribute('role', 'button');
+    control.tabIndex = 0;
+    if (!enabled) control.removeAttribute('href');
+  }
+  if (!availabilityGuards.has(control)) {
+    control.addEventListener('click', (event) => {
+      if (control.getAttribute('aria-disabled') === 'true') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
+    availabilityGuards.add(control);
+  }
+  return control;
 }
 
 export function badge(text, kind = '') { return h('span', { class: 'badge ' + kind }, text); }

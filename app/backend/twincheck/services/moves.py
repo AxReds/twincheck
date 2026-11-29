@@ -108,10 +108,11 @@ def organize_plan(ctx: JobContext) -> dict:
     seq = 0
     last = 0
     dup_root = os.path.join(area["dest"], dup_folder)
+    library_where, library_args = access.library_filter(ctx.app, ctx.owner_id)
     while True:
         ctx.check()
         rows = db.query("SELECT * FROM files WHERE owner_id=? AND source_id=? AND present=1 AND media_kind IN ('image','video') "
-                        "AND id>? ORDER BY id LIMIT 500", (ctx.owner_id, area["id"], last))
+                        f"AND {library_where} AND id>? ORDER BY id LIMIT 500", (ctx.owner_id, area["id"], *library_args, last))
         if not rows:
             break
         for f in rows:
@@ -178,10 +179,15 @@ def dedupe_plan(ctx: JobContext) -> dict:
     seq, recoverable = 0, 0
     users = ctx.app.vault.snapshot()["users"]
     actor = users.get(ctx.owner_id)
+    library_where, library_args = access.library_filter(ctx.app, ctx.owner_id if scope.startswith("user:") else None)
+    library_ids = {row["id"] for row in db.query(f"SELECT id FROM files WHERE {library_where}", library_args)}
     for g in db.query("SELECT * FROM dup_groups WHERE " + ("scope<>'global'" if scope == "all" else "scope=?") +
                       " AND status='pending' ORDER BY id", () if scope == "all" else (scope,)):
         ctx.check()
-        for m in group_members(db, g, actor, ctx.app.settings.data_dir.as_posix()):
+        members = [m for m in group_members(db, g, actor, ctx.app.settings.data_dir.as_posix()) if m["id"] in library_ids and m["status"] != "dup_moved"]
+        if len(members) < 2 or not any(m["id"] == g["keeper_file_id"] for m in members):
+            continue
+        for m in members:
             if m["id"] == g["keeper_file_id"] or m["status"] == "dup_moved":
                 continue
             owner = users.get(m["owner_id"])
@@ -191,11 +197,8 @@ def dedupe_plan(ctx: JobContext) -> dict:
                     if m["cur_path"].startswith(a["path"].rstrip("/") + "/") or m["cur_path"].startswith(a["dest"].rstrip("/") + "/"):
                         area = a
                         break
-            if area is None and not access.is_admin_role(actor):
-                continue
             if area is None:
-                root = ctx.params.get("root") or os.path.dirname(m["cur_path"])
-                area = {"path": root, "dest": ctx.params.get("dest") or root}
+                continue
             if f"/{folder}/" in m["cur_path"]:
                 continue
             target = duplicates_folder_target(area, m["cur_path"], folder)

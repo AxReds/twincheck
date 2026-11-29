@@ -95,6 +95,8 @@ def memory() -> dict:
         total = info.get("MemTotal")
         avail = info.get("MemAvailable")
         used = total - avail if total is not None and avail is not None else None
+    host = {"total": total, "used": used,
+            "percent": round(100 * used / total, 1) if total and used is not None else None}
     limited = False
     cg_max = _read("/sys/fs/cgroup/memory.max") or _read("/sys/fs/cgroup/memory/memory.limit_in_bytes")
     cg_cur = _read("/sys/fs/cgroup/memory.current") or _read("/sys/fs/cgroup/memory/memory.usage_in_bytes")
@@ -117,7 +119,33 @@ def memory() -> dict:
         except ValueError:
             pass
     pct = round(100.0 * used / total, 1) if total and used is not None else None
-    return {"total": total, "used": used, "percent": pct, "cgroup_limited": limited}
+    container_used = used
+    if cg_cur:
+        try:
+            container_used = int(cg_cur)
+        except ValueError:
+            container_used = None
+    return {"total": total, "used": used, "percent": pct, "cgroup_limited": limited, "host": host,
+            "container": {"total": total, "used": container_used,
+                          "percent": round(100 * container_used / total, 1) if total and container_used is not None else None}}
+
+
+def process_cpu_percent() -> float | None:
+    stat = _read("/proc/self/stat")
+    if not stat:
+        return None
+    try:
+        values = stat.rsplit(")", 1)[1].split()
+        used = (int(values[11]) + int(values[12])) / os.sysconf("SC_CLK_TCK")
+    except (IndexError, ValueError, OSError):
+        return None
+    now = time.monotonic()
+    with _cpu_lock:
+        previous = _cpu_prev.get("process")
+        _cpu_prev["process"] = (now, used)
+    if not previous or now <= previous[0]:
+        return None
+    return round(max(0, 100 * (used - previous[1]) / (now - previous[0])), 1)
 
 
 def uptime_system() -> float | None:
@@ -161,7 +189,8 @@ def volume(path: str, warn: float, crit: float, table=None) -> dict:
     out = {"mount_point": m["mount_point"] if m else None, "fstype": m["fstype"] if m else None,
            "read_only": (("ro" in m["options"]) if m else None) if du is None else (du["read_only"] or ("ro" in (m or {}).get("options", [])))}
     if du:
-        out.update(total=du["total"], used=du["used"], free=du["free"], used_pct=du["used_pct"], free_pct=du["free_pct"])
+        out.update(total=du["total"], used=du["used"], free=du["free"], reserved=max(0, du["total"] - du["used"] - du["free"]),
+                   used_pct=du["used_pct"], free_pct=du["free_pct"])
     else:
         out.update(total=None, used=None, free=None, used_pct=None, free_pct=None)
     try:
@@ -206,6 +235,8 @@ def source_disks(settings, areas: list[dict], indexed_sizes: dict, display) -> l
             same = os.stat(a["path"]).st_dev == os.stat(ref).st_dev
         except OSError:
             pass
-        out.append({"source_id": a["id"], "label": a["label"], "source_path": display(a["path"]), "dest_path": display(a["dest"]),
-                    "source": src, "dest": dst, "same_volume": same, "indexed_bytes": indexed_sizes.get(a["id"])})
+        out.append({"source_id": a["id"], "label": a["label"], "library_label": a.get("library_label", a["label"]),
+                    "source_path": display(a["path"]), "dest_path": display(a["dest"]),
+                    "source": src, "dest": dst, "same_volume": same,
+                    "indexed_bytes": indexed_sizes.get((a.get("owner_id"), a["id"]), indexed_sizes.get(a["id"]))})
     return out

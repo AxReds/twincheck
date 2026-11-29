@@ -1,5 +1,10 @@
 // Lucide geometry, bundled offline. See icons.LICENSE for ISC/MIT notices.
+import { h } from './dom.js';
+import { t } from './i18n.js';
+
 const shapes = {
+  pencil: ['m16 3 5 5', 'M3 21l4-1L21 6a2 2 0 0 0-4-4L3 16z'],
+  trash: ['M3 6h18', 'M8 6V3h8v3', 'M5 6l1 15h12l1-15', 'M10 10v7', 'M14 10v7'],
   house: ['M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8', 'M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
   'folder-search': ['M10.7 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v4.1', 'm21 21-1.9-1.9', ['circle', { cx: 17, cy: 17, r: 3 }]],
   copy: [['rect', { width: 14, height: 14, x: 8, y: 8, rx: 2, ry: 2 }], 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'],
@@ -19,6 +24,12 @@ const shapes = {
   database: [['ellipse', { cx: 12, cy: 5, rx: 9, ry: 3 }], 'M3 5V19A9 3 0 0 0 21 19V5', 'M3 12A9 3 0 0 0 21 12'],
   'arrow-right-left': ['m16 3 4 4-4 4', 'M20 7H4', 'm8 21-4-4 4-4', 'M4 17h16'],
 };
+
+export function iconButton(labelKey, name, target, onClick, danger = false) {
+  const label = [t(labelKey), target].filter(Boolean).join(' ');
+  return h('button', { type: 'button', class: 'btn icon-button' + (danger ? ' danger-outline' : ''),
+    title: label, 'aria-label': label, onclick: onClick }, icon(name));
+}
 
 export function icon(name) {
   if (!Object.hasOwn(shapes, name)) throw new Error('UNKNOWN_ICON: ' + name);

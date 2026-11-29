@@ -4,6 +4,7 @@ import { t, fmt } from '../i18n.js';
 import { get, post, del, uploadFile } from '../api.js';
 import { jobList, kv, poll } from '../components.js';
 import { adminNav, dbForm } from './admin.js';
+import { pickPath } from '../picker.js';
 
 export async function transfer(main, state) {
   let mode = 'export';
@@ -69,6 +70,13 @@ export async function transfer(main, state) {
     } else if (mode === 'import') {
       const a = await loadArchives();
       const sel = h('select', {}, a.imports.map((x) => h('option', { value: 'imports:' + x.name }, '/state/imports/' + x.name)), a.exports.map((x) => h('option', { value: 'exports:' + x.name }, '/state/exports/' + x.name)));
+      let archivePath = null;
+      const archiveLabel = h('code', {});
+      const browse = button('picker.browse', async () => {
+        const selection = await pickPath('import');
+        if (selection) { archivePath = selection.absolute_path; mount(archiveLabel, archivePath); }
+      });
+      sel.addEventListener('change', () => { archivePath = null; mount(archiveLabel); });
       const file = h('input', { type: 'file', accept: '.tcarc' });
       const prog = h('progress', { max: '100', value: '0', hidden: true });
       const pass = passField();
@@ -79,10 +87,10 @@ export async function transfer(main, state) {
           prog.hidden = false;
           try { await uploadFile('/api/admin/archives/imports/' + encodeURIComponent(file.files[0].name), file.files[0], (l, tot) => { prog.value = String(Math.round((100 * l) / tot)); }); toast(t('common.saved'), 'ok'); renderMode(); } catch (e) { toast(e.message, 'error'); }
         })),
-        field('transfer.archive', sel), field('transfer.passphrase', pass), h('h3', {}, t('transfer.destination')), h('p', { class: 'hint' }, t('transfer.destination_empty')), dest.el,
+        field('transfer.archive', h('div', {}, browse, archiveLabel, sel)), field('transfer.passphrase', pass), h('h3', {}, t('transfer.destination')), h('p', { class: 'hint' }, t('transfer.destination_empty')), dest.el,
         h('div', { class: 'actions' }, button('transfer.preview_btn', async () => {
           const [location, archive] = sel.value.split(/:(.*)/s);
-          const payload = { mode: 'import', archive, location, passphrase: pass.value, database: dest.value() };
+          const payload = { mode: 'import', archive, location, archive_path: archivePath, passphrase: pass.value, database: dest.value() };
           const pv = await preview(payload); if (!pv) return;
           mount(out, pv, h('div', { class: 'actions' }, button('transfer.start', () => confirmStart(payload, pv), 'primary')));
         })), out);

@@ -100,20 +100,29 @@ class Database:
         path = self.params.get("path")
         if not path:
             raise DBError("bad_params", "path")
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(path, timeout=60, isolation_level=None, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout=60000")
-        mode = _sqlite_retry(lambda: conn.execute("PRAGMA journal_mode").fetchone()[0])
-        if str(mode).lower() != "wal":
-            _sqlite_retry(lambda: conn.execute("PRAGMA journal_mode=WAL").fetchone())
-        conn.execute("PRAGMA synchronous=FULL")
-        conn.execute("PRAGMA foreign_keys=OFF")
         if self.read_only:
-            conn.execute("PRAGMA query_only=1")
-        with contextlib.suppress(OSError):
-            os.chmod(path, 0o600)
-        return conn
+            target = Path(path).absolute().as_uri() + "?mode=ro"
+        else:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            target = path
+        conn = sqlite3.connect(target, uri=self.read_only, timeout=60, isolation_level=None, check_same_thread=False)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=60000")
+            if self.read_only:
+                conn.execute("PRAGMA query_only=1")
+                return conn
+            mode = _sqlite_retry(lambda: conn.execute("PRAGMA journal_mode").fetchone()[0])
+            if str(mode).lower() != "wal":
+                _sqlite_retry(lambda: conn.execute("PRAGMA journal_mode=WAL").fetchone())
+            conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("PRAGMA foreign_keys=OFF")
+            with contextlib.suppress(OSError):
+                os.chmod(path, 0o600)
+            return conn
+        except BaseException:
+            conn.close()
+            raise
 
     def _connect_mariadb(self, with_db: bool = True):
         pymysql = _mariadb()

@@ -58,7 +58,9 @@ class Rc12Data(unittest.TestCase):
                     analysis = user.post("/api/library/analyze", {"source_id": sid}).json()["job_id"]
                     self.assertEqual(wait_job(inst.core, analysis)["status"], "completed")
                     self.assertGreater(sum(row["n"] for row in admin.get("/api/report").json()["files"]), 0)
-                    self.assertEqual(admin.get("/api/report").json()["review_counts"]["pending"], 0)
+                    self.assertEqual(admin.get("/api/report?scope=user").json()["review_counts"]["pending"], 0)
+                    self.assertEqual(admin.get("/api/report?scope=all").json()["review_counts"],
+                                     admin.get("/api/review?scope=all").json()["review_counts"])
                     self.assertEqual(user.get("/api/report").json()["review_counts"], user.get("/api/review").json()["review_counts"])
                     self.assertEqual(admin.get("/api/library/status").json()["reason"], "never_analyzed")
                     write(inst.data / "other/second.jpg", jpeg_bytes(971))

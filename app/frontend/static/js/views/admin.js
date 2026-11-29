@@ -4,10 +4,11 @@ import { t, fmt } from '../i18n.js';
 import { get, post, patch, del } from '../api.js';
 import { folderBrowser, kv, pager, comboBox, filterControls } from '../components.js';
 import { testResult } from './setup.js';
-import { icon } from '../icons.js';
+import { icon, iconButton } from '../icons.js';
 import { securityActivity } from './tool.js';
 import { excludedNames } from '../exclusions.js';
 import { maintenancePanel } from '../maintenance.js';
+import { pickPath } from '../picker.js';
 
 export function adminNav(state, active) {
   const items = [['settings', 'admin.settings', 'sliders-horizontal'], ['users', 'admin.users', 'users-round'], ['groups', 'admin.groups', 'users-round'], ['database', 'admin.database', 'database']];
@@ -36,9 +37,17 @@ function sourcesEditor(initial) {
       dest.addEventListener('input', () => { s.dest = dest.value; });
       const label = h('input', { type: 'text', value: s.label || '' });
       label.addEventListener('input', () => { s.label = label.value; });
-      return h('tr', {}, h('td', {}, h('code', {}, s.path)), h('td', {}, dest), h('td', {}, label),
-        h('td', {}, button('common.remove', () => { list.splice(i, 1); render(); }, 'small danger-outline')));
+      const browseDest = button('picker.browse', async () => {
+        const selected = await pickPath();
+        if (selected) { s.dest = selected.path; dest.value = selected.path; }
+      });
+      return h('tr', {}, h('td', {}, h('code', {}, s.path)), h('td', {}, dest, browseDest), h('td', {}, label),
+        h('td', {}, iconButton('common.remove', 'trash', s.label || s.path, () => { list.splice(i, 1); render(); }, true)));
     })) : h('p', { class: 'muted' }, t('admin.no_sources')),
+    button('picker.browse', async () => {
+      const selected = await pickPath();
+      if (selected) { list.push({ path: selected.path, dest: '', label: '' }); render(); }
+    }),
     h('details', { class: 'panel' }, h('summary', {}, t('admin.add_source')), folderBrowser((p) => {
       if (!p) { toast(t('error.source_is_data_root'), 'error'); return; }
       list.push({ path: p, dest: '', label: '' }); render();
@@ -73,16 +82,16 @@ export async function users(main, state) {
     h('td', {}, u.groups.map(groupName).join(', ')),
     h('td', {}, u.sources.map((s) => h('div', {}, h('code', {}, s.path), s.dest !== s.path ? h('span', { class: 'muted' }, ' → ' + s.dest) : null))),
     h('td', { class: 'actions' }, editable(u) ? [
-      button('admin.edit', () => editUser(u)),
+      iconButton('admin.edit', 'pencil', u.username, () => editUser(u)),
       !u.fixed ? button(u.active ? 'admin.deactivate' : 'admin.activate', async () => { await act(() => patch('/api/admin/users/' + u.id, { active: !u.active })); }) : null,
       button('admin.reset_password', async () => {
         if (!await modal({ titleKey: 'admin.reset_password', body: h('p', {}, t('admin.reset_password_confirm', { username: u.username })) })) return;
         try { const r = await post(`/api/admin/users/${u.id}/password`); await showPassword(r.generated_password); } catch (e) { toast(e.message, 'error'); }
       }),
-      !u.fixed && u.id !== state.user.id ? button('common.delete', async () => {
+      !u.fixed && u.id !== state.user.id ? iconButton('common.remove', 'trash', u.username, async () => {
         if (!await modal({ titleKey: 'admin.delete_user', body: h('p', {}, t('admin.delete_user_confirm', { username: u.username })), danger: true, confirmKey: 'common.delete' })) return;
         await act(() => del('/api/admin/users/' + u.id));
-      }, 'danger-outline') : null] : null)));
+      }, true) : null] : null)));
 
   // creation form
   const uname = h('input', { type: 'text', autocomplete: 'off' });
@@ -148,9 +157,9 @@ export async function groups(main, state) {
     const name = h('input', { type: 'text', value: g.name });
     return h('tr', {}, h('td', {}, name), h('td', {}, g.active ? badge(t('admin.active'), 'ok') : badge(t('admin.inactive'), 'warn')), h('td', {}, members),
       h('td', { class: 'actions' },
-        button('common.save', async () => { try { await patch('/api/admin/groups/' + g.id, { name: name.value, members: [...members.querySelectorAll('input:checked')].map((i) => i.value) }); toast(t('common.saved'), 'ok'); reload(); } catch (e) { toast(e.message, 'error'); } }),
+        iconButton('admin.edit', 'pencil', g.name, async () => { try { await patch('/api/admin/groups/' + g.id, { name: name.value, members: [...members.querySelectorAll('input:checked')].map((i) => i.value) }); toast(t('common.saved'), 'ok'); reload(); } catch (e) { toast(e.message, 'error'); } }),
         button(g.active ? 'admin.deactivate' : 'admin.activate', async () => { try { await patch('/api/admin/groups/' + g.id, { active: !g.active }); reload(); } catch (e) { toast(e.message, 'error'); } }),
-        button('common.delete', async () => { if (await modal({ titleKey: 'admin.delete_group', body: h('p', {}, t('admin.delete_group_confirm', { name: g.name })), danger: true, confirmKey: 'common.delete' })) { try { await del('/api/admin/groups/' + g.id); reload(); } catch (e) { toast(e.message, 'error'); } } }, 'danger-outline')));
+        iconButton('common.remove', 'trash', g.name, async () => { if (await modal({ titleKey: 'admin.delete_group', body: h('p', {}, t('admin.delete_group_confirm', { name: g.name })), danger: true, confirmKey: 'common.delete' })) { try { await del('/api/admin/groups/' + g.id); reload(); } catch (e) { toast(e.message, 'error'); } } }, true)));
   });
   const name = h('input', { type: 'text' });
   const search = h('input', { type: 'search' });
@@ -231,18 +240,32 @@ export async function settings(main, state) {
 }
 
 // --- database -----------------------------------------------------------------------------------------
-export function dbForm(prefill = {}) {
-  const s = { type: prefill.type || 'sqlite', filename: 'twincheck-2.sqlite3', host: '', port: 3306, database: 'twincheck', user: '', password: '' };
+export function dbForm(prefill = {}, { existing = false } = {}) {
+  const s = { type: prefill.type || 'sqlite', path: prefill.path || '', host: prefill.host || '',
+    port: prefill.port || '', database: prefill.database || '', user: prefill.user || '', password: '' };
   const box = h('div', { class: 'form' });
   const inputs = {};
   const render = () => {
-    const type = h('select', {}, ['sqlite', 'mariadb'].map((x) => h('option', { value: x, selected: s.type === x }, t('db.type.' + x))));
-    type.addEventListener('change', () => { read(); s.type = type.value; render(); });
-    const mk = (k, ty = 'text') => { inputs[k] = h('input', { type: ty, value: s[k] ?? '', autocomplete: 'off' }); return inputs[k]; };
+    const group = 'db-type-' + Math.random().toString(36).slice(2);
+    const type = h('fieldset', { class: 'database-types' }, h('legend', {}, t('db.type')),
+      ['sqlite', 'mariadb'].map((value) => {
+        const control = h('input', { type: 'radio', name: group, value, checked: s.type === value, disabled: existing });
+        control.addEventListener('change', () => { read(); s.type = value; render(); box.dispatchEvent(new Event('change', { bubbles: true })); });
+        return h('label', { class: 'card' }, control, ' ', t('db.type.' + value));
+      }));
+    const mk = (k, ty = 'text') => { inputs[k] = h('input', { type: ty, value: s[k] ?? '', placeholder: t('db.' + k), autocomplete: 'off' }); return inputs[k]; };
     for (const k of Object.keys(inputs)) delete inputs[k];
-    mount(box, field('db.type', type), s.type === 'sqlite' ? field('db.filename', mk('filename'), 'db.filename_hint')
+    const selected = h('code', {}, s.path);
+    const browse = button('picker.browse', async () => {
+      const path = await pickPath(existing ? 'database' : 'database_new');
+      if (path) {
+        s.path = path.absolute_path; mount(selected, s.path);
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    mount(box, type, s.type === 'sqlite' ? field('db.filename', h('div', {}, selected, browse), 'db.filename_hint')
       : [field('db.host', mk('host')), field('db.port', mk('port', 'number')), field('db.database', mk('database')), field('db.user', mk('user')),
-        field('db.password', mk('password', 'password')), h('p', { class: 'hint' }, t('db.mariadb_privileges'))]);
+        field('db.password', mk('password', 'password'), existing ? 'db.password_keep' : null), h('p', { class: 'hint' }, t('db.mariadb_privileges'))]);
   };
   const read = () => { for (const [k, el] of Object.entries(inputs)) s[k] = el.value; };
   render();
@@ -257,20 +280,31 @@ export async function database(main, state) {
   const hashMode = h('select', {}, ['none', 'sample', 'full'].map((m) => h('option', { value: m }, t('db.hash_mode.' + m))));
   let lastTest = null; let lastBody = null;
   const doTest = async (body) => {
-    try { lastTest = await post('/api/admin/db/test', body); lastBody = body; mount(result, testResult(lastTest), switchButton()); } catch (e) { toast(e.message, 'error'); }
+    try { lastTest = await post('/api/admin/db/test', body); lastBody = body; mount(result,
+      lastTest.is_current ? h('p', { class: 'notice' }, t('db.same_current')) : testResult(lastTest), switchButton()); }
+    catch (e) { invalidate(); toast(e.message, 'error'); }
   };
-  const switchButton = () => (lastTest && lastTest.reachable && lastTest.compatible !== false && !lastTest.is_current
-    ? h('div', { class: 'actions' }, field('db.hash_mode', hashMode, 'reset.disk_check_hint'), button('db.switch', () => doSwitch(lastBody, lastTest), 'primary')) : null);
+  const switchButton = () => {
+    const control = button('db.switch', () => doSwitch(lastBody, lastTest), 'primary');
+    control.disabled = !(lastTest?.reachable && lastTest.compatible !== false && !lastTest.is_current);
+    control.title = t(lastTest?.is_current ? 'db.same_current' : 'db.test_first');
+    control.setAttribute('aria-description', control.title);
+    return h('div', { class: 'actions' }, field('db.hash_mode', hashMode, 'reset.disk_check_hint'), control);
+  };
+  const invalidate = () => { lastTest = null; lastBody = null; mount(result, switchButton()); };
+  form.el.addEventListener('input', invalidate);
+  form.el.addEventListener('change', invalidate);
   const doSwitch = async (body, info, confirmMigration = false) => {
     const ok = await modal({ titleKey: 'db.switch_title', danger: false, confirmKey: 'db.switch',
       body: h('div', {}, h('ul', {}, ['db.switch_point_pause', 'db.switch_point_old_kept', 'db.switch_point_reconcile', 'db.switch_point_rollback'].map((k) => h('li', {}, t(k)))),
-        kv([['db.target', info.label], ['db.structure', t('db.structure.' + (info.database_missing ? 'absent' : info.structure))], ['db.files', String(info.files ?? 0)]])),
+        kv([['db.target', info.label], ['db.structure', t('db.structure.' + (info.database_missing ? 'absent' : info.structure))], ['db.files', String(info.files ?? 0)]]),
+        h('p', { class: 'notice' }, t('db.reload_notice'))),
       requireCheckKey: 'db.switch_check' });
     if (!ok) return;
     try {
       const r = await post('/api/admin/db/switch', { ...body, confirm: true, hash_mode: hashMode.value, confirm_migration: confirmMigration });
       toast(t('db.switched', { job: r.reconcile_job_id }), 'ok');
-      reload();
+      location.reload();
     } catch (e) {
       if (e.code === 'needs_migration') {
         if (await modal({ titleKey: 'db.migration_title', body: h('p', {}, t('db.migration_text', { from: e.params.version, to: e.params.supported })), requireCheckKey: 'db.backup_done', confirmKey: 'db.migrate' })) {
@@ -280,7 +314,42 @@ export async function database(main, state) {
     }
   };
   const cur = d.current || {};
+  const currentForm = dbForm(cur.type === 'mariadb' ? cur : { type: 'sqlite' }, { existing: true });
+  const connectionResult = h('div', {});
+  const checkResult = h('div', {});
+  let connectionTest = null;
+  const saveConnection = button(cur.type === 'mariadb' ? 'db.save_connection' : 'db.use_file', async () => {
+    if (!await modal({ titleKey: 'db.save_connection', body: h('p', {}, t('db.no_copy')) })) return;
+    try {
+      await post('/api/admin/db/connection/save', { database: currentForm.value(), keep_password: true,
+        confirm: true, test_token: connectionTest?.test_token });
+      location.reload();
+    } catch (error) { toast(error.message, 'error'); }
+  }, 'primary');
+  saveConnection.disabled = true;
+  saveConnection.title = t('db.test_first');
+  saveConnection.setAttribute('aria-description', saveConnection.title);
+  const invalidateConnection = () => {
+    connectionTest = null; saveConnection.disabled = true;
+    saveConnection.title = t('db.test_first'); saveConnection.setAttribute('aria-description', saveConnection.title);
+    mount(connectionResult);
+  };
+  currentForm.el.addEventListener('input', invalidateConnection);
+  currentForm.el.addEventListener('change', invalidateConnection);
+  const testConnection = async () => {
+    try {
+      const settings = currentForm.value();
+      const data = await post('/api/admin/db/connection/test', { database: settings, keep_password: true });
+      if (JSON.stringify(settings) !== JSON.stringify(currentForm.value())) return;
+      connectionTest = data;
+      saveConnection.disabled = !data.same_identity || !data.test_token;
+      saveConnection.title = t(data.same_identity ? 'db.no_copy' : 'db.identity_refusal');
+      saveConnection.setAttribute('aria-description', saveConnection.title);
+      mount(connectionResult, testResult(data), !data.same_identity ? h('p', { class: 'notice error' }, t('db.identity_refusal')) : null);
+    } catch (error) { invalidateConnection(); toast(error.message, 'error'); }
+  };
   const connection = h('section', { class: 'database-connection', role: 'tabpanel', id: 'database-connection' });
+  const switching = h('section', { class: 'database-switch', role: 'tabpanel', id: 'database-switch', hidden: true });
   const maintenance = h('section', { class: 'database-maintenance', role: 'tabpanel', id: 'database-maintenance', hidden: true });
   mount(connection,
     d.error && d.error.code === 'needs_migration' ? h('div', { class: 'notice warn' }, t('db.current_needs_migration', { from: d.error.version, to: d.error.supported }),
@@ -289,38 +358,72 @@ export async function database(main, state) {
         try { await post('/api/admin/db/migrate-schema', { confirm_backup: true }); toast(t('common.saved'), 'ok'); reload(); } catch (e) { toast(e.message, 'error'); }
       }, 'primary'))) : null,
     d.error && d.error.code !== 'needs_migration' ? h('p', { class: 'notice error' }, t('error.' + d.error.code)) : null,
-    h('h3', {}, t('db.current')),
-    kv([['db.type', cur.type ? t('db.type.' + cur.type) : null], ['db.target', cur.type === 'sqlite' ? cur.path : cur.type ? `${cur.user}@${cur.host}:${cur.port}/${cur.database}` : null],
-      ['db.password', cur.password || null], ['db.connected', d.status.connected ? t('common.yes') : t('common.no')], ['db.schema_version', d.status.schema_version ? String(d.status.schema_version) : null],
-      ['db.db_id', d.info && d.info.db_id], ['db.files', d.info ? String(d.info.files) : null], ['db.open_jobs', d.info ? String(d.info.open_jobs) : null],
-      ['reset.last_schema_change', d.info ? instant(d.info.last_update) : null]]),
+    d.recovery_mode ? h('p', { class: 'notice error', role: 'status' }, t('db.recovery_banner')) : null,
+    h('h3', {}, t('db.in_use')), badge(t(d.status.connected ? 'db.connected_status' : 'db.unreachable_status'), d.status.connected ? 'ok' : 'error'),
+    kv([['db.type', cur.type ? t('db.type.' + cur.type) : null], ['picker.location', cur.type === 'sqlite' ? h('code', {}, cur.path) : cur.type ? h('code', {}, `${cur.host}:${cur.port}/${cur.database}`) : null],
+      ...(cur.type === 'mariadb' ? [['db.user', cur.user], ['db.password', '******** · ' + t('db.stored_vault')]] : []),
+      ['db.connected', d.status.connected ? t('common.yes') : t('common.no')], ['db.schema_version', d.status.schema_version ? String(d.status.schema_version) : null],
+      ['db.db_id', d.database_id], ['report.col_size', d.info?.size == null ? null : fmt.bytes(d.info.size)],
+      ['db.files', d.info ? String(d.info.files) : null], ['db.open_jobs', d.info ? String(d.info.open_jobs) : null],
+      ['reset.last_schema_change', d.info ? h('span', {}, instant(d.info.last_update), ' · ',
+        ['created', 'migration'].includes(d.info.schema_change?.kind) ?
+          t('db.schema_' + d.info.schema_change.kind, { version: d.info.schema_change.version }) : t('common.na')) : null]]),
     d.info && d.info.provenance ? h('p', { class: 'hint', title: fmt.dateTooltip(d.info.provenance.date) }, t('db.provenance', { source: d.info.provenance.source_db_id, date: fmt.date(d.info.provenance.date) })) : null,
+    button('db.check_current', async () => {
+      try {
+        const data = await post('/api/admin/db/current/check');
+        mount(checkResult, h('ul', {}, data.checks.map((check) => h('li', { class: check.ok ? 'ok' : 'crit' },
+          check.ok ? '✓ ' : '✕ ', t('db.check.' + check.name), check.ms == null ? '' : ' · ' + fmt.number(check.ms) + ' ms',
+          check.hint ? ' · ' + t('error.' + check.hint, { reason: t('db.unreachable_status') }) : ''))));
+      } catch (error) { toast(error.message, 'error'); }
+    }), checkResult,
+    h('section', { class: 'card' }, h('h3', {}, t(cur.type === 'mariadb' ? 'db.edit_connection' : 'db.locate_file')),
+      h('p', { class: 'hint' }, t('db.container_paths')), currentForm.el,
+      h('div', { class: 'actions' }, button(cur.type === 'mariadb' ? 'db.test_settings' : 'db.test_file', testConnection), saveConnection),
+      connectionResult));
+  mount(switching, h('ol', { class: 'steps' }, ['db.step_choose', 'db.step_test', 'db.step_switch'].map((key) => h('li', {}, t(key)))),
     h('h3', {}, t('db.change')), h('p', { class: 'hint' }, t('db.change_help')), form.el,
-    h('div', { class: 'actions' }, button('db.test', () => doTest({ database: form.value() }))), result,
+    h('div', { class: 'actions' }, button('db.test_new', () => doTest({ database: form.value() }))), result,
+    h('a', { href: '#/admin/transfer' }, t('admin.transfer')),
     d.previous.length ? [h('h3', {}, t('db.previous')), table(['db.type', 'db.target', ''], d.previous.map((p, i) => h('tr', {},
       h('td', {}, t('db.type.' + p.type)), h('td', {}, h('code', {}, p.type === 'sqlite' ? p.path : `${p.user}@${p.host}:${p.port}/${p.database}`)),
       h('td', {}, button('db.test', () => doTest({ use_previous: i }))))))] : null);
   const tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': t('admin.database') });
   let maintenanceView = null;
-  if (state.perms.reset_analysis) {
-    const connectionTab = h('button', { class: 'tab active', type: 'button', role: 'tab', 'aria-selected': 'true', 'aria-controls': connection.id }, t('reset.connection'));
+    const connectionTab = h('button', { class: 'tab active', type: 'button', role: 'tab', 'aria-selected': 'true', 'aria-controls': connection.id }, t('db.current_tab'));
+    const switchTab = h('button', { class: 'tab', type: 'button', role: 'tab', 'aria-selected': 'false', 'aria-controls': switching.id }, t('db.switch_tab'));
     const maintenanceTab = h('button', { class: 'tab', type: 'button', role: 'tab', 'aria-selected': 'false', 'aria-controls': maintenance.id }, t('reset.maintenance'));
+    maintenanceTab.disabled = !state.perms.reset_analysis || d.recovery_mode;
+    maintenanceTab.title = maintenanceTab.disabled ? t(d.recovery_mode ? 'db.recovery_banner' : 'error.forbidden') : '';
+    maintenanceTab.setAttribute('aria-description', maintenanceTab.title);
     const selectTab = async (selected) => {
-      connection.hidden = selected === maintenanceTab;
-      maintenance.hidden = selected === connectionTab;
-      for (const tab of [connectionTab, maintenanceTab]) {
+      if (selected.disabled) return;
+      connection.hidden = selected !== connectionTab;
+      switching.hidden = selected !== switchTab;
+      maintenance.hidden = selected !== maintenanceTab;
+      for (const tab of [connectionTab, switchTab, maintenanceTab]) {
         tab.classList.toggle('active', tab === selected);
         tab.setAttribute('aria-selected', String(tab === selected));
+        tab.tabIndex = tab === selected ? 0 : -1;
       }
       if (selected === maintenanceTab && !maintenanceView) {
         try { maintenanceView = await maintenancePanel(maintenance); } catch (error) { toast(error.message, 'error'); }
       }
     };
     connectionTab.addEventListener('click', () => selectTab(connectionTab));
+    switchTab.addEventListener('click', () => selectTab(switchTab));
     maintenanceTab.addEventListener('click', () => selectTab(maintenanceTab));
-    tabs.append(connectionTab, maintenanceTab);
-  }
-  shell(main, state, 'database', 'admin.database', tabs, connection, maintenance);
+    tabs.append(connectionTab, switchTab, maintenanceTab);
+    tabs.addEventListener('keydown', (event) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      const enabled = [...tabs.querySelectorAll('button:not(:disabled)')];
+      const index = enabled.indexOf(document.activeElement);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? enabled.length - 1 :
+        (index + (event.key === 'ArrowLeft' ? -1 : 1) + enabled.length) % enabled.length;
+      event.preventDefault(); enabled[next].focus(); selectTab(enabled[next]);
+    });
+  invalidate();
+  shell(main, state, 'database', 'admin.database', tabs, connection, switching, maintenance);
   return { destroy: () => maintenanceView?.destroy() };
 }
 

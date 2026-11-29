@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from ..events import EVENTS
 from ..db.schema import utcnow
-from ..fsutil import PathError, media_kind, is_within
+from ..fsutil import PathError, media_kind, is_within, confine
 from ..previews import ensure as ensure_preview
 from ..services import access, review_state
 from ..services.dedupe import group_capture_date, group_members, keeper_decision, set_keeper
@@ -26,6 +26,100 @@ from .framework import JSONResponse, Request, StreamResponse, file_response
 APPLY_KIND = {"organize_plan": "organize_apply", "dedupe_plan": "dedupe_apply", "metadata_analyze": "metadata_apply",
               "analyze_library": "metadata_apply",
               "review_plan": "metadata_apply", "undo_moves_plan": "undo_moves_apply", "undo_meta_plan": "undo_meta_apply"}
+
+
+def _picker_path(req: Request, purpose: str, path: str, create: bool = False):
+    core = common.app()
+    if not isinstance(purpose, str) or not isinstance(path, str):
+        fail(400, "invalid_path")
+    if core.recovery_mode and purpose not in ("database", "database_new"):
+        fail(503, "db_recovery")
+    if purpose == "folder":
+        root = core.settings.data_dir
+    elif purpose in ("database", "database_new"):
+        require(req, "switch_database")
+        root = core.settings.state_dir
+    elif purpose in ("import", "export"):
+        require(req, "transfer_database")
+        root = core.settings.state_dir
+    else:
+        fail(400, "invalid_value", field="purpose")
+    try:
+        target = confine(root, path, must_exist=not create)
+        if purpose == "folder" and target != root.resolve():
+            access.check_path_allowed(root.as_posix(), req.user, str(target), must_exist=not create)
+        return root.resolve(), target
+    except PathError as exc:
+        fail(400, exc.code)
+
+
+@router.get("/api/picker", maintenance_ok=True)
+def picker(req: Request):
+    purpose = req.query.get("purpose", "folder")
+    root, target = _picker_path(req, purpose, req.query.get("path", ""))
+    if not target.is_dir():
+        fail(400, "not_a_directory")
+    off, limit = paging(req, 200, 500)
+    rows = []
+    if purpose == "folder" and target == root and not is_admin(req):
+        names = {area["path"] for area in access.areas(str(root), req.user)}
+    else:
+        try:
+            names = {entry.path for entry in os.scandir(target)}
+        except OSError:
+            fail(400, "not_readable")
+    for name in names:
+        path = os.path.relpath(name, root)
+        try:
+            resolved = confine(root, path)
+            if purpose == "folder" and not is_admin(req):
+                access.check_path_allowed(str(root), req.user, str(resolved))
+            stat = resolved.stat()
+        except (PathError, OSError):
+            if not is_admin(req):
+                continue
+            rows.append({"name": os.path.basename(name), "path": path, "directory": False,
+                         "selectable": False, "size": None, "date": None})
+            continue
+        directory = resolved.is_dir()
+        suffix = resolved.suffix.lower()
+        selectable = directory if purpose == "folder" else not directory and (
+            suffix in (".sqlite", ".sqlite3", ".db") if purpose.startswith("database") else suffix == ".tcarc")
+        rows.append({"name": os.path.basename(name), "path": path, "directory": directory,
+                     "selectable": selectable, "size": None if directory else stat.st_size,
+                     "date": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat().replace("+00:00", "Z")})
+    rows.sort(key=lambda row: (not row["directory"], row["name"]))
+    return JSONResponse({"root": "/data" if purpose == "folder" else "/state", "path": "" if target == root else os.path.relpath(target, root),
+                         "entries": rows[off:off + limit], "total": len(rows), "offset": off})
+
+
+@router.post("/api/picker/validate", maintenance_ok=True)
+def picker_validate(req: Request):
+    body = req.json()
+    if not isinstance(body, dict):
+        fail(400, "bad_json")
+    purpose = body.get("purpose", "folder")
+    new_name = body.get("new_name", "")
+    if not isinstance(new_name, str):
+        fail(400, "invalid_path")
+    path = body.get("path", "")
+    if new_name:
+        if purpose not in ("database_new", "export") or not isinstance(new_name, str) or \
+                "/" in new_name or "\\" in new_name or new_name.startswith("."):
+            fail(400, "invalid_path")
+        path = os.path.join(path, new_name)
+    root, target = _picker_path(req, purpose, path, create=bool(new_name))
+    if new_name and target.exists():
+        fail(409, "already_exists")
+    if purpose == "folder":
+        if not target.is_dir() or target == root:
+            fail(400, "source_is_data_root" if target == root else "not_a_directory")
+    elif purpose.startswith("database"):
+        if target.suffix.lower() not in (".sqlite", ".sqlite3", ".db") or target.is_dir():
+            fail(400, "bad_sqlite_name")
+    elif target.suffix.lower() != ".tcarc" or target.is_dir():
+        fail(400, "invalid_path")
+    return JSONResponse({"path": os.path.relpath(target, root), "absolute_path": str(target)})
 
 
 def utcnow_from_mtime(mtime_ns) -> str:
@@ -49,17 +143,30 @@ def _area(req: Request, body: dict) -> dict:
     core = common.app()
     data_dir = core.settings.data_dir.as_posix()
     try:
+        if body.get("owner"):
+            require(req, "see_all_sources")
+            user = core.user(body["owner"])
+            if not user:
+                fail(404, "not_found")
+            return access.find_area(data_dir, user, body.get("source_id") or "")
         if body.get("path") is not None and is_admin(req):
-            a = access.adhoc_source(data_dir, body["path"])
-            access.check_path_allowed(data_dir, req.user, a["path"])
-            return a
+            selected = access.check_path_allowed(data_dir, req.user, os.path.join(data_dir, body["path"]))
+            users = [req.user, *[user for user in core.vault.snapshot()["users"].values() if user["id"] != req.user["id"]]]
+            for user in users:
+                for area in access.areas(data_dir, user):
+                    if body.get("source_id") and body["source_id"] != area["id"]:
+                        continue
+                    if is_within(selected, os.path.realpath(area["path"])):
+                        return {**area, "path": selected, "owner_id": user["id"],
+                                "partial_scan": selected != os.path.realpath(area["path"])}
+            raise PathError("source_not_assigned")
         return access.find_area(data_dir, req.user, body.get("source_id") or "")
     except PathError as exc:
         fail(400 if exc.code != "source_not_assigned" else 403, exc.code)
 
 
 def _area_params(a: dict) -> dict:
-    return {"source_id": a["id"], "root": a["path"], "dest": a["dest"], "roots": sorted({a["path"], a["dest"]})}
+    return {"source_id": a["id"], "root": a["path"], "dest": a["dest"], "roots": [a["path"]]}
 
 
 # --- sources & browsing ------------------------------------------------------------------
@@ -67,9 +174,15 @@ def _area_params(a: dict) -> dict:
 def sources(req: Request):
     core = common.app()
     data_dir = core.settings.data_dir.as_posix()
-    out = [{"id": a["id"], "label": a["label"], "path": disp(req, a["path"]), "path_rel": a["path_rel"], "dest": disp(req, a["dest"]),
-            "same_as_source": a["path"] == a["dest"]} for a in access.areas(data_dir, req.user)]
-    return JSONResponse({"sources": out, "can_browse": is_admin(req) or bool(out), "scan_selection": _scan_selection(req)})
+    all_libraries = req.query.get("scope") == "all"
+    if all_libraries:
+        require(req, "see_all_sources")
+    users = core.vault.snapshot()["users"].values() if all_libraries else [req.user]
+    out = [{"id": a["id"], "owner_id": user["id"], "label": (user["username"] + ": " if all_libraries else "") + a["label"],
+            "path": disp(req, a["path"]), "path_rel": a["path_rel"], "dest": disp(req, a["dest"]),
+            "same_as_source": a["path"] == a["dest"]} for user in users for a in access.areas(data_dir, user)]
+    return JSONResponse({"sources": out, "can_browse": is_admin(req) or bool(out),
+                         "scan_selection": None if all_libraries else _scan_selection(req)})
 
 
 def _scan_selection(req: Request) -> dict | None:
@@ -184,7 +297,7 @@ def job_action(req: Request):
     db = need_db()
     j = own_row(req, db.query_one("SELECT * FROM jobs WHERE id=?", (req.path_params["id"],)))
     action = req.path_params["action"]
-    if j["kind"] == "reset_analysis":
+    if j["kind"] in ("reset_analysis", "remove_orphan_analysis"):
         require(req, "reset_analysis")
         fail(400, "reset_use_wizard")
     if j["kind"] in ("export", "import", "migrate") and req.user["role"] != "admin":
@@ -213,7 +326,7 @@ def job_action(req: Request):
 def start_scan(req: Request):
     body = req.json()
     a = _area(req, body)
-    partial = False
+    partial = bool(a.get("partial_scan"))
     if not is_admin(req) and body.get("path") is not None:
         try:
             _, selected = access.source_for_path(common.app().settings.data_dir.as_posix(), req.user, body["path"], a["id"])
@@ -226,14 +339,14 @@ def start_scan(req: Request):
     params = _area_params(a)
     if partial:
         params.update(roots=[a["path"]], partial_scan=True)
-    return _submit(req, "scan", params)
+    return _submit(req, "scan", params, owner=a.get("owner_id"))
 
 
 @router.post("/api/library/analyze")
 def analyze_library(req: Request):
     body = req.json()
     a = _area(req, body)
-    partial = False
+    partial = bool(a.get("partial_scan"))
     if not is_admin(req) and body.get("path") is not None:
         try:
             _, selected = access.source_for_path(
@@ -247,7 +360,7 @@ def analyze_library(req: Request):
     params = _area_params(a)
     if partial:
         params.update(roots=[a["path"]], partial_scan=True)
-    return _submit(req, "analyze_library", params)
+    return _submit(req, "analyze_library", params, owner=a.get("owner_id"))
 
 
 @router.get("/api/library/status")
@@ -279,7 +392,8 @@ def library_status(req: Request):
         rows = [row for row in rows if any(is_within(row["cur_path"], root) for root in roots)
                 and access.file_in_scope(core.settings.data_dir.as_posix(), req.user, row)]
         indexed = {row["cur_path"]: row for row in rows}
-        patterns = core.settings_section("scan").get("exclude", [])
+        patterns = [*core.settings_section("scan").get("exclude", []),
+                    core.settings_section("organize").get("duplicates_folder", "Duplicates")]
         seen = set()
         for root in roots:
             for _, _, entries in iter_dirs(root, patterns):
@@ -328,7 +442,9 @@ def _latest_analysis(req: Request, source_id: str | None = None) -> dict | None:
         if source_id and params.get("source_id") != source_id:
             continue
         root = params.get("root")
-        if root and access.path_in_scope(core.settings.data_dir.as_posix(), req.user, root):
+        subject = core.user(row["owner_id"])
+        assigned = access.areas(core.settings.data_dir.as_posix(), subject) if subject else []
+        if root and any(is_within(os.path.realpath(root), os.path.realpath(area["path"])) for area in assigned):
             return row
     return None
 
@@ -407,9 +523,12 @@ def duplicate_results(req: Request, summary_only: bool = False) -> dict:
     visible = []
     total, recoverable = 0, 0
     data_dir = common.app().settings.data_dir.as_posix()
+    library_where, library_args = access.library_filter(common.app(), req.user["id"] if sc and sc != "global" else None)
+    library_ids = {row["id"] for row in db.query(f"SELECT id FROM files WHERE {library_where}", library_args)}
     for g in candidates:
         members = group_members(db, g, None if is_admin(req) else req.user, data_dir if not is_admin(req) else None,
                                 include_metadata=not summary_only)
+        members = [member for member in members if member["id"] in library_ids and member["status"] != "dup_moved"]
         if len(members) < 2:
             continue
         if not any(m["id"] == g["keeper_file_id"] for m in members):
@@ -442,6 +561,12 @@ def dup_keeper(req: Request):
     g = db.query_one("SELECT * FROM dup_groups WHERE id=?", (req.path_params["gid"],))
     if not g or (g["scope"] != f"user:{req.user['id']}" and not is_admin(req)):
         fail(404, "not_found")
+    file_id = req.json().get("file_id")
+    if not isinstance(file_id, int) or isinstance(file_id, bool):
+        fail(400, "invalid_value", field="file_id")
+    where, args = access.library_filter(common.app(), None if g["scope"] == "global" else g["owner_id"])
+    if not db.scalar(f"SELECT id FROM files WHERE id=? AND {where}", (file_id, *args)):
+        fail(404, "not_found")
     try:
         set_keeper(db, g["id"], int(req.json().get("file_id") or 0),
                    None if is_admin(req) else req.user,
@@ -458,6 +583,7 @@ def duplicates_csv(req: Request):
     if scope in ("all", "global"):
         require(req, "see_all_sources" if scope == "all" else "global_dedupe")
     sc = None if scope == "all" else "global" if scope == "global" else f"user:{req.user['id']}"
+    library_where, library_args = access.library_filter(common.app(), req.user["id"] if sc and sc != "global" else None)
 
     def factory():
         def gen():
@@ -475,7 +601,11 @@ def duplicates_csv(req: Request):
                     last = g["id"]
                     members = group_members(db, g, None if is_admin(req) else req.user,
                                             None if is_admin(req) else common.app().settings.data_dir.as_posix())
+                    members = [member for member in members if member["status"] != "dup_moved" and db.scalar(
+                        f"SELECT id FROM files WHERE id=? AND {library_where}", (member["id"], *library_args))]
                     if len(members) < 2:
+                        continue
+                    if not any(member["id"] == g["keeper_file_id"] for member in members):
                         continue
                     for m in members:
                         if disp(req, m["cur_path"]) is None:
@@ -522,7 +652,7 @@ def meta_results(req: Request):
         summary["fills"] = sum(1 for row in fills if access.file_in_scope(common.app().settings.data_dir.as_posix(), req.user, row))
     review_rows = _visible_reviews(req)
     counts, totals = _review_counts(review_rows)
-    write_pending = sum(1 for row in review_rows if row["status"] == "saved" and not row["applied"]
+    write_pending = sum(1 for row in review_rows if row["status"] == "saved" and review_state.status(row) == "decided" and not row["applied"]
                         and json.loads(row["decision"] or "{}").get("fields"))
     if summary:
         summary["review"] = totals["total"]
@@ -537,7 +667,7 @@ def meta_results(req: Request):
 @router.post("/api/organize/plan")
 def organize_plan(req: Request):
     a = _area(req, req.json())
-    return _submit(req, "organize_plan", _area_params(a))
+    return _submit(req, "organize_plan", _area_params(a), owner=req.json().get("owner"))
 
 
 def _preview_state(j: dict) -> dict:
@@ -557,8 +687,9 @@ def _preview_state(j: dict) -> dict:
 @router.get("/api/organize/preview")
 def organize_preview(req: Request):
     db = need_db()
+    owner = _analysis_owner(req)
     for j in db.query("SELECT * FROM jobs WHERE owner_id=? AND kind='organize_plan' AND status='completed' "
-                      "ORDER BY id DESC", (req.user["id"],)):
+                      "ORDER BY id DESC", (owner,)):
         params = json.loads(j["params"] or "{}")
         if req.query.get("source_id") and params.get("source_id") != req.query["source_id"]:
             continue
@@ -576,7 +707,7 @@ def organize_preview(req: Request):
 def discard_preview(req: Request):
     db = need_db()
     j = own_row(req, db.query_one("SELECT * FROM jobs WHERE id=?", (req.path_params["id"],)))
-    if j["kind"] != "organize_plan" or j["owner_id"] != req.user["id"]:
+    if j["kind"] != "organize_plan" or j["owner_id"] != req.user["id"] and not is_admin(req):
         fail(404, "not_found")
     params = json.loads(j["params"] or "{}")
     params["discarded_at"] = utcnow()
@@ -601,7 +732,12 @@ def start_verify(req: Request):
 
 @router.post("/api/review/plan")
 def review_plan(req: Request):
-    return _submit(req, "review_plan", {})
+    scope = req.json().get("scope", "user")
+    if scope == "all":
+        require(req, "see_all_sources")
+    elif scope != "user":
+        fail(400, "invalid_value", field="scope")
+    return _submit(req, "review_plan", {"scope": scope})
 
 
 # --- plans (dry-run) and confirmation ------------------------------------------------------
@@ -667,13 +803,20 @@ def plan_confirm(req: Request):
         fail(409, "preview_stale")
     params = json.loads(j["params"] or "{}")
     if params.get("scope") in ("global", "all"):
-        require(req, "global_dedupe")
+        require(req, "see_all_sources" if j["kind"] == "review_plan" else "global_dedupe")
     running = db.query_one("SELECT id FROM jobs WHERE parent_job_id=? AND status IN ('queued','running')", (j["id"],))
     if running:
         fail(409, "already_running", job_id=running["id"])
     core = common.app()
     if core.maintenance:
         fail(503, "maintenance")
+    if j["kind"] == "review_plan" and params.get("scope") == "all":
+        owners = db.query("SELECT DISTINCT owner_id FROM plan_items WHERE plan_job_id=? AND status='planned'", (j["id"],))
+        if not owners:
+            fail(409, "plan_not_ready")
+        ids = [core.jobs.submit_with_status("metadata_apply", owner["owner_id"], {"plan_job_id": j["id"]},
+                                           parent_job_id=j["id"])[0] for owner in owners]
+        return JSONResponse({"job_id": ids[0], "job_ids": ids}, 202)
     jid, existing = core.jobs.submit_with_status(
         APPLY_KIND[j["kind"]], j["owner_id"],
         {"plan_job_id": j["id"], "all_owners": params.get("scope") in ("global", "all")}, parent_job_id=j["id"])
@@ -691,6 +834,7 @@ def _review_row(req: Request, r: dict, full: bool = False) -> dict:
            "skipped_at": r.get("skipped_at"),
            "details": json.loads(r["details"] or "{}"), "proposals": json.loads(r["proposals"] or "[]"),
            "decision": json.loads(r["decision"]) if r["decision"] else None, "file_id": r["file_id"]}
+    out["user"] = (common.app().user(r["owner_id"]) or {}).get("username", "")
     out.update(decision_source=r["decision_source"], decision_timezone=r["decision_timezone"],
                recheck_reason=r["recheck_reason"], library_timezone=common.app().library_timezone,
                applied=bool(r["applied"] or f and f["phase_org"] == "done"))
@@ -710,6 +854,10 @@ def _review_row(req: Request, r: dict, full: bool = False) -> dict:
                        "origin": disp(req, f["orig_path"]), "media_kind": f["media_kind"], "size": f["size"],
                        "chosen_date": f["chosen_date"], "chosen_date_source": f["chosen_date_source"], "date_flags": f["date_flags"],
                        "present": bool(f["present"]), "duration": f.get("duration_s")}
+        username = out["user"]
+        folder = out["file"]["folder"]
+        if folder and username and folder != username and not folder.startswith(username + "/"):
+            out["file"]["folder"] = username + "/" + folder
         if full:
             out["fields"] = field_table(f)
             offset = next((c["value"] for row in out["fields"] if row["field"] == "offset" for c in row["candidates"]), None)
@@ -742,11 +890,12 @@ def review_list(req: Request):
 
 def _visible_reviews(req: Request, compact: bool = False) -> list[dict]:
     owner = _analysis_owner(req)
+    library_where, library_args = access.library_filter(common.app(), owner, "f.cur_path", "f.owner_id")
     columns = ("r.id,r.owner_id,r.file_id,r.kind,r.status,r.decision,r.applied,r.recheck_reason,r.skipped_at"
                if compact else "r.*")
     rows = need_db().query(f"SELECT {columns}, f.cur_path FROM review_items r JOIN files f ON f.id=r.file_id "
-                          "AND f.owner_id=r.owner_id WHERE f.present=1 " + ("AND r.owner_id=? " if owner else "") +
-                          "AND f.media_kind IN ('image','video') AND f.status<>'dup_moved' ORDER BY r.id", (owner,) if owner else ())
+                          f"AND f.owner_id=r.owner_id WHERE f.present=1 AND {library_where} "
+                          "AND f.media_kind IN ('image','video') AND f.status<>'dup_moved' ORDER BY r.id", library_args)
     return review_state.active([row for row in rows if is_admin(req) or access.file_in_scope(common.app().settings.data_dir.as_posix(), req.user, row)])
 
 
@@ -764,15 +913,17 @@ def _analysis_population(req: Request, latest: dict | None, reviews: list[dict],
     if not latest:
         return None
     owner = _analysis_owner(req)
+    library_where, library_args = access.library_filter(common.app(), owner)
     files = need_db().query("SELECT id,owner_id,cur_path,chosen_date,date_flags,chosen_date_source,phase_meta,phase_hash "
-                            "FROM files WHERE present=1 " + ("AND owner_id=? " if owner else "") +
-                            "AND media_kind IN ('image','video') AND status<>'dup_moved'", (owner,) if owner else ())
+                            f"FROM files WHERE present=1 AND {library_where} "
+                            "AND media_kind IN ('image','video') AND status<>'dup_moved'", library_args)
     if not is_admin(req):
         files = scoped_rows(req, files)
     review_ids = {row["file_id"] for row in reviews}
     reliable = sum(1 for row in files if row["id"] not in review_ids and row["chosen_date"]
                    and not row["date_flags"] and row["chosen_date_source"] not in ("mtime_utc", "filesystem_mtime", "unknown"))
-    return {"analysed": len(files),
+    analysed = sum(row["phase_meta"] in ("analysed", "done", "error") for row in files)
+    return {"analysed": analysed, "not_analysed": len(files) - analysed,
             "unreadable": sum(row["phase_meta"] == "error" or row["phase_hash"] == "error" for row in files),
             "current": len(files), "reliable": reliable, "review_files": len(review_ids),
             "other": len(files) - reliable - len(review_ids), **totals}
@@ -780,23 +931,13 @@ def _analysis_population(req: Request, latest: dict | None, reviews: list[dict],
 
 @router.get("/api/dashboard")
 def dashboard(req: Request):
-    from .app import system_info_data
+    from .app import system_info_data, admin_system_data
 
     db, core = need_db(), common.app()
     req.query = {"scope": "all" if is_admin(req) else "user"}
     owner = _analysis_owner(req)
     where, args = ("owner_id=?", (owner,)) if owner else ("1=1", ())
-    file_where, file_args = where, args
-    if not is_admin(req):
-        paths = sorted({path for area in access.areas(core.settings.data_dir.as_posix(), req.user)
-                        for path in (area["path"], area["dest"])})
-        conditions = []
-        values = []
-        for path in paths:
-            conditions.append("(cur_path=? OR cur_path LIKE ? ESCAPE '!')")
-            values.extend((path, path.rstrip("/").replace("!", "!!").replace("%", "!%").replace("_", "!_") + "/%"))
-        file_where += " AND (" + (" OR ".join(conditions) or "0=1") + ")"
-        file_args = (*args, *values)
+    file_where, file_args = access.library_filter(core, owner)
     status = _result_status(req)
     latest = _latest_analysis(req)
     reviews = _visible_reviews(req, compact=True)
@@ -828,10 +969,10 @@ def dashboard(req: Request):
     users = core.vault.snapshot()["users"]
     for disk in metrics["disks"]:
         disk["owner"] = disk["label"].split(": ", 1)[0] if is_admin(req) else req.user["username"]
-    operation_where = file_where.replace("cur_path", "new_path")
+    operation_where, operation_args = access.library_filter(core, owner, "new_path", include_destinations=True)
     operations = db.query(f"SELECT job_id,action,owner_id,COUNT(*) AS n,MAX(created_at) AS date FROM manifest WHERE {operation_where} "
                           "AND action IN ('move','dup_move','metadata') GROUP BY job_id,action,owner_id "
-                          "ORDER BY date DESC LIMIT 5", file_args)
+                          "ORDER BY date DESC LIMIT 5", operation_args)
     for operation in operations:
         operation["user"] = (users.get(operation["owner_id"]) or {}).get("username", operation["owner_id"])
     preview = None
@@ -860,7 +1001,7 @@ def dashboard(req: Request):
                                    "videos": sum(row["n"] for row in rows if row["media_kind"] == "video")},
                          "duplicates": {"groups": dup["total"], "recoverable": dup["recoverable"]},
                          "metadata": population, "preview": preview, "libraries": metrics["disks"], "data_volume": metrics["volumes"]["data"],
-                         "jobs": jobs, "users": admin_users, "system": metrics if is_admin(req) else None,
+                         "jobs": jobs, "users": admin_users, "system": admin_system_data(req, metrics) if is_admin(req) else None,
                          "years": years, "undated": int(db.scalar(f"SELECT COUNT(*) FROM files WHERE {file_where} AND present=1 AND chosen_date IS NULL",
                                                                 file_args) or 0),
                          "types": types, "cameras": cameras, "operations": operations})
@@ -1089,22 +1230,38 @@ def file_preview(req: Request):
 @router.get("/api/report")
 def report(req: Request):
     db = need_db()
-    owner = owner_filter(req)
+    req.query.setdefault("scope", "all" if is_admin(req) else "user")
+    owner = _analysis_owner(req)
     w, a = ("owner_id=?", [owner]) if owner else ("1=1", [])
-    files = scoped_rows(req, db.query(f"SELECT * FROM files WHERE {w}", a))
+    library_where, library_args = access.library_filter(common.app(), owner)
+    files = scoped_rows(req, db.query(f"SELECT * FROM files WHERE {library_where}", library_args))
+    review_rows = _visible_reviews(req)
+    review_ids = {row["file_id"] for row in review_rows if review_state.status(row) != "decided"}
+    duplicate_ids = set()
+    data_dir = common.app().settings.data_dir.as_posix()
+    allowed_ids = {f["id"] for f in files}
+    for g in db.query("SELECT * FROM dup_groups WHERE status='pending' AND scope<>'global'" + (" AND owner_id=?" if owner else ""),
+                      (owner,) if owner else ()):
+        members = [m for m in group_members(db, g, include_metadata=False) if m["id"] in allowed_ids and m["status"] != "dup_moved"]
+        if len(members) > 1 and any(m["id"] == g["keeper_file_id"] for m in members):
+            duplicate_ids.update(m["id"] for m in members if m["id"] != g["keeper_file_id"])
     by_status = []
     for f in files:
         if not f["present"]:
             continue
-        found = next((x for x in by_status if x["status"] == f["status"] and x["media_kind"] == f["media_kind"]), None)
+        file_status = "duplicate" if f["id"] in duplicate_ids else "review" if f["id"] in review_ids else f["status"]
+        if file_status == "duplicate" and f["id"] not in duplicate_ids:
+            file_status = "unique"
+        if file_status == "review" and f["id"] not in review_ids:
+            file_status = "normalized" if f["phase_meta"] == "done" else "unique"
+        found = next((x for x in by_status if x["status"] == file_status and x["media_kind"] == f["media_kind"]), None)
         if found:
             found["n"] += 1
             found["bytes"] += f["size"]
         else:
-            by_status.append({"status": f["status"], "media_kind": f["media_kind"], "n": 1, "bytes": f["size"]})
-    allowed_ids = {f["id"] for f in files}
-    manifest_rows = [m for m in db.query(f"SELECT * FROM manifest WHERE {w}", a)
-                     if access.path_in_scope(common.app().settings.data_dir.as_posix(), req.user, m["new_path"])]
+            by_status.append({"status": file_status, "media_kind": f["media_kind"], "n": 1, "bytes": f["size"]})
+    manifest_where, manifest_args = access.library_filter(common.app(), owner, "new_path", include_destinations=True)
+    manifest_rows = db.query(f"SELECT * FROM manifest WHERE {manifest_where}", manifest_args)
     manifest = []
     for m in manifest_rows:
         found = next((x for x in manifest if x["action"] == m["action"]), None)
@@ -1127,8 +1284,11 @@ def report(req: Request):
     data_dir = common.app().settings.data_dir.as_posix()
     for g in db.query("SELECT * FROM dup_groups WHERE status='pending'" + (" AND scope=?" if owner else ""),
                       [f"user:{owner}"] if owner else []):
+        if g["scope"] == "global":
+            continue
         members = group_members(db, g, None if is_admin(req) else req.user, data_dir if not is_admin(req) else None)
-        if len(members) > 1:
+        members = [m for m in members if m["id"] in allowed_ids and m["status"] != "dup_moved"]
+        if len(members) > 1 and any(m["id"] == g["keeper_file_id"] for m in members):
             duplicate_groups += 1
             recoverable += g["size"] * (len(members) - 1)
     missing = sum(1 for f in files if not f["present"])
@@ -1144,6 +1304,10 @@ def report(req: Request):
         operations[key]["count"] += 1
         operations[key]["undone"] += int(bool(m["undone_at"]))
     return JSONResponse({"files": by_status, "manifest": manifest, "review": review, "missing": int(missing or 0),
+                         "no_sources": _result_status(req)["no_sources"],
+                         "completed_steps": ([1] if _latest_analysis(req) else []) +
+                             ([2] if any(row["action"] in ("metadata", "dup_move") for row in manifest_rows) else []) +
+                             ([3] if any(row["action"] == "move" and not row["undone_at"] for row in manifest_rows) else []),
                          "review_counts": _review_counts(_visible_reviews(req))[1],
                          "operations": sorted(operations.values(), key=lambda op: (op["date"], op["id"]), reverse=True),
                          "duplicates": {"groups": duplicate_groups, "recoverable": recoverable}})

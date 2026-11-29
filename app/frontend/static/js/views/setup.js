@@ -2,8 +2,7 @@
 import { h, mount, field, button, toast, instant } from '../dom.js';
 import { t } from '../i18n.js';
 import { post } from '../api.js';
-import { langSelect } from '../app.js';
-import { kv } from '../components.js';
+import { kv, langSelect } from '../components.js';
 
 export function renderSetup(root, state) {
   const s = { step: 0, token: '', db: { type: 'sqlite', filename: 'twincheck.sqlite3', host: '', port: 3306, database: 'twincheck', user: '', password: '' },
@@ -14,7 +13,7 @@ export function renderSetup(root, state) {
     mount(root, h('div', { class: 'auth-page' },
       h('div', { class: 'auth-card wide' },
         h('div', { class: 'auth-head' }, h('img', { src: '/static/img/logo.svg', alt: '', class: 'logo' }), h('h1', {}, t('setup.title')),
-          langSelect(() => render())),
+          langSelect(state.locales, () => render())),
         h('ol', { class: 'steps' }, steps.map((k, i) => h('li', { class: i === s.step ? 'current' : i < s.step ? 'done' : '' }, t(k)))),
         [stepToken, stepDb, stepAdmin, stepSummary][s.step]())));
   };

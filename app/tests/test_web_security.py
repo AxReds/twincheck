@@ -383,7 +383,8 @@ class Roles(unittest.TestCase):
         saved = inst.core.db.query_one("SELECT params, result FROM jobs WHERE id=?", (response.json()["job_id"],))
         self.assertEqual(json.loads(saved["params"])["roots"], [str(inst.data / "mine/child")])
         self.assertEqual(json.loads(saved["result"]), {"indexed": 1, "missing": 0, "hashed": 0, "reused": 1, "unhashed": 0})
-        self.assertEqual(inst.core.db.scalar("SELECT COUNT(*) FROM files WHERE owner_id=?", (owner,)), 3)
+        self.assertEqual(inst.core.db.scalar("SELECT COUNT(*) FROM files WHERE owner_id=?", (owner,)), 2)
+        self.assertEqual(inst.core.db.scalar("SELECT COUNT(*) FROM files WHERE owner_id=? AND cur_path=?", (owner, str(inst.data / "mine-dest/destination.jpg"))), 0)
         outside = inst.core.db.query_one("SELECT present, phase_hash, last_scan_job FROM files WHERE owner_id=? AND cur_path=?", (owner, str(sibling)))
         self.assertEqual(outside, {"present": 1, "phase_hash": "pending", "last_scan_job": first_job})
         self.assertEqual(base.get("/api/sources").json()["scan_selection"], {"path": "mine/child", "source_id": sid})
@@ -398,8 +399,8 @@ class Roles(unittest.TestCase):
         self.assertEqual(base.get("/api/fs/browse?path=second").status, 200)
         self.assertEqual(admin.get("/api/fs/browse").status, 200)
         response = admin.post("/api/scan", {"path": "foreign"})
-        self.assertEqual(response.status, 202, response.text)
-        self.assertEqual(wait_job(inst.core, response.json()["job_id"])["status"], "completed")
+        self.assertEqual(response.status, 403, response.text)
+        self.assertEqual(response.json()["error"], "source_not_assigned")
 
     def test_overlapping_sources_rejected(self):
         r = self.admin.post("/api/admin/users", {"username": "eve", "password": STRONG, "sources": [{"path": "alice/side"}]})
@@ -576,8 +577,17 @@ class UserScopeIsolation(unittest.TestCase):
                 (inst.data / name).write_bytes(payload)
 
             scan = admin.post("/api/scan", {"path": ""})
-            self.assertEqual(scan.status, 202, scan.text)
-            wait_job(inst.core, scan.json()["job_id"])
+            self.assertEqual(scan.status, 403, scan.text)
+            from twincheck.fsutil import path_hash, sha256_file
+            admin_id = admin.get("/api/me").json()["id"]
+            for name in outside_names:
+                path = inst.data / name
+                stat = path.stat()
+                inst.core.db.execute(
+                    "INSERT INTO files (owner_id,source_id,orig_path,orig_path_hash,cur_path,cur_path_hash,name,ext,size,mtime_ns,"
+                    "sha256,media_kind,status,phase_hash,present) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (admin_id, "legacy-root", str(path), path_hash(str(path)), str(path), path_hash(str(path)),
+                     name, "jpg", stat.st_size, stat.st_mtime_ns, sha256_file(str(path)), "image", "indexed", "done", 1))
             r = admin.post("/api/admin/users", {
                 "username": "userone", "password": STRONG,
                 "sources": [{"path": "userone/source", "dest": "userone/source"}],
