@@ -104,9 +104,6 @@ def restore_meta_item(ctx: JobContext, item: dict, et: ExifTool) -> str:
         return "undo_dependency"
     if not manifest["sha256_after"] or sha256_file(path) != manifest["sha256_after"]:
         return "file_changed"
-    current = et.read([path]).get(path, {})
-    if any(current.get(tag) != value for tag, value in payload.get("expected", {}).items()):
-        return "value_changed"
     restore = payload["restore"]
     try:
         et.write(path, restore, create_only=False)

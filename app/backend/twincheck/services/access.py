@@ -39,8 +39,8 @@ def is_builtin(user: dict | None) -> bool:
     return bool(user) and (user.get("built_in") is True or user.get("role") == "admin")
 
 
-def can_change_file(data_dir: str, user: dict, row: dict | None) -> bool:
-    if not row or row.get("owner_id") != user["id"]:
+def can_change_file(data_dir: str, user: dict | None, row: dict | None) -> bool:
+    if not user or not row or row.get("owner_id") != user["id"]:
         return False
     path = row.get("cur_path") or row.get("src") or row.get("root") or row.get("path")
     if not path:

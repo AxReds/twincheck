@@ -1382,10 +1382,19 @@ def report(req: Request):
             operation.update(can_undo=False, undo_reason="library_owner_only")
         elif not m["undone_at"] and later_dependency(db, m):
             operation.update(can_undo=False, undo_reason="undo_dependency")
+    kinds = {"organize_apply": "move", "dedupe_apply": "dup_move", "metadata_apply": "metadata"}
+    for job in db.query(f"SELECT id,kind,owner_id,created_at,status FROM jobs WHERE {w} "
+                        "AND kind IN ('organize_apply','dedupe_apply','metadata_apply')", a):
+        key = (job["id"], kinds[job["kind"]], job["owner_id"])
+        if key not in operations:
+            user = common.app().user(job["owner_id"])
+            operations[key] = {"id": job["id"], "type": kinds[job["kind"]], "date": job["created_at"] or "",
+                               "owner_id": job["owner_id"], "user": user["username"] if user else job["owner_id"],
+                               "count": 0, "undone": 0, "outside_sources": False, "can_undo": False, "undo_reason": None}
     operation_counts = dict(done=0, undone=0, failed=0, in_progress=0)
     for operation in operations.values():
         job = db.query_one("SELECT status FROM jobs WHERE id=?", (operation["id"],))
-        state = "undone" if operation["undone"] == operation["count"] else (
+        state = "undone" if operation["count"] and operation["undone"] == operation["count"] else (
             "failed" if job and job["status"] == "failed" else "in_progress" if job and job["status"] in
             ("queued", "running", "paused", "interrupted") else "done")
         operation["status"] = state
@@ -1556,7 +1565,7 @@ def logs_csv(req: Request):
 def manifest_csv(req: Request):
     db = need_db()
     req.query.setdefault("scope", "all" if is_admin(req) else "user")
-    rows = _manifest_rows(req)
+    _analysis_owner(req)
 
     def factory():
         def gen():
@@ -1565,8 +1574,13 @@ def manifest_csv(req: Request):
             w.writerow(["id", "job_id", "file_id", "action", "original_path", "new_path", "sha256_before", "sha256_after",
                         "metadata_before", "metadata_after", "created_at", "undone_at", "user"] +
                        (["original_path_container", "new_path_container"] if is_admin(req) else []))
-            for start in range(0, len(rows), 1000):
-                for m in rows[start:start + 1000]:
+            yield buf.getvalue().encode("utf-8")
+            buf.seek(0)
+            buf.truncate()
+            last = 0
+            while rows := _manifest_rows(req, after=last):
+                for m in rows:
+                    last = m["id"]
                     user = common.app().user(m["owner_id"])
                     w.writerow([m["id"], m["job_id"], m["file_id"], m["action"], disp(req, m["orig_path"]), disp(req, m["new_path"]),
                                 m["sha256_before"] or "", m["sha256_after"] or "", m["meta_before"] or "", m["meta_after"] or "",
@@ -1581,10 +1595,13 @@ def manifest_csv(req: Request):
                           headers=csv_disposition("manifest"))
 
 
-def _manifest_rows(req: Request) -> list[dict]:
+def _manifest_rows(req: Request, after: int | None = None) -> list[dict]:
     owner = _analysis_owner(req)
     if is_admin(req):
-        return need_db().query("SELECT * FROM manifest" + (" WHERE owner_id=?" if owner else "") + " ORDER BY id",
-                               (owner,) if owner else ())
-    where, args = access.library_filter(common.app(), owner, "new_path", include_destinations=True)
-    return need_db().query(f"SELECT * FROM manifest WHERE {where} ORDER BY id", args)
+        where, args = ("owner_id=?", (owner,)) if owner else ("1=1", ())
+    else:
+        where, args = access.library_filter(common.app(), owner, "new_path", include_destinations=True)
+    if after is not None:
+        where, args = f"({where}) AND id>?", (*args, after)
+    return need_db().query(f"SELECT * FROM manifest WHERE {where} ORDER BY id" +
+                           (" LIMIT 1000" if after is not None else ""), args)

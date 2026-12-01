@@ -130,6 +130,21 @@ class Rc17Ownership(unittest.TestCase):
 
 
 class Rc17Consistency(unittest.TestCase):
+    def test_history_counts_write_operations_including_jobs_before_the_first_manifest_row(self):
+        inst = Instance().start()
+        self.addCleanup(inst.cleanup)
+        inst.setup()
+        uid, user, _ = library(inst, inst.admin(), "pippo", 3322)
+        db = inst.core.db
+        inst.core.jobs.pause_all()
+        for kind, status in (("organize_apply", "failed"), ("dedupe_apply", "queued"), ("metadata_apply", "completed")):
+            db.execute("INSERT INTO jobs (kind,owner_id,status) VALUES (?,?,?)", (kind, uid, status))
+        report = user.get("/api/report").json()
+        self.assertEqual(report["operation_counts"], {"done": 1, "undone": 0, "failed": 1, "in_progress": 1})
+        self.assertEqual(len(report["operations"]), 3)
+        self.assertTrue(all(not row["can_undo"] and row["count"] == 0 for row in report["operations"]))
+        self.assertEqual(report["manifest_count"], 0)
+
     def test_metadata_field_counts_match_the_shared_write_planner(self):
         inst = Instance().start()
         self.addCleanup(inst.cleanup)
@@ -288,7 +303,18 @@ class Rc17Consistency(unittest.TestCase):
         self.addCleanup(inst.cleanup)
         inst.setup()
         admin = inst.admin()
-        library(inst, admin, "pippo", 3318)
+        uid, user, _ = library(inst, admin, "pippo", 3318)
+        file = inst.core.db.query_one("SELECT id,cur_path FROM files WHERE owner_id=? LIMIT 1", (uid,))
+        for action in ("metadata", "move"):
+            inst.core.db.execute(
+                "INSERT INTO manifest (owner_id,file_id,action,orig_path,new_path,created_at) VALUES (?,?,?,?,?,?)",
+                (uid, file["id"], action, file["cur_path"], file["cur_path"], "2026-12-01T00:00:00Z"))
+        inst.core.db.execute("INSERT INTO jobs (kind,owner_id,status,finished_at) VALUES (?,?,?,?)",
+                             ("verify", uid, "completed", "2026-12-01T00:00:01Z"))
+        own = user.get("/api/library/workflow").json()
+        self.assertEqual(own["completed_steps"], [1, 2, 3, 4])
+        self.assertEqual(set(own["completed_dates"]), {"1", "2", "3", "4"})
         for query in ("", "?scope=user", "?scope=all"):
             self.assertEqual(admin.get("/api/library/workflow" + query).json(),
                              {"completed_steps": [], "completed_dates": {}})
+            self.assertEqual(user.get("/api/library/workflow" + query).json(), own)
