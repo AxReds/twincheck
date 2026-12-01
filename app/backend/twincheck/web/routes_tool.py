@@ -46,8 +46,9 @@ def _picker_path(req: Request, purpose: str, path: str, create: bool = False):
         fail(400, "invalid_value", field="purpose")
     try:
         target = confine(root, path, must_exist=not create)
-        if purpose in ("database", "database_new") and target != root.resolve() and target.parent != root.resolve():
-            fail(400, "invalid_path")
+        if purpose in ("database", "database_new") and target != root.resolve():
+            if target.parent != root.resolve() or target.is_dir():
+                fail(400, "invalid_path")
         if purpose == "folder" and target != root.resolve():
             access.check_path_allowed(root.as_posix(), req.user, str(target), must_exist=not create)
         return root.resolve(), target
@@ -78,7 +79,7 @@ def picker(req: Request):
                 access.check_path_allowed(str(root), req.user, str(resolved))
             stat = resolved.stat()
         except (PathError, OSError):
-            if not is_admin(req):
+            if not is_admin(req) or purpose in ("database", "database_new"):
                 continue
             rows.append({"name": os.path.basename(name), "path": path, "directory": False,
                          "selectable": False, "size": None, "date": None})

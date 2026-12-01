@@ -1,7 +1,6 @@
 """rc.17 container memory and optional host-label regressions."""
 import os
 import socket
-import subprocess
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -136,16 +135,15 @@ class HostLabel(unittest.TestCase):
 
     def test_fixture_hostname_never_leaks_into_runtime_files(self):
         root = APP_DIR.parent
-        tracked = subprocess.run(["git", "ls-files", "-z"], cwd=root, check=True,
-                                 stdout=subprocess.PIPE).stdout
-        for filename in tracked.split(b"\0"):
-            if not filename:
+        paths = [path for path in root.iterdir() if path.is_file() and (
+            not path.name.startswith(".") or path.name in (".env.example", ".dockerignore", ".gitattributes", ".gitignore"))]
+        for directory in ("app/backend", "app/frontend", "app/tools", "docker", ".github"):
+            paths.extend((root / directory).rglob("*"))
+        for path in paths:
+            relative = path.relative_to(root)
+            if not path.is_file() or path.is_symlink() or "tests" in relative.parts or path.suffix.lower() == ".md":
                 continue
-            relative = os.fsdecode(filename)
-            path = root / relative
-            if "tests" in path.parts or "docs" in path.parts or path.suffix.lower() == ".md":
-                continue
-            self.assertFalse(b"test-server" in path.read_bytes(), relative)
+            self.assertNotIn(b"test-server", path.read_bytes(), str(relative))
 
 
 class LibraryDetails(unittest.TestCase):

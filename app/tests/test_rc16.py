@@ -281,10 +281,19 @@ class Rc16Database(unittest.TestCase):
         from helpers import make_user
         _, user = make_user(admin, "pippo", [{"path": "pippo"}])
         inst.state.joinpath("escape").symlink_to(inst.data, target_is_directory=True)
+        write(inst.state / "subdirectory" / "nested.db", b"synthetic")
+        for name in ("allowed.db", "ignored.sqlite", "ignored.db-wal", "private.lock"):
+            write(inst.state / name, b"synthetic")
         root = admin.get("/api/picker?purpose=database").json()
         self.assertEqual(root["root"], "/state")
-        self.assertFalse(next(row for row in root["entries"] if row["name"] == "escape")["selectable"])
+        names = {row["name"] for row in root["entries"]}
+        self.assertIn("allowed.db", names)
+        self.assertTrue(all(not row["directory"] and row["selectable"] for row in root["entries"]))
+        for excluded in ("escape", "subdirectory", "ignored.sqlite", "ignored.db-wal", "private.lock", "vault.enc"):
+            self.assertNotIn(excluded, names)
         self.assertEqual(admin.get("/api/picker?purpose=database&path=escape").status, 400)
+        self.assertEqual(admin.get("/api/picker?purpose=database&path=subdirectory").status, 400)
+        self.assertEqual(admin.post("/api/picker/validate", {"purpose": "database", "path": "subdirectory/nested.db"}).status, 400)
         for path in ("../data", "/etc", "escape/pippo/synthetic.jpg"):
             self.assertEqual(admin.post("/api/picker/validate", {"purpose": "database", "path": path}).status, 400)
         self.assertEqual(user.get("/api/picker?purpose=database").status, 403)
