@@ -80,9 +80,7 @@ class Rc14(unittest.TestCase):
                     _, empty = make_user(admin, "empty", [])
                     self.assertTrue(empty.get("/api/dashboard").json()["analysis_status"]["no_sources"])
                     self.assertFalse(admin.get("/api/dashboard").json()["analysis_status"]["no_sources"])
-                    global_data = admin.get("/api/duplicates?scope=global").json()
-                    self.assertTrue(global_data["analysis_status"]["empty"])
-                    self.assertFalse(global_data["analysis_status"]["no_sources"])
+                    self.assertEqual(admin.get("/api/duplicates?scope=global").status, 400)
                     self.assertEqual(user.get("/api/duplicates?scope=all").status, 403)
                     self.assertEqual(user.get("/api/review?scope=all").status, 403)
                     jid = user.post("/api/organize/plan", {"source_id": sid}).json()["job_id"]
@@ -92,6 +90,8 @@ class Rc14(unittest.TestCase):
                     self.assertEqual(preview, {"id": jid, "count": sum(row["n"] for row in plan["summary"])})
                     self.assertGreater(preview["count"], 0)
                     response = admin.post(f"/api/plans/{jid}/confirm", {"confirm": True})
+                    self.assertEqual(response.status, 403, response.text)
+                    response = user.post(f"/api/plans/{jid}/confirm", {"confirm": True})
                     self.assertEqual(response.status, 202, response.text)
                     applied = wait_job(inst.core, response.json()["job_id"])
                     self.assertEqual(applied["status"], "completed", applied["error"])
@@ -128,6 +128,10 @@ class Rc14(unittest.TestCase):
                             data = client.get(url).json()
                             self.assertTrue(data["analysis_status"]["no_sources"], url)
                             self.assertTrue(data["analysis_status"]["empty"], url)
+                    self.assertEqual(admin.post("/api/duplicates/plan").status, 403)
+                    inst.data.joinpath("empty-admin").mkdir()
+                    aid = admin.get("/api/bootstrap").json()["user"]["id"]
+                    self.assertEqual(admin.patch(f"/api/admin/users/{aid}", {"sources": [{"path": "empty-admin"}]}).status, 200)
                     jid = admin.post("/api/duplicates/plan").json()["job_id"]
                     self.assertEqual(wait_job(inst.core, jid)["status"], "completed")
                     plan = admin.get(f"/api/plans/{jid}").json()
@@ -142,7 +146,9 @@ class Rc14(unittest.TestCase):
                     admin = inst.admin()
                     uid, user, sid = library(inst, admin, "pippo", 2921)
                     other, foreign, _ = library(inst, admin, "other", 2922)
-                    global_job = admin.post("/api/admin/global-dedupe/analyze").json()["job_id"]
+                    self.assertEqual(admin.post("/api/admin/global-dedupe/analyze").status, 404)
+                    aid = admin.get("/api/bootstrap").json()["user"]["id"]
+                    global_job = inst.core.jobs.submit("global_dedupe_analyze", aid, {})
                     self.assertEqual(wait_job(inst.core, global_job)["status"], "completed")
                     db = inst.core.db
                     fid = db.scalar("SELECT MIN(id) FROM files WHERE owner_id=?", (uid,))
@@ -178,7 +184,8 @@ class Rc14(unittest.TestCase):
                     self.assertEqual((event["event"], event["params"]["scope"]), ("ANALYSIS_RESET", uid))
                     self.assertEqual(event["params"]["counts"], result["counts"])
                     self.assertTrue(user.get("/api/dashboard").json()["analysis_status"]["empty"])
-                    self.assertTrue(admin.get("/api/duplicates?scope=global").json()["analysis_status"]["empty"])
+                    self.assertEqual(admin.get("/api/duplicates?scope=global").status, 400)
+                    self.assertTrue(json.loads(db.scalar("SELECT params FROM jobs WHERE id=?", (global_job,)))["invalidated_at"])
                     rebuilt = user.post("/api/library/analyze", {"source_id": sid}).json()["job_id"]
                     self.assertEqual(wait_job(inst.core, rebuilt)["status"], "completed")
                     self.assertEqual(user.get("/api/dashboard").json()["files"]["total"], 2)

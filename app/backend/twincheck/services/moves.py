@@ -10,7 +10,7 @@ import hashlib
 
 from ..db.manager import log
 from ..db.schema import utcnow
-from ..fsutil import path_hash, sha256_file
+from ..fsutil import PathError, path_hash, sha256_file
 from ..jobs import JobContext, register
 from ..mover import MoveError, move_file
 from . import access, review_state
@@ -225,18 +225,28 @@ def dedupe_plan(ctx: JobContext) -> dict:
 def _validate(ctx: JobContext, owner_id: str, entries: list[dict]) -> str | None:
     db = ctx.db
     user = ctx.app.user(owner_id)
+    outside = ctx.params.get("outside_sources") and access.is_builtin(ctx.app.user(ctx.owner_id))
     for e in entries:
         if not os.path.lexists(e["src"]):
             return "source_missing"
         if os.path.islink(e["src"]) or not os.path.isfile(e["src"]):
             return "source_not_regular"
-        if not access.file_in_scope(ctx.app.settings.data_dir.as_posix(), user, {"owner_id": owner_id, "cur_path": e["src"]}):
+        if outside:
+            try:
+                from ..fsutil import confine
+                confine(ctx.app.settings.data_dir, e["src"])
+                confine(ctx.app.settings.data_dir, e["dst"], must_exist=False)
+            except PathError:
+                return "outside_source"
+        elif not user or not all(access.can_change_file(
+                ctx.app.settings.data_dir.as_posix(), user, {"owner_id": owner_id, "cur_path": e[key]})
+                for key in ("src", "dst")):
             return "outside_source"
         if os.path.lexists(e["dst"]):
             return "destination_exists"
         if e.get("file_id"):
             f = db.query_one("SELECT size, sha256, owner_id, cur_path FROM files WHERE id=?", (e["file_id"],))
-            if not f or f["owner_id"] != owner_id or not access.file_in_scope(ctx.app.settings.data_dir.as_posix(), user, f):
+            if not f or f["owner_id"] != owner_id or not outside and not access.can_change_file(ctx.app.settings.data_dir.as_posix(), user, f):
                 return "outside_source"
             if f["cur_path"] != e["src"] or os.path.getsize(e["src"]) != f["size"] or sha256_file(e["src"]) != f["sha256"]:
                 return "file_changed"
@@ -246,7 +256,7 @@ def _validate(ctx: JobContext, owner_id: str, entries: list[dict]) -> str | None
 def run_move_plan(ctx: JobContext) -> dict:
     db = ctx.db
     plan_id = ctx.params["plan_job_id"]
-    owner_filter = None if ctx.params.get("all_owners") else ctx.owner_id
+    owner_filter = None if ctx.params.get("all_owners") or ctx.params.get("outside_sources") else ctx.owner_id
     q = "SELECT * FROM plan_items WHERE plan_job_id=? AND status='planned'" + (" AND owner_id=?" if owner_filter else "") + " ORDER BY seq"
     args = (plan_id, owner_filter) if owner_filter else (plan_id,)
     total = int(db.scalar("SELECT COUNT(*) AS n FROM plan_items WHERE plan_job_id=?", (plan_id,)) or 0)
@@ -256,13 +266,27 @@ def run_move_plan(ctx: JobContext) -> dict:
         ctx.check()
         payload = json.loads(item["payload"] or "{}")
         entries = [{"file_id": item["file_id"], "src": item["src"], "dst": item["dst"]}] + payload.get("companions", [])
+        undo_problem = None
+        if item["kind"] == "undo_move":
+            from .undo import later_dependency
+            manifest = db.query_one("SELECT * FROM manifest WHERE id=?", (payload["manifest_id"],))
+            if not manifest or manifest["undone_at"] or later_dependency(db, manifest):
+                undo_problem = "undo_dependency"
+            elif manifest["new_path"] != item["src"] or manifest["orig_path"] != item["dst"]:
+                undo_problem = "file_changed"
+            elif payload.get("expected_sha") and os.path.isfile(item["src"]) and sha256_file(item["src"]) != payload["expected_sha"]:
+                undo_problem = "file_changed"
+            if ctx.params.get("outside_sources") and not undo_problem:
+                where, args = access.library_filter(ctx.app, path_column="new_path", include_destinations=True)
+                if db.scalar(f"SELECT id FROM manifest WHERE id=? AND {where}", (manifest["id"], *args)):
+                    undo_problem = "outside_source"
         block = next((reason for entry in entries if entry.get("file_id")
                       if (reason := review_state.organize_block(db, entry["file_id"]))), None) if item["kind"] == "organize" else None
         if item["kind"] == "organize" and not block:
             file = db.query_one("SELECT chosen_date FROM files WHERE id=?", (item["file_id"],))
             if not file or file["chosen_date"] != payload.get("date"):
                 block = "file_changed"
-        problem = block or _validate(ctx, item["owner_id"], entries)
+        problem = undo_problem or block or _validate(ctx, item["owner_id"], entries)
         if problem:
             with db.transaction():
                 db.execute("UPDATE plan_items SET status='skipped', note=? WHERE id=?", (problem, item["id"]))

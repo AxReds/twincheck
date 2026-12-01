@@ -15,12 +15,12 @@ from ..fsutil import PathError, media_kind, is_within, confine
 from ..previews import ensure as ensure_preview
 from ..services import access, review_state
 from ..services.dedupe import group_capture_date, group_members, keeper_decision, set_keeper
-from ..services.metadata import FIELDS, WRITABLE, date_candidate, field_table, mtime_proposal, parse_dt
+from ..services.metadata import FIELDS, WRITABLE, date_candidate, field_table, mtime_proposal, parse_dt, review_fills
 from ..services.scan import iter_dirs
 from ..services.moves import organize_snapshot
 from . import common
 from .app import router
-from .common import csv_disposition, disp, fail, is_admin, need_db, own_row, owner_filter, paging, table_paging, require, scoped_file, scoped_rows
+from .common import csv_disposition, disp, fail, is_admin, need_db, own_row, owner_filter, paging, table_paging, require, require_file_owner, scoped_file, scoped_rows
 from .framework import JSONResponse, Request, StreamResponse, file_response
 
 APPLY_KIND = {"organize_plan": "organize_apply", "dedupe_plan": "dedupe_apply", "metadata_analyze": "metadata_apply",
@@ -46,6 +46,8 @@ def _picker_path(req: Request, purpose: str, path: str, create: bool = False):
         fail(400, "invalid_value", field="purpose")
     try:
         target = confine(root, path, must_exist=not create)
+        if purpose in ("database", "database_new") and target != root.resolve() and target.parent != root.resolve():
+            fail(400, "invalid_path")
         if purpose == "folder" and target != root.resolve():
             access.check_path_allowed(root.as_posix(), req.user, str(target), must_exist=not create)
         return root.resolve(), target
@@ -83,8 +85,12 @@ def picker(req: Request):
             continue
         directory = resolved.is_dir()
         suffix = resolved.suffix.lower()
+        if purpose in ("database", "database_new") and (
+                directory or resolved.parent != root or suffix not in (".sqlite3", ".db") or
+                os.path.basename(name).startswith(".")):
+            continue
         selectable = directory if purpose == "folder" else not directory and (
-            suffix in (".sqlite", ".sqlite3", ".db") if purpose.startswith("database") else suffix == ".tcarc")
+            suffix in (".sqlite3", ".db") if purpose.startswith("database") else suffix == ".tcarc")
         rows.append({"name": os.path.basename(name), "path": path, "directory": directory,
                      "selectable": selectable, "size": None if directory else stat.st_size,
                      "date": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat().replace("+00:00", "Z")})
@@ -115,7 +121,7 @@ def picker_validate(req: Request):
         if not target.is_dir() or target == root:
             fail(400, "source_is_data_root" if target == root else "not_a_directory")
     elif purpose.startswith("database"):
-        if target.suffix.lower() not in (".sqlite", ".sqlite3", ".db") or target.is_dir():
+        if target.parent != root or target.suffix.lower() not in (".sqlite3", ".db") or target.is_dir():
             fail(400, "bad_sqlite_name")
     elif target.suffix.lower() != ".tcarc" or target.is_dir():
         fail(400, "invalid_path")
@@ -131,6 +137,10 @@ def _submit(req: Request, kind: str, params: dict, owner: str | None = None) -> 
     need_db()
     if core.maintenance:
         fail(503, "maintenance", reason=core.maintenance)
+    if kind in {"scan", "analyze_library", "dedupe_analyze", "dedupe_plan", "metadata_analyze",
+                "organize_plan", "review_plan"} and (
+            owner not in (None, req.user["id"]) or not req.user.get("sources")):
+        fail(403, "library_owner_only")
     try:
         with core.lock:
             jid, existing = core.jobs.submit_with_status(kind, owner or req.user["id"], params)
@@ -143,26 +153,15 @@ def _area(req: Request, body: dict) -> dict:
     core = common.app()
     data_dir = core.settings.data_dir.as_posix()
     try:
-        if body.get("owner"):
-            require(req, "see_all_sources")
-            user = core.user(body["owner"])
-            if not user:
-                fail(404, "not_found")
-            return access.find_area(data_dir, user, body.get("source_id") or "")
-        if body.get("path") is not None and is_admin(req):
-            selected = access.check_path_allowed(data_dir, req.user, os.path.join(data_dir, body["path"]))
-            users = [req.user, *[user for user in core.vault.snapshot()["users"].values() if user["id"] != req.user["id"]]]
-            for user in users:
-                for area in access.areas(data_dir, user):
-                    if body.get("source_id") and body["source_id"] != area["id"]:
-                        continue
-                    if is_within(selected, os.path.realpath(area["path"])):
-                        return {**area, "path": selected, "owner_id": user["id"],
-                                "partial_scan": selected != os.path.realpath(area["path"])}
-            raise PathError("source_not_assigned")
+        if body.get("owner") not in (None, "", req.user["id"]):
+            fail(403, "library_owner_only")
+        if body.get("path") is not None:
+            area, selected = access.source_for_path(data_dir, req.user, body["path"], body.get("source_id"))
+            return {**area, "path": selected, "owner_id": req.user["id"],
+                    "partial_scan": selected != os.path.realpath(area["path"])}
         return access.find_area(data_dir, req.user, body.get("source_id") or "")
     except PathError as exc:
-        fail(400 if exc.code != "source_not_assigned" else 403, exc.code)
+        fail(403 if exc.code in ("source_not_assigned", "outside_source") else 400, exc.code)
 
 
 def _area_params(a: dict) -> dict:
@@ -174,14 +173,14 @@ def _area_params(a: dict) -> dict:
 def sources(req: Request):
     core = common.app()
     data_dir = core.settings.data_dir.as_posix()
-    all_libraries = req.query.get("scope") == "all"
+    all_libraries = _analysis_owner(req) is None
     if all_libraries:
         require(req, "see_all_sources")
     users = core.vault.snapshot()["users"].values() if all_libraries else [req.user]
     out = [{"id": a["id"], "owner_id": user["id"], "label": (user["username"] + ": " if all_libraries else "") + a["label"],
             "path": disp(req, a["path"]), "path_rel": a["path_rel"], "dest": disp(req, a["dest"]),
             "same_as_source": a["path"] == a["dest"]} for user in users for a in access.areas(data_dir, user)]
-    return JSONResponse({"sources": out, "can_browse": is_admin(req) or bool(out),
+    return JSONResponse({"sources": out, "can_browse": bool(out),
                          "scan_selection": None if all_libraries else _scan_selection(req)})
 
 
@@ -254,7 +253,21 @@ def _job_public(req: Request, j: dict) -> dict:
     u = common.app().user(j["owner_id"]) if j["owner_id"] else None
     out["owner"] = u["username"] if u else None
     out["apply_kind"] = APPLY_KIND.get(j["kind"])
+    out["can_write"] = _can_write_job(req, j)
     return out
+
+
+def _can_write_job(req: Request, job: dict) -> bool:
+    if job["owner_id"] != req.user["id"]:
+        return False
+    params = json.loads(job["params"] or "{}")
+    if params.get("outside_sources"):
+        return req.user["role"] == "admin"
+    root = params.get("root")
+    if root and not access.can_change_file(common.app().settings.data_dir.as_posix(), req.user,
+                                           {"owner_id": job["owner_id"], "root": root}):
+        return False
+    return bool(req.user.get("sources"))
 
 
 @router.get("/api/jobs")
@@ -296,6 +309,8 @@ def job_action(req: Request):
     core = common.app()
     db = need_db()
     j = own_row(req, db.query_one("SELECT * FROM jobs WHERE id=?", (req.path_params["id"],)))
+    if j["owner_id"] != req.user["id"]:
+        fail(403, "library_owner_only")
     action = req.path_params["action"]
     if j["kind"] in ("reset_analysis", "remove_orphan_analysis"):
         require(req, "reset_analysis")
@@ -327,13 +342,6 @@ def start_scan(req: Request):
     body = req.json()
     a = _area(req, body)
     partial = bool(a.get("partial_scan"))
-    if not is_admin(req) and body.get("path") is not None:
-        try:
-            _, selected = access.source_for_path(common.app().settings.data_dir.as_posix(), req.user, body["path"], a["id"])
-        except PathError as exc:
-            fail(403 if exc.code in ("outside_source", "source_not_assigned") else 400, exc.code)
-        partial = selected != os.path.realpath(a["path"])
-        a = {**a, "path": selected}
     if not os.path.isdir(a["path"]):
         fail(400, "not_found")
     params = _area_params(a)
@@ -347,14 +355,6 @@ def analyze_library(req: Request):
     body = req.json()
     a = _area(req, body)
     partial = bool(a.get("partial_scan"))
-    if not is_admin(req) and body.get("path") is not None:
-        try:
-            _, selected = access.source_for_path(
-                common.app().settings.data_dir.as_posix(), req.user, body["path"], a["id"])
-        except PathError as exc:
-            fail(403 if exc.code in ("outside_source", "source_not_assigned") else 400, exc.code)
-        partial = selected != os.path.realpath(a["path"])
-        a = {**a, "path": selected}
     if not os.path.isdir(a["path"]):
         fail(400, "not_found")
     params = _area_params(a)
@@ -433,9 +433,31 @@ def library_status(req: Request):
                                         if active else None)})
 
 
+@router.get("/api/library/workflow")
+def library_workflow(req: Request):
+    db = need_db()
+    dates = {}
+    if req.user.get("sources"):
+        owner = req.user["id"]
+        latest = db.scalar("SELECT MAX(finished_at) FROM jobs WHERE owner_id=? AND kind='analyze_library' AND status='completed'", (owner,))
+        if latest:
+            dates[1] = latest
+        where, args = access.library_filter(common.app(), owner, "new_path", include_destinations=True)
+        for number, actions in ((2, ("dup_move", "metadata")), (3, ("move",))):
+            marks = ",".join("?" for _ in actions)
+            date = db.scalar(f"SELECT MAX(created_at) FROM manifest WHERE {where} AND undone_at IS NULL AND action IN ({marks})",
+                             (*args, *actions))
+            if date:
+                dates[number] = date
+        verified = db.scalar("SELECT MAX(finished_at) FROM jobs WHERE owner_id=? AND kind='verify' AND status='completed'", (owner,))
+        if verified:
+            dates[4] = verified
+    return JSONResponse({"completed_steps": sorted(dates), "completed_dates": dates})
+
+
 def _latest_analysis(req: Request, source_id: str | None = None) -> dict | None:
     core = common.app()
-    owner = None if req.query.get("scope") == "global" else _analysis_owner(req)
+    owner = _analysis_owner(req)
     for row in need_db().query("SELECT * FROM jobs WHERE kind='analyze_library' AND status='completed' " +
                               ("AND owner_id=? " if owner else "") + "ORDER BY id DESC", (owner,) if owner else ()):
         params = json.loads(row["params"] or "{}")
@@ -450,6 +472,8 @@ def _latest_analysis(req: Request, source_id: str | None = None) -> dict | None:
 
 
 def _analysis_owner(req: Request) -> str | None:
+    if req.query.get("scope", "user") not in ("user", "all"):
+        fail(400, "invalid_value", field="scope")
     if req.query.get("scope") == "all":
         require(req, "see_all_sources")
         return req.query.get("owner") or None
@@ -459,19 +483,11 @@ def _analysis_owner(req: Request) -> str | None:
 def _result_status(req: Request) -> dict:
     """Stored-result availability only; never traverse the library while polling."""
     db, core = need_db(), common.app()
-    owner = None if req.query.get("scope") == "global" else _analysis_owner(req)
+    owner = _analysis_owner(req)
     subject = core.user(owner) if owner else None
     no_sources = not subject.get("sources") if subject else not any(
         user.get("sources") for user in core.vault.snapshot()["users"].values())
     latest = _latest_analysis(req, req.query.get("source_id"))
-    if req.query.get("scope") == "global":
-        require(req, "global_dedupe")
-        latest = db.query_one("SELECT * FROM jobs WHERE kind='global_dedupe_analyze' AND status='completed' ORDER BY id DESC LIMIT 1")
-        if latest and json.loads(latest["params"] or "{}").get("invalidated_at"):
-            latest = None
-        newer = db.scalar("SELECT MAX(finished_at) FROM jobs WHERE kind='analyze_library' AND status='completed'")
-        if latest and newer and newer > latest["finished_at"]:
-            latest = None
     legacy = db.scalar("SELECT COUNT(*) FROM jobs WHERE status='completed' AND kind IN ('scan','metadata_analyze','dedupe_analyze')" +
                        (" AND owner_id=?" if owner else ""), (owner,) if owner else ())
     return {"exists": bool(latest), "empty": not bool(latest), "no_sources": no_sources,
@@ -493,11 +509,11 @@ def dup_analyze(req: Request):
 @router.post("/api/duplicates/plan")
 def dup_plan(req: Request):
     scope = req.json().get("scope", "user")
-    if scope in ("all", "global"):
-        require(req, "global_dedupe")
-    elif scope != "user":
+    if scope == "all":
+        fail(403, "library_owner_only")
+    if scope != "user":
         fail(400, "invalid_value", field="scope")
-    return _submit(req, "dedupe_plan", {"scope": scope if scope in ("all", "global") else f"user:{req.user['id']}"})
+    return _submit(req, "dedupe_plan", {"scope": f"user:{req.user['id']}"})
 
 
 @router.get("/api/duplicates")
@@ -508,15 +524,8 @@ def duplicates(req: Request):
 def duplicate_results(req: Request, summary_only: bool = False) -> dict:
     db = need_db()
     off, lim = table_paging(req, 200)
-    scope = req.query.get("scope", "user")
-    if scope == "global":
-        require(req, "global_dedupe")
-        sc = "global"
-    elif scope == "all":
-        require(req, "see_all_sources")
-        sc = None
-    else:
-        sc = f"user:{req.user['id']}"
+    owner = _analysis_owner(req)
+    sc = f"user:{owner}" if owner else None
     latest = _latest_analysis(req, req.query.get("source_id"))
     candidates = db.query("SELECT * FROM dup_groups WHERE status='pending' AND " +
                           ("scope=?" if sc else "scope<>'global'") + " ORDER BY size DESC, id", (sc,) if sc else ())
@@ -532,6 +541,9 @@ def duplicate_results(req: Request, summary_only: bool = False) -> dict:
         if len(members) < 2:
             continue
         if not any(m["id"] == g["keeper_file_id"] for m in members):
+            continue
+        if req.query.get("search") and not any(
+                req.query["search"].casefold() in os.path.basename(member["cur_path"]).casefold() for member in members):
             continue
         index = total
         total += 1
@@ -549,6 +561,7 @@ def duplicate_results(req: Request, summary_only: bool = False) -> dict:
                                 "date": decision["capture_date"],
                                 "owner": (common.app().user(m["owner_id"]) or {}).get("username") if is_admin(req) else None})
         visible.append({"id": g["id"], "size": g["size"], "sha256": g["sha256"], "keeper_file_id": g["keeper_file_id"],
+                        "can_write": all(access.can_change_file(data_dir, req.user, member) for member in members),
                         **decision, "recoverable": g["size"] * (len(members) - 1),
                         "members": member_rows})
     return {"groups": visible, "total": total, "recoverable": recoverable, "analysis_status": _result_status(req),
@@ -561,6 +574,8 @@ def dup_keeper(req: Request):
     g = db.query_one("SELECT * FROM dup_groups WHERE id=?", (req.path_params["gid"],))
     if not g or (g["scope"] != f"user:{req.user['id']}" and not is_admin(req)):
         fail(404, "not_found")
+    if g["owner_id"] != req.user["id"] or g["scope"] == "global":
+        fail(403, "library_owner_only")
     file_id = req.json().get("file_id")
     if not isinstance(file_id, int) or isinstance(file_id, bool):
         fail(400, "invalid_value", field="file_id")
@@ -579,6 +594,7 @@ def dup_keeper(req: Request):
 @router.get("/api/duplicates.csv")
 def duplicates_csv(req: Request):
     db = need_db()
+    _analysis_owner(req)
     scope = req.query.get("scope", "user")
     if scope in ("all", "global"):
         require(req, "see_all_sources" if scope == "all" else "global_dedupe")
@@ -640,6 +656,7 @@ def meta_results(req: Request):
     db = need_db()
     latest = _latest_analysis(req, req.query.get("source_id"))
     summary = None
+    writable_fields = 0
     if latest:
         result = json.loads(latest["result"] or "{}")
         if latest and isinstance(result.get("metadata"), dict):
@@ -650,10 +667,13 @@ def meta_results(req: Request):
         fills = db.query("SELECT p.*, f.cur_path FROM plan_items p JOIN files f ON f.id=p.file_id "
                          "WHERE p.plan_job_id=? AND p.kind='meta_fill' AND p.status='planned' AND p.owner_id=?", (latest["id"], latest["owner_id"]))
         summary["fills"] = sum(1 for row in fills if access.file_in_scope(common.app().settings.data_dir.as_posix(), req.user, row))
+        writable_fields = sum(len(json.loads(row["payload"] or "{}").get("fills") or {}) for row in fills
+                              if access.file_in_scope(common.app().settings.data_dir.as_posix(), req.user, row))
     review_rows = _visible_reviews(req)
     counts, totals = _review_counts(review_rows)
-    write_pending = sum(1 for row in review_rows if row["status"] == "saved" and review_state.status(row) == "decided" and not row["applied"]
-                        and json.loads(row["decision"] or "{}").get("fields"))
+    review_values = [review_fills(row) for row in review_rows
+                     if row["status"] == "saved" and review_state.status(row) == "decided" and not row["applied"]]
+    write_pending = sum(bool(values) for values in review_values)
     if summary:
         summary["review"] = totals["total"]
     population = _analysis_population(req, latest, review_rows, totals)
@@ -661,6 +681,9 @@ def meta_results(req: Request):
                          "population": population,
                          "plan_job_id": latest["id"] if latest else None,
                          "review_file_count": len({row["file_id"] for row in review_rows}),
+                         "can_write": _analysis_owner(req) == req.user["id"] and bool(req.user.get("sources")),
+                         "writable_fields": writable_fields,
+                         "review_writable_fields": sum(len(values) for values in review_values),
                          "review_pending": totals["pending"], "review_counts": totals, "review_write_pending": write_pending})
 
 
@@ -707,6 +730,8 @@ def organize_preview(req: Request):
 def discard_preview(req: Request):
     db = need_db()
     j = own_row(req, db.query_one("SELECT * FROM jobs WHERE id=?", (req.path_params["id"],)))
+    if not _can_write_job(req, j):
+        fail(403, "library_owner_only")
     if j["kind"] != "organize_plan" or j["owner_id"] != req.user["id"] and not is_admin(req):
         fail(404, "not_found")
     params = json.loads(j["params"] or "{}")
@@ -721,20 +746,39 @@ def undo_plan(req: Request):
     if what not in ("moves", "metadata"):
         fail(404, "not_found")
     body = req.json()
-    params = {"job_id": int(body["job_id"])} if body.get("job_id") else {}
+    params = {}
+    if body.get("job_id") is not None:
+        if not isinstance(body["job_id"], int) or isinstance(body["job_id"], bool) or body["job_id"] <= 0:
+            fail(400, "invalid_value", field="job_id")
+        job = own_row(req, need_db().query_one("SELECT * FROM jobs WHERE id=?", (body["job_id"],)))
+        params["job_id"] = job["id"]
+        if job["owner_id"] != req.user["id"] and not body.get("outside_sources"):
+            fail(403, "library_owner_only")
+    if body.get("outside_sources"):
+        require(req, "reset_analysis")
+        if what != "moves":
+            fail(400, "invalid_value", field="outside_sources")
+        params["outside_sources"] = True
+    elif not req.user.get("sources"):
+        fail(403, "library_owner_only")
     return _submit(req, "undo_moves_plan" if what == "moves" else "undo_meta_plan", params)
 
 
 @router.post("/api/verify")
 def start_verify(req: Request):
-    return _submit(req, "verify", {})
+    scope = req.json().get("scope", "user")
+    if scope == "all":
+        require(req, "see_all_sources")
+    elif scope != "user":
+        fail(400, "invalid_value", field="scope")
+    return _submit(req, "verify", {"scope": scope})
 
 
 @router.post("/api/review/plan")
 def review_plan(req: Request):
     scope = req.json().get("scope", "user")
     if scope == "all":
-        require(req, "see_all_sources")
+        fail(403, "library_owner_only")
     elif scope != "user":
         fail(400, "invalid_value", field="scope")
     return _submit(req, "review_plan", {"scope": scope})
@@ -785,20 +829,31 @@ def plan(req: Request):
     return JSONResponse({"job": _job_public(req, j), "items": out, "summary": summary, "apply_jobs": applies,
                          "preview": preview, "unfiltered_total": unfiltered_total,
                          "review_counts": _review_counts(_visible_reviews(req))[1],
-                         "can_confirm": j["status"] == "completed" and j["kind"] in APPLY_KIND
-                         and unfiltered_total > 0 and not (preview and preview["stale"])})
+                         "can_write": _can_write_job(req, j),
+                         "can_confirm": _can_write_job(req, j) and j["status"] == "completed" and j["kind"] in APPLY_KIND
+                         and any(row["status"] == "planned" and row["n"] > 0 for row in summary)
+                         and not (preview and preview["stale"])})
 
 
 @router.post("/api/plans/{id:int}/confirm")
 def plan_confirm(req: Request):
     db = need_db()
     j = own_row(req, db.query_one("SELECT * FROM jobs WHERE id=?", (req.path_params["id"],)))
+    if not _can_write_job(req, j):
+        fail(403, "library_owner_only")
+    items = db.query("SELECT owner_id,src FROM plan_items WHERE plan_job_id=? AND status='planned'", (j["id"],))
+    params = json.loads(j["params"] or "{}")
+    if not params.get("outside_sources"):
+        for item in items:
+            require_file_owner(req, item)
     if j["kind"] not in APPLY_KIND or j["status"] != "completed":
         fail(409, "plan_not_ready")
     if not req.json().get("confirm"):
         fail(400, "confirmation_required")
     if j["kind"] == "dedupe_plan" and not db.scalar("SELECT COUNT(*) FROM plan_items WHERE plan_job_id=? AND status='planned'", (j["id"],)):
         fail(409, "no_duplicates")
+    if not db.scalar("SELECT COUNT(*) FROM plan_items WHERE plan_job_id=? AND status='planned'", (j["id"],)):
+        fail(409, "plan_not_ready")
     if j["kind"] == "organize_plan" and _preview_state(j)["stale"]:
         fail(409, "preview_stale")
     params = json.loads(j["params"] or "{}")
@@ -819,7 +874,8 @@ def plan_confirm(req: Request):
         return JSONResponse({"job_id": ids[0], "job_ids": ids}, 202)
     jid, existing = core.jobs.submit_with_status(
         APPLY_KIND[j["kind"]], j["owner_id"],
-        {"plan_job_id": j["id"], "all_owners": params.get("scope") in ("global", "all")}, parent_job_id=j["id"])
+        {"plan_job_id": j["id"], "outside_sources": bool(params.get("outside_sources")),
+         "all_owners": params.get("scope") in ("global", "all")}, parent_job_id=j["id"])
     return JSONResponse({"job_id": jid, "existing": existing}, 200 if existing else 202)
 
 
@@ -831,6 +887,7 @@ def _review_row(req: Request, r: dict, full: bool = False) -> dict:
     if not is_admin(req) and f and not access.file_in_scope(common.app().settings.data_dir.as_posix(), req.user, f):
         fail(404, "not_found")
     out = {"id": r["id"], "kind": r["kind"], "status": review_state.status(r), "created_at": r["created_at"],
+           "can_write": access.can_change_file(common.app().settings.data_dir.as_posix(), req.user, f),
            "skipped_at": r.get("skipped_at"),
            "details": json.loads(r["details"] or "{}"), "proposals": json.loads(r["proposals"] or "[]"),
            "decision": json.loads(r["decision"]) if r["decision"] else None, "file_id": r["file_id"]}
@@ -882,6 +939,9 @@ def review_list(req: Request):
     statuses = {"pending", "skipped", "needs_recheck"} if st == "pending" else {st}
     rows = [row for row in rows if (st == "all" or review_state.status(row) in statuses)
             and (not req.query.get("kind") or row["kind"] == req.query["kind"])]
+    if req.query.get("search"):
+        term = req.query["search"].casefold()
+        rows = [row for row in rows if term in os.path.basename(row["cur_path"]).casefold()]
     page = rows[off:None if lim is None else off + lim]
     return JSONResponse({"items": [_review_row(req, r) for r in page], "total": len(rows),
                          "counts": counts, "review_counts": totals, "population": population,
@@ -892,7 +952,7 @@ def _visible_reviews(req: Request, compact: bool = False) -> list[dict]:
     owner = _analysis_owner(req)
     library_where, library_args = access.library_filter(common.app(), owner, "f.cur_path", "f.owner_id")
     columns = ("r.id,r.owner_id,r.file_id,r.kind,r.status,r.decision,r.applied,r.recheck_reason,r.skipped_at"
-               if compact else "r.*")
+               if compact else "r.*,f.meta_read,f.media_kind,f.ext")
     rows = need_db().query(f"SELECT {columns}, f.cur_path FROM review_items r JOIN files f ON f.id=r.file_id "
                           f"AND f.owner_id=r.owner_id WHERE f.present=1 AND {library_where} "
                           "AND f.media_kind IN ('image','video') AND f.status<>'dup_moved' ORDER BY r.id", library_args)
@@ -923,7 +983,9 @@ def _analysis_population(req: Request, latest: dict | None, reviews: list[dict],
     reliable = sum(1 for row in files if row["id"] not in review_ids and row["chosen_date"]
                    and not row["date_flags"] and row["chosen_date_source"] not in ("mtime_utc", "filesystem_mtime", "unknown"))
     analysed = sum(row["phase_meta"] in ("analysed", "done", "error") for row in files)
+    result = json.loads(latest["result"] or "{}")
     return {"analysed": analysed, "not_analysed": len(files) - analysed,
+            "analysis_unreadable": int((result.get("scan") or {}).get("unreadable", 0)),
             "unreadable": sum(row["phase_meta"] == "error" or row["phase_hash"] == "error" for row in files),
             "current": len(files), "reliable": reliable, "review_files": len(review_ids),
             "other": len(files) - reliable - len(review_ids), **totals}
@@ -934,7 +996,7 @@ def dashboard(req: Request):
     from .app import system_info_data, admin_system_data
 
     db, core = need_db(), common.app()
-    req.query = {"scope": "all" if is_admin(req) else "user"}
+    req.query.setdefault("scope", "all" if is_admin(req) else "user")
     owner = _analysis_owner(req)
     where, args = ("owner_id=?", (owner,)) if owner else ("1=1", ())
     file_where, file_args = access.library_filter(core, owner)
@@ -967,6 +1029,9 @@ def dashboard(req: Request):
     cameras = [row for row in cameras if row["make"] or row["model"]]
     metrics = system_info_data(req)
     users = core.vault.snapshot()["users"]
+    if owner:
+        source_ids = {source["id"] for source in (core.user(owner) or {}).get("sources", [])}
+        metrics["disks"] = [disk for disk in metrics["disks"] if disk["source_id"] in source_ids]
     for disk in metrics["disks"]:
         disk["owner"] = disk["label"].split(": ", 1)[0] if is_admin(req) else req.user["username"]
     operation_where, operation_args = access.library_filter(core, owner, "new_path", include_destinations=True)
@@ -1060,6 +1125,7 @@ def review_decide(req: Request):
     db = need_db()
     r = own_row(req, db.query_one("SELECT * FROM review_items WHERE id=?", (req.path_params["id"],)))
     r = review_state.canonical(db, r)
+    require_file_owner(req, db.query_one("SELECT * FROM files WHERE id=?", (r["file_id"],)))
     if not is_admin(req):
         scoped_file(req, db.query_one("SELECT * FROM files WHERE id=?", (r["file_id"],)))
     if r["owner_id"] != req.user["id"] and not is_admin(req):
@@ -1164,6 +1230,7 @@ def review_reopen(req: Request):
     db = need_db()
     r = own_row(req, db.query_one("SELECT * FROM review_items WHERE id=?", (req.path_params["id"],)))
     r = review_state.canonical(db, r)
+    require_file_owner(req, db.query_one("SELECT * FROM files WHERE id=?", (r["file_id"],)))
     if not is_admin(req):
         scoped_file(req, db.query_one("SELECT * FROM files WHERE id=?", (r["file_id"],)))
     f = db.query_one("SELECT phase_org FROM files WHERE id=?", (r["file_id"],))
@@ -1260,8 +1327,10 @@ def report(req: Request):
             found["bytes"] += f["size"]
         else:
             by_status.append({"status": file_status, "media_kind": f["media_kind"], "n": 1, "bytes": f["size"]})
-    manifest_where, manifest_args = access.library_filter(common.app(), owner, "new_path", include_destinations=True)
-    manifest_rows = db.query(f"SELECT * FROM manifest WHERE {manifest_where}", manifest_args)
+    manifest_rows = _manifest_rows(req)
+    current_where, current_args = access.library_filter(common.app(), owner, "new_path", include_destinations=True)
+    current_manifest = {row["id"] for row in db.query(f"SELECT id FROM manifest WHERE {current_where}", current_args)}
+    outside_rows = [row for row in manifest_rows if row["id"] not in current_manifest] if is_admin(req) else []
     manifest = []
     for m in manifest_rows:
         found = next((x for x in manifest if x["action"] == m["action"]), None)
@@ -1300,16 +1369,44 @@ def report(req: Request):
         if key not in operations:
             user = common.app().user(m["owner_id"])
             operations[key] = {"id": m["job_id"], "type": m["action"], "date": m["created_at"],
-                               "user": user["username"] if user else m["owner_id"], "count": 0, "undone": 0}
+                               "owner_id": m["owner_id"], "user": user["username"] if user else m["owner_id"],
+                               "count": 0, "undone": 0, "outside_sources": False, "can_undo": True, "undo_reason": None}
         operations[key]["count"] += 1
         operations[key]["undone"] += int(bool(m["undone_at"]))
+        operation = operations[key]
+        operation["outside_sources"] = operation["outside_sources"] or m["id"] not in current_manifest
+        from ..services.undo import later_dependency
+        can_write = (m["owner_id"] == req.user["id"] and m["id"] in current_manifest or
+                     req.user["role"] == "admin" and m["id"] not in current_manifest and m["action"] != "metadata")
+        if not can_write:
+            operation.update(can_undo=False, undo_reason="library_owner_only")
+        elif not m["undone_at"] and later_dependency(db, m):
+            operation.update(can_undo=False, undo_reason="undo_dependency")
+    operation_counts = dict(done=0, undone=0, failed=0, in_progress=0)
+    for operation in operations.values():
+        job = db.query_one("SELECT status FROM jobs WHERE id=?", (operation["id"],))
+        state = "undone" if operation["undone"] == operation["count"] else (
+            "failed" if job and job["status"] == "failed" else "in_progress" if job and job["status"] in
+            ("queued", "running", "paused", "interrupted") else "done")
+        operation["status"] = state
+        operation_counts[state] += 1
+        if state == "undone":
+            operation.update(can_undo=False, undo_reason="already_applied")
+    verification = db.query_one("SELECT id,finished_at,result FROM jobs WHERE kind='verify' AND status='completed'" +
+                                (" AND owner_id=?" if owner else "") + " ORDER BY id DESC LIMIT 1", (owner,) if owner else ())
+    last_verification = ({"id": verification["id"], "date": verification["finished_at"],
+                          **json.loads(verification["result"] or "{}")} if verification else None)
+    ordered = sorted(operations.values(), key=lambda op: (op["date"], op["id"]), reverse=True)
     return JSONResponse({"files": by_status, "manifest": manifest, "review": review, "missing": int(missing or 0),
+                         "manifest_count": len(manifest_rows), "operation_counts": operation_counts,
+                         "last_verification": last_verification,
+                         "outside_sources": {"count": len(outside_rows), "operations": [op for op in ordered if op["outside_sources"]]},
                          "no_sources": _result_status(req)["no_sources"],
                          "completed_steps": ([1] if _latest_analysis(req) else []) +
                              ([2] if any(row["action"] in ("metadata", "dup_move") for row in manifest_rows) else []) +
                              ([3] if any(row["action"] == "move" and not row["undone_at"] for row in manifest_rows) else []),
                          "review_counts": _review_counts(_visible_reviews(req))[1],
-                         "operations": sorted(operations.values(), key=lambda op: (op["date"], op["id"]), reverse=True),
+                         "operations": ordered,
                          "duplicates": {"groups": duplicate_groups, "recoverable": recoverable}})
 
 
@@ -1458,28 +1555,23 @@ def logs_csv(req: Request):
 @router.get("/api/manifest.csv")
 def manifest_csv(req: Request):
     db = need_db()
-    owner = owner_filter(req)
+    req.query.setdefault("scope", "all" if is_admin(req) else "user")
+    rows = _manifest_rows(req)
 
     def factory():
         def gen():
             buf = io.StringIO()
             w = csv.writer(buf)
             w.writerow(["id", "job_id", "file_id", "action", "original_path", "new_path", "sha256_before", "sha256_after",
-                        "metadata_before", "metadata_after", "created_at", "undone_at"])
-            last = 0
-            while True:
-                q = "SELECT * FROM manifest WHERE id>?" + (" AND owner_id=?" if owner else "") + " ORDER BY id LIMIT 1000"
-                rows = db.query(q, (last, owner) if owner else (last,))
-                if not rows:
-                    break
-                for m in rows:
-                    last = m["id"]
-                    if not is_admin(req) and not access.path_in_scope(
-                            common.app().settings.data_dir.as_posix(), req.user, m["orig_path"]):
-                        continue
+                        "metadata_before", "metadata_after", "created_at", "undone_at", "user"] +
+                       (["original_path_container", "new_path_container"] if is_admin(req) else []))
+            for start in range(0, len(rows), 1000):
+                for m in rows[start:start + 1000]:
+                    user = common.app().user(m["owner_id"])
                     w.writerow([m["id"], m["job_id"], m["file_id"], m["action"], disp(req, m["orig_path"]), disp(req, m["new_path"]),
                                 m["sha256_before"] or "", m["sha256_after"] or "", m["meta_before"] or "", m["meta_after"] or "",
-                                m["created_at"], m["undone_at"] or ""])
+                                m["created_at"], m["undone_at"] or "", user["username"] if user else m["owner_id"]] +
+                               ([m["orig_path"], m["new_path"]] if is_admin(req) else []))
                 yield buf.getvalue().encode("utf-8")
                 buf.seek(0)
                 buf.truncate()
@@ -1487,3 +1579,12 @@ def manifest_csv(req: Request):
         return gen()
     return StreamResponse(factory, content_type="text/csv; charset=utf-8",
                           headers=csv_disposition("manifest"))
+
+
+def _manifest_rows(req: Request) -> list[dict]:
+    owner = _analysis_owner(req)
+    if is_admin(req):
+        return need_db().query("SELECT * FROM manifest" + (" WHERE owner_id=?" if owner else "") + " ORDER BY id",
+                               (owner,) if owner else ())
+    where, args = access.library_filter(common.app(), owner, "new_path", include_destinations=True)
+    return need_db().query(f"SELECT * FROM manifest WHERE {where} ORDER BY id", args)

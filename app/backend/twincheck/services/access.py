@@ -35,6 +35,23 @@ def is_admin_role(user: dict | None) -> bool:
     return bool(user) and user.get("role") in ADMIN_ROLES
 
 
+def is_builtin(user: dict | None) -> bool:
+    return bool(user) and (user.get("built_in") is True or user.get("role") == "admin")
+
+
+def can_change_file(data_dir: str, user: dict, row: dict | None) -> bool:
+    if not row or row.get("owner_id") != user["id"]:
+        return False
+    path = row.get("cur_path") or row.get("src") or row.get("root") or row.get("path")
+    if not path:
+        return False
+    real = os.path.realpath(path)
+    if not is_within(real, os.path.realpath(data_dir)):
+        return False
+    return any(is_within(real, os.path.realpath(area[key]))
+               for area in areas(data_dir, user) for key in ("path", "dest"))
+
+
 def new_id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(6)}"
 
@@ -80,6 +97,32 @@ def library_filter(core, owner_id: str | None = None, path_column: str = "cur_pa
             clauses.append(clause)
             params.extend(values)
     return "(" + (" OR ".join(clauses) or "0=1") + ")", tuple(params)
+
+
+def library_inventory(core, owner_id: str | None = None) -> dict:
+    """Partition every index row and group, including moved/missing history."""
+    where, args = library_filter(core, owner_id)
+    owner_where, owner_args = ("owner_id=?", (owner_id,)) if owner_id else ("1=1", ())
+    total = int(core.db.scalar(f"SELECT COUNT(*) FROM files WHERE {owner_where}", owner_args) or 0)
+    inside = int(core.db.scalar(f"SELECT COUNT(*) FROM files WHERE {where}", args) or 0)
+    groups = core.db.query(f"SELECT id,keeper_file_id,size,sha256,owner_id,scope FROM dup_groups WHERE {owner_where}", owner_args)
+    current_ids = {row["id"] for row in core.db.query(
+        f"SELECT id FROM files WHERE {where} AND present=1 AND status<>'dup_moved'", args)}
+    inside_groups, outside_ids = 0, []
+    for group in groups:
+        members = core.db.query("SELECT id FROM files WHERE size=? AND sha256=?" +
+                                (" AND owner_id=?" if group["scope"] != "global" else ""),
+                                (group["size"], group["sha256"], group["owner_id"])
+                                if group["scope"] != "global" else (group["size"], group["sha256"]))
+        if group["scope"] != "global" and group["keeper_file_id"] in current_ids and sum(
+                row["id"] in current_ids for row in members) >= 2:
+            inside_groups += 1
+        else:
+            outside_ids.append(group["id"])
+    return {"files": {"total": total, "inside_sources": inside, "outside_sources": total - inside},
+            "duplicate_groups": {"total": len(groups), "inside_sources": inside_groups,
+                                 "outside_sources": len(groups) - inside_groups},
+            "outside_group_ids": outside_ids}
 
 
 def adhoc_source(data_dir: str, rel: str) -> dict:
@@ -158,7 +201,7 @@ def validate_sources(vault_data: dict, user_id: str, sources: list[dict], data_d
     """Normalise and validate a user's source list.
 
     Rules: every path exists under /data; no path traversal or symlink escape;
-    the areas (source + destination) of different base users never overlap or
+    the areas (source + destination) of different users never overlap or
     nest; the areas of the same user do not nest into each other (a destination
     may equal its own source)."""
     clean = []
@@ -184,7 +227,7 @@ def validate_sources(vault_data: dict, user_id: str, sources: list[dict], data_d
             if sid_a != sid_b and overlap(a, b):
                 raise PathError("source_nested_own")
     for uid, other in vault_data.get("users", {}).items():
-        if uid == user_id or other.get("role") != "user":
+        if uid == user_id:
             continue
         for o in other.get("sources", []):
             for op_ in {o["path"], o.get("dest") or o["path"]}:

@@ -280,8 +280,9 @@ class JobManager:
                                ("secret_required", utcnow(), row["id"]))
                     continue
                 if spec.writes_files and row["owner_id"] in busy_writers:
+                    db.execute("UPDATE jobs SET message=? WHERE id=?", ("waiting_for_job", row["id"]))
                     continue
-                db.execute("UPDATE jobs SET status='running', started_at=COALESCE(started_at, ?), updated_at=? WHERE id=?",
+                db.execute("UPDATE jobs SET status='running', message=NULL, started_at=COALESCE(started_at, ?), updated_at=? WHERE id=?",
                            (utcnow(), utcnow(), row["id"]))
                 t = threading.Thread(target=self._run, args=(row,), name=f"job-{row['id']}", daemon=True)
                 t.job_kind = row["kind"]

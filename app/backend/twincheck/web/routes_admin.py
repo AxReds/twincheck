@@ -56,7 +56,9 @@ def create_user(req: Request):
     body = req.json()
     username = (body.get("username") or "").strip()
     role = body.get("role", "user")
-    if not USERNAME_RE.match(username) or username.lower() == "admin":
+    if username.casefold() == "admin":
+        fail(400, "reserved_admin_username")
+    if not USERNAME_RE.match(username):
         fail(400, "invalid_username")
     if role not in ("user", "administrator"):
         fail(400, "invalid_role")
@@ -98,14 +100,20 @@ def update_user(req: Request):
     body = req.json()
     with core.vault.transaction() as data:
         u = data["users"][uid]
+        if "username" in body and body["username"] != u["username"]:
+            if access.is_builtin(u):
+                fail(400, "admin_fixed")
+            if str(body["username"]).casefold() == "admin":
+                fail(400, "reserved_admin_username")
+            fail(400, "invalid_value", field="username")
         if "active" in body:
-            if u["username"] == "admin" and not body["active"]:
+            if access.is_builtin(u) and not body["active"]:
                 fail(400, "admin_fixed")
             u["active"] = bool(body["active"])
             if not u["active"]:
                 u["session_epoch"] = u.get("session_epoch", 0) + 1
         if "role" in body and body["role"] != u["role"]:
-            if u["username"] == "admin" or not access.can(req.user, "manage_administrators") or body["role"] not in ("user", "administrator"):
+            if access.is_builtin(u) or not access.can(req.user, "manage_administrators") or body["role"] not in ("user", "administrator"):
                 fail(403, "forbidden")
             audit(data, req.user["username"], "USER_ROLE_CHANGED", user_id=uid, username=u["username"],
                   old_role=u["role"], role=body["role"])
@@ -134,7 +142,7 @@ def delete_user(req: Request):
     core = common.app()
     uid = req.path_params["uid"]
     target = _target_user(req, uid)
-    if target["username"] == "admin":
+    if access.is_builtin(target):
         fail(400, "admin_fixed")
     if uid == req.user["id"]:
         fail(400, "cannot_delete_self")
@@ -151,7 +159,7 @@ def reset_user_password(req: Request):
     core = common.app()
     uid = req.path_params["uid"]
     target = _target_user(req, uid)
-    if target["username"] == "admin" and req.user["username"] != "admin":
+    if access.is_builtin(target) and not access.is_builtin(req.user):
         fail(403, "forbidden")
     pw = generate_password()
     password_hash = hash_password(pw)
@@ -407,6 +415,7 @@ def db_status(req: Request):
     if info and core.db_ready:
         where, args = access.library_filter(core)
         info["files"] = int(core.db.scalar(f"SELECT COUNT(*) FROM files WHERE present=1 AND {where}", args) or 0)
+        info["inventory"] = access.library_inventory(core)
     return JSONResponse({"status": core.db_status(), "current": _mask(core.vault.data.get("database")), "info": info,
                          "database_id": core.vault.data.get("database_id"), "recovery_mode": core.recovery_mode,
                          "error": core.db_error, "previous": [_mask(p) for p in core.vault.data.get("previous_databases", [])],
@@ -1077,12 +1086,10 @@ def delete_archive(req: Request):
 @router.post("/api/admin/global-dedupe/analyze")
 def global_analyze(req: Request):
     require(req, "global_dedupe")
-    from .routes_tool import _submit
-    return _submit(req, "global_dedupe_analyze", {})
+    fail(404, "not_found")
 
 
 @router.post("/api/admin/global-dedupe/plan")
 def global_plan(req: Request):
     require(req, "global_dedupe")
-    from .routes_tool import _submit
-    return _submit(req, "dedupe_plan", {"scope": "global"})
+    fail(404, "not_found")

@@ -367,7 +367,7 @@ def setup_complete(req: Request):
             fail(400, "unreachable")
         data = default_vault(lang)
         uid = access.new_id("usr")
-        data["users"][uid] = {"id": uid, "username": "admin", "role": "admin", "password_hash": hash_password(pw),
+        data["users"][uid] = {"id": uid, "username": "admin", "role": "admin", "built_in": True, "password_hash": hash_password(pw),
                               "active": True, "lang": lang, "groups": [], "sources": [], "session_epoch": 0,
                               "must_change_password": False, "created_at": utcnow()}
         data["database"] = params
@@ -652,6 +652,10 @@ def system_info_data(req: Request) -> dict:
         except DBError as exc:
             fail(503, "db_unavailable", reason=exc.code)
     info["disks"] = sysinfo.source_disks(core.settings, areas, sizes, lambda p: common.disp(req, p))
+    if not access.is_admin_role(req.user):
+        for disk in info["disks"]:
+            disk.pop("source_path_container", None)
+            disk.pop("dest_path_container", None)
     info["jobs_active"], info["jobs_progress"] = 0, None
     if core.db_ready:
         owner = None if access.is_admin_role(req.user) else req.user["id"]

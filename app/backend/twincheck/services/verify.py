@@ -9,7 +9,7 @@ import os
 import random
 
 from ..db.schema import utcnow
-from ..fsutil import path_hash, sha256_file
+from ..fsutil import PathError, confine, path_hash, sha256_file
 from ..jobs import JobContext, register
 from . import access
 from .scan import iter_dirs
@@ -26,11 +26,17 @@ def verify(ctx: JobContext) -> dict:
     db = ctx.db
     last = ctx.checkpoint.get("last_id", 0)
     stats = ctx.checkpoint.get("stats") or {"checked": 0, "mismatches": 0}
-    total = int(db.scalar("SELECT COUNT(*) AS n FROM files WHERE owner_id=? AND present=1", (ctx.owner_id,)) or 0)
+    user = ctx.app.user(ctx.owner_id)
+    all_libraries = ctx.params.get("scope") == "all" and access.is_admin_role(user)
+    where, args = ("1=1", ()) if all_libraries else ("owner_id=?", (ctx.owner_id,))
+    if not access.is_admin_role(user):
+        scope, scope_args = access.library_filter(ctx.app, ctx.owner_id, include_destinations=True)
+        where, args = f"{where} AND {scope}", (*args, *scope_args)
+    total = int(db.scalar(f"SELECT COUNT(*) AS n FROM files WHERE {where} AND present=1", args) or 0)
     while True:
         ctx.check()
-        rows = db.query("SELECT id, cur_path, size, sha256 FROM files WHERE owner_id=? AND present=1 AND id>? ORDER BY id LIMIT 200",
-                        (ctx.owner_id, last))
+        rows = db.query(f"SELECT id,owner_id,cur_path,size,sha256 FROM files WHERE {where} AND present=1 AND id>? ORDER BY id LIMIT 200",
+                        (*args, last))
         if not rows:
             break
         for f in rows:
@@ -51,10 +57,43 @@ def verify(ctx: JobContext) -> dict:
             if reason:
                 stats["mismatches"] += 1
                 ctx.log("VERIFY_MISMATCH", level="WARNING", path=f["cur_path"], reason=reason)
-                _review(db, ctx.owner_id, f["id"], "verify_mismatch", {"reason": reason}, ctx.id)
+                _review(db, f["owner_id"], f["id"], "verify_mismatch", {"reason": reason}, ctx.id)
             stats["checked"] += 1
             ctx.progress(done=stats["checked"], total=total, phase="verify")
         ctx.save_checkpoint(last_id=last, stats=stats)
+    manifest_last = ctx.checkpoint.get("last_manifest_id", 0)
+    manifest_owner, manifest_args = ("1=1", ()) if all_libraries else ("m.owner_id=?", (ctx.owner_id,))
+    while True:
+        rows = db.query(
+            f"SELECT m.* FROM manifest m WHERE {manifest_owner} AND m.id>? AND m.undone_at IS NULL "
+            "AND m.action IN ('move','dup_move','metadata','restore') "
+            "AND NOT EXISTS (SELECT id FROM manifest n WHERE n.id>m.id AND "
+            "((m.file_id IS NOT NULL AND n.file_id=m.file_id) OR n.orig_path=m.new_path OR n.new_path=m.new_path)) "
+            "ORDER BY m.id LIMIT 200", (*manifest_args, manifest_last))
+        if not rows:
+            break
+        for manifest in rows:
+            ctx.check()
+            manifest_last = manifest["id"]
+            path = manifest["new_path"]
+            if not access.is_admin_role(user) and not access.path_in_scope(ctx.app.settings.data_dir.as_posix(), user, path):
+                continue
+            if db.scalar(f"SELECT id FROM files WHERE {where} AND present=1 AND cur_path=?", (*args, path)):
+                continue
+            reason = None
+            try:
+                confine(ctx.app.settings.data_dir, path)
+            except PathError:
+                reason = "missing"
+            if not reason and manifest["sha256_after"] and sha256_file(path, stop=ctx.check) != manifest["sha256_after"]:
+                reason = "hash_changed"
+            if reason:
+                stats["mismatches"] += 1
+                ctx.log("VERIFY_MISMATCH", level="WARNING", path=path, reason=reason)
+                _review(db, manifest["owner_id"], None, "verify_mismatch", {"path": path, "reason": reason}, ctx.id)
+            stats["checked"] += 1
+            ctx.progress(done=stats["checked"], total=max(total, stats["checked"]), phase="verify")
+        ctx.save_checkpoint(last_id=last, last_manifest_id=manifest_last, stats=stats)
     if not stats["mismatches"]:
         ctx.log("VERIFY_OK", count=stats["checked"])
     return stats

@@ -15,11 +15,15 @@ def orphan_preview(core, ignore_job: int | None = None) -> dict:
     if db.scalar("SELECT COUNT(*) FROM jobs WHERE status IN ('running','queued') AND id<>?", (ignore_job or 0,)):
         raise DBError("reset_busy")
     where, args = access.library_filter(core)
-    rows = db.query(f"SELECT * FROM files WHERE NOT {where} AND status<>'dup_moved' ORDER BY id", args)
+    rows = db.query(f"SELECT * FROM files WHERE NOT {where} ORDER BY id", args)
     ids = [row["id"] for row in rows]
     digest = hashlib.sha256(json.dumps([rows, {uid: user.get("sources", []) for uid, user in core.vault.snapshot()["users"].items()},
                                       core.settings_section("organize")], sort_keys=True, default=str).encode())
-    counts = {"files": len(ids), "review_items": 0, "plan_items": 0}
+    inventory = access.library_inventory(core)
+    groups = db.query("SELECT * FROM dup_groups ORDER BY id")
+    digest.update(json.dumps(groups, sort_keys=True, default=str).encode())
+    counts = {"files": len(ids), "duplicate_groups": inventory["duplicate_groups"]["outside_sources"],
+              "review_items": 0, "plan_items": 0}
     for start in range(0, len(ids), 200):
         batch = ids[start:start + 200]
         placeholders = ",".join("?" for _ in batch)
@@ -27,7 +31,8 @@ def orphan_preview(core, ignore_job: int | None = None) -> dict:
             related = db.query(f"SELECT * FROM {table} WHERE file_id IN ({placeholders}) ORDER BY id", batch)
             counts[table] += len(related)
             digest.update(json.dumps(related, sort_keys=True, default=str).encode())
-    return {"counts": counts, "fingerprint": digest.hexdigest(), "file_ids": ids}
+    return {"counts": counts, "fingerprint": digest.hexdigest(), "file_ids": ids,
+            "group_ids": inventory["outside_group_ids"], "inventory": inventory}
 
 
 @register("remove_orphan_analysis")
@@ -65,6 +70,9 @@ def remove_orphan_analysis(ctx):
                 for table in ("review_items", "plan_items"):
                     db.execute(f"DELETE FROM {table} WHERE file_id IN ({placeholders})", ids)
                 db.execute(f"DELETE FROM files WHERE id IN ({placeholders})", ids)
+            for group_id in current["group_ids"]:
+                db.execute("UPDATE files SET dup_group_id=NULL,dup_of=NULL WHERE dup_group_id=?", (group_id,))
+                db.execute("DELETE FROM dup_groups WHERE id=?", (group_id,))
             with core.vault.transaction() as data:
                 audit(data, actor["username"], "ORPHAN_ANALYSIS_REMOVED", counts=current["counts"])
         return {"counts": current["counts"]}
@@ -136,7 +144,8 @@ def preview(core, opts: dict) -> dict:
     if opts["security"]:
         digest.update(json.dumps([row for row in data.get("audit", []) if audit_matches(row, opts["owner"], data["users"])],
                                  sort_keys=True).encode())
-    return {"options": opts, "counts": counts, "fingerprint": digest.hexdigest()}
+    return {"options": opts, "counts": counts, "fingerprint": digest.hexdigest(),
+            "inventory": access.library_inventory(core, opts["owner"])}
 
 
 @register("reset_analysis")

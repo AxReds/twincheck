@@ -65,8 +65,10 @@ def cmd_reset_password(args) -> int:
         events.console("VAULT_DECRYPT_FAILED", level=40)
         print(t("cli.wrong_key"), file=sys.stderr)
         return 3
+    from .services.access import is_builtin
     username = args.user or "admin"
-    user = next((u for u in data["users"].values() if u["username"].lower() == username.lower()), None)
+    user = (next((u for u in data["users"].values() if is_builtin(u) and u["username"].casefold() == username.casefold()), None)
+            if args.user else next((u for u in data["users"].values() if is_builtin(u)), None))
     if not user:
         print(t("cli.user_not_found", username=username), file=sys.stderr)
         return 4

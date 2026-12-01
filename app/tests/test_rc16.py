@@ -62,28 +62,32 @@ class Rc16Assets(unittest.TestCase):
 
 
 class Rc16Scope(unittest.TestCase):
-    def test_all_scope_review_writes_are_routed_to_each_actual_owner(self):
+    def test_all_scope_review_writes_require_each_actual_owner(self):
         with tempfile.TemporaryDirectory() as tmp:
             for params in backends(tmp):
                 with self.subTest(backend=params["type"]), instance(params) as inst:
                     admin = inst.admin()
                     uid, user, _ = library(inst, admin, "pippo", 3166)
-                    other, _, _ = library(inst, admin, "other", 3167)
-                    for owner in (uid, other):
+                    other, other_user, _ = library(inst, admin, "other", 3167)
+                    for owner, client in ((uid, user), (other, other_user)):
                         row = inst.core.db.query_one("SELECT id FROM review_items WHERE owner_id=? ORDER BY id LIMIT 1", (owner,))
                         result = admin.post("/api/review/" + str(row["id"]), {"action": "save", "fields": {"make": "Synthetic owner choice"}})
+                        self.assertEqual(result.status, 403, result.text)
+                        result = client.post("/api/review/" + str(row["id"]), {"action": "save", "fields": {"make": "Synthetic owner choice"}})
                         self.assertEqual(result.status, 200, result.text)
                     result = admin.post("/api/review/plan", {"scope": "all"})
-                    self.assertEqual(result.status, 202, result.text)
-                    plan_id = result.json()["job_id"]
-                    self.assertEqual(wait_job(inst.core, plan_id)["status"], "completed")
-                    items = inst.core.db.query("SELECT owner_id FROM plan_items WHERE plan_job_id=?", (plan_id,))
-                    self.assertEqual({row["owner_id"] for row in items}, {uid, other})
-                    confirmed = admin.post(f"/api/plans/{plan_id}/confirm", {"confirm": True})
-                    self.assertEqual(confirmed.status, 202, confirmed.text)
-                    self.assertEqual(len(confirmed.json()["job_ids"]), 2)
-                    for job_id in confirmed.json()["job_ids"]:
-                        done = wait_job(inst.core, job_id)
+                    self.assertEqual(result.status, 403, result.text)
+                    for owner, client in ((uid, user), (other, other_user)):
+                        planned = client.post("/api/review/plan", {})
+                        self.assertEqual(planned.status, 202, planned.text)
+                        plan_id = planned.json()["job_id"]
+                        self.assertEqual(wait_job(inst.core, plan_id)["status"], "completed")
+                        items = inst.core.db.query("SELECT owner_id FROM plan_items WHERE plan_job_id=?", (plan_id,))
+                        self.assertEqual({row["owner_id"] for row in items}, {owner})
+                        self.assertEqual(admin.post(f"/api/plans/{plan_id}/confirm", {"confirm": True}).status, 403)
+                        confirmed = client.post(f"/api/plans/{plan_id}/confirm", {"confirm": True})
+                        self.assertEqual(confirmed.status, 202, confirmed.text)
+                        done = wait_job(inst.core, confirmed.json()["job_id"])
                         self.assertEqual(done["status"], "completed", done["error"])
                     self.assertEqual(user.post("/api/review/plan", {"scope": "all"}).status, 403)
 

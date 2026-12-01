@@ -530,7 +530,7 @@ def apply_fill(ctx: JobContext, item: dict, et: ExifTool) -> str:
         return "file_changed"
     user = ctx.app.user(item["owner_id"])
     from . import access
-    if f["owner_id"] != item["owner_id"] or not access.file_in_scope(ctx.app.settings.data_dir.as_posix(), user, f):
+    if f["owner_id"] != item["owner_id"] or not access.can_change_file(ctx.app.settings.data_dir.as_posix(), user, f):
         return "outside_source"
     where, args = access.library_filter(ctx.app, item["owner_id"])
     if not db.scalar(f"SELECT id FROM files WHERE id=? AND {where}", (f["id"], *args)):
@@ -629,30 +629,32 @@ def review_plan(ctx: JobContext) -> dict:
             continue
         if not access.file_in_scope(ctx.app.settings.data_dir.as_posix(), user, it):
             continue
-        decision = json.loads(it["decision"] or "{}")
-        values = decision.get("fields") or {}
-        meta = json.loads(it["meta_read"] or "{}").get("fields", {})
-        fills = {}
-        for field, value in values.items():
-            if field not in WRITABLE or value in (None, ""):
-                continue
-            if (meta.get(field) or {}).get("present"):
-                continue                               # present in the file: never overwritten
-            canon = canonical_tags(field, it["media_kind"], it["ext"])
-            if not canon:
-                continue
-            cand = {"value": value, "semantic": "local", "offset": None}
-            if field in ("datetime_original", "create_date") and decision.get("offset"):
-                cand.update(semantic="tz", offset=decision["offset"])
-            vals = write_values(field, canon, cand, decision.get("offset"))
-            if vals:
-                fills[field] = {"tags": vals, "from": "review", "source": "review", "value": value}
+        fills = review_fills(it)
         if fills:
             seq += 1
             n += 1
             db.execute("INSERT INTO plan_items (plan_job_id, owner_id, kind, seq, file_id, src, payload, status) VALUES (?,?,?,?,?,?,?,?)",
                        (ctx.id, it["owner_id"], "meta_review", seq, it["file_id"], it["cur_path"], json.dumps({"fills": fills}), "planned"))
     return {"planned": n}
+
+
+def review_fills(item: dict) -> dict:
+    decision = json.loads(item["decision"] or "{}")
+    meta = json.loads(item["meta_read"] or "{}").get("fields", {})
+    fills = {}
+    for field, value in (decision.get("fields") or {}).items():
+        if field not in WRITABLE or value in (None, "") or (meta.get(field) or {}).get("present"):
+            continue
+        canon = canonical_tags(field, item["media_kind"], item["ext"])
+        if not canon:
+            continue
+        candidate = {"value": value, "semantic": "local", "offset": None}
+        if field in ("datetime_original", "create_date") and decision.get("offset"):
+            candidate.update(semantic="tz", offset=decision["offset"])
+        values = write_values(field, canon, candidate, decision.get("offset"))
+        if values:
+            fills[field] = {"tags": values, "from": "review", "source": "review", "value": value}
+    return fills
 
 
 def field_table(f: dict) -> list[dict]:

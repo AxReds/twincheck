@@ -400,7 +400,7 @@ class Roles(unittest.TestCase):
         self.assertEqual(admin.get("/api/fs/browse").status, 200)
         response = admin.post("/api/scan", {"path": "foreign"})
         self.assertEqual(response.status, 403, response.text)
-        self.assertEqual(response.json()["error"], "source_not_assigned")
+        self.assertEqual(response.json()["error"], "outside_source")
 
     def test_overlapping_sources_rejected(self):
         r = self.admin.post("/api/admin/users", {"username": "eve", "password": STRONG, "sources": [{"path": "alice/side"}]})
@@ -548,12 +548,12 @@ class ResetPassword(unittest.TestCase):
             body = c.get("/api/admin/audit").text + c.get("/api/logs?limit=1000").text
             self.assertNotIn(pw, body)
             self.assertEqual(c.get("/api/logs?event=PASSWORD_RESET_CLI").json()["items"], [])
-            # another user via --user, app stopped
+            # The console reset cannot target a non-built-in account.
             (inst.data / "u1").mkdir()
             make_user(c, "someone", [{"path": "u1"}])
             inst.stop()
             r = run_cli(["reset-admin-password", "--user", "someone", "--generate"], env)
-            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.returncode, 4, r.stderr)
             r = run_cli(["reset-admin-password", "--user", "ghost", "--generate"], env)
             self.assertEqual(r.returncode, 4)
             r = run_cli(["reset-admin-password"], env, stdin="x\nx\n")
@@ -680,15 +680,16 @@ class UserScopeIsolation(unittest.TestCase):
                 old["path"] = "userone/other"
                 old["dest"] = "userone/other"
             confirm = user.post(f"/api/plans/{plan_id}/confirm", {"confirm": True})
-            self.assertEqual(confirm.status, 202, confirm.text)
-            applied = wait_job(inst.core, confirm.json()["job_id"])
+            self.assertEqual(confirm.status, 403, confirm.text)
+            queued_before_assignment_change = inst.core.jobs.submit("dedupe_apply", uid, {"plan_job_id": plan_id})
+            applied = wait_job(inst.core, queued_before_assignment_change)
             self.assertEqual(applied["status"], "completed")
             self.assertTrue(os.path.exists(original) and os.path.exists(duplicate))
             skipped = inst.core.db.query_one("SELECT status, note FROM plan_items WHERE id=?", (item["id"],))
             self.assertEqual((skipped["status"], skipped["note"]), ("skipped", "outside_source"))
 
             admin_scope = admin.get("/api/duplicates?scope=global")
-            self.assertEqual(admin_scope.status, 200)
+            self.assertEqual(admin_scope.status, 400)
         finally:
             inst.cleanup()
 

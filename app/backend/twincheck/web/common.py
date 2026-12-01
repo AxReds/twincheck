@@ -66,6 +66,13 @@ def scoped_file(req: Request, row: dict | None) -> dict:
     return row
 
 
+def require_file_owner(req: Request, row: dict | None) -> dict:
+    row = own_row(req, row)
+    if not access.can_change_file(app().settings.data_dir.as_posix(), req.user, row):
+        fail(403, "library_owner_only")
+    return row
+
+
 def scoped_rows(req: Request, rows: list[dict]) -> list[dict]:
     data_dir = app().settings.data_dir.as_posix()
     return [row for row in rows if access.file_in_scope(data_dir, req.user, row)]
@@ -109,4 +116,4 @@ def path_error(exc: PathError):
 def user_public(u: dict) -> dict:
     return {"id": u["id"], "username": u["username"], "role": u["role"], "active": u.get("active", True),
             "groups": u.get("groups", []), "lang": u.get("lang"), "theme": u.get("theme", "auto"), "must_change_password": u.get("must_change_password", False),
-            "sources": u.get("sources", []), "created_at": u.get("created_at"), "fixed": u["username"] == "admin"}
+            "sources": u.get("sources", []), "created_at": u.get("created_at"), "fixed": access.is_builtin(u)}

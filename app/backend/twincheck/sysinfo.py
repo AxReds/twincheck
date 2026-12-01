@@ -81,6 +81,53 @@ def cpu_percent() -> float | None:
         return None
 
 
+def _memory_counter(value: str | None) -> int | None:
+    try:
+        number = int(value)
+        return number if number >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _container_memory() -> dict:
+    groups = {}
+    for line in (_read("/proc/self/cgroup") or "").splitlines():
+        parts = line.split(":", 2)
+        if len(parts) == 3:
+            for controller in parts[1].split(","):
+                groups[controller] = parts[2]
+    for version, root, controller, usage_file, limit_file in (
+        (2, "/sys/fs/cgroup", "", "memory.current", "memory.max"),
+        (1, "/sys/fs/cgroup/memory", "memory", "memory.usage_in_bytes", "memory.limit_in_bytes"),
+    ):
+        group = groups.get(controller, "").strip("/")
+        nested = os.path.join(root, group)
+        candidates = [nested, root] if group and ".." not in group.split("/") else [root]
+        for directory in candidates:
+            current = _memory_counter(_read(directory + "/" + usage_file))
+            if current is None:
+                continue
+            raw_limit = _read(directory + "/" + limit_file)
+            maximum = _memory_counter(raw_limit)
+            unlimited = raw_limit == "max" or (version == 1 and maximum is not None and maximum >= 1 << 60)
+            total = maximum if maximum and not unlimited else None
+            return {
+                "used": current, "total": total,
+                "percent": round(100 * current / total, 1) if total else None,
+                "limit_status": "unlimited" if unlimited else "limited" if total else "unavailable",
+                "source": "cgroup_v" + str(version), "stat_path": directory + "/memory.stat",
+            }
+    for line in (_read("/proc/self/status") or "").splitlines():
+        if line.startswith("VmRSS:"):
+            fields = line.split()
+            used = _memory_counter(fields[1]) if len(fields) > 1 else None
+            if used is not None:
+                return {"used": used * 1024, "total": None, "percent": None,
+                        "limit_status": "unavailable", "source": "process"}
+    return {"used": None, "total": None, "percent": None,
+            "limit_status": "unavailable", "source": "unavailable"}
+
+
 def memory() -> dict:
     total = used = None
     meminfo = _read("/proc/meminfo") or ""
@@ -97,37 +144,23 @@ def memory() -> dict:
         used = total - avail if total is not None and avail is not None else None
     host = {"total": total, "used": used,
             "percent": round(100 * used / total, 1) if total and used is not None else None}
-    limited = False
-    cg_max = _read("/sys/fs/cgroup/memory.max") or _read("/sys/fs/cgroup/memory/memory.limit_in_bytes")
-    cg_cur = _read("/sys/fs/cgroup/memory.current") or _read("/sys/fs/cgroup/memory/memory.usage_in_bytes")
-    if cg_max and cg_max != "max":
-        try:
-            lim = int(cg_max)
-            if total is None or lim < total:
-                total, limited = lim, True
-        except ValueError:
-            pass
-    if limited and cg_cur:
-        try:
-            cur = int(cg_cur)
-            stat = _read("/sys/fs/cgroup/memory.stat") or ""
-            inactive = 0
-            for line in stat.splitlines():
-                if line.startswith("inactive_file "):
-                    inactive = int(line.split()[1])
-            used = max(0, cur - inactive)
-        except ValueError:
-            pass
+    container = _container_memory()
+    limited = container["limit_status"] == "limited"
+    stat_path = container.pop("stat_path", None)
+    # Preserve the legacy working-set counters; the System UI uses container's
+    # raw cgroup usage, never the host counters or a host-derived limit.
+    if limited and (total is None or container["total"] < total):
+        total, used = container["total"], container["used"]
+        stat = _read(stat_path) if stat_path else None
+        for line in (stat or "").splitlines():
+            fields = line.split()
+            if len(fields) == 2 and fields[0] in ("inactive_file", "total_inactive_file"):
+                inactive = _memory_counter(fields[1])
+                if inactive is not None:
+                    used = max(0, container["used"] - inactive)
     pct = round(100.0 * used / total, 1) if total and used is not None else None
-    container_used = used
-    if cg_cur:
-        try:
-            container_used = int(cg_cur)
-        except ValueError:
-            container_used = None
     return {"total": total, "used": used, "percent": pct, "cgroup_limited": limited, "host": host,
-            "container": {"total": total, "used": container_used,
-                          "percent": round(100 * container_used / total, 1) if total and container_used is not None else None}}
+            "container": container}
 
 
 def process_cpu_percent() -> float | None:
@@ -237,6 +270,8 @@ def source_disks(settings, areas: list[dict], indexed_sizes: dict, display) -> l
             pass
         out.append({"source_id": a["id"], "label": a["label"], "library_label": a.get("library_label", a["label"]),
                     "source_path": display(a["path"]), "dest_path": display(a["dest"]),
+                    "source_path_container": os.path.normpath(a["path"]), "dest_path_container": os.path.normpath(a["dest"]),
+                    "same_as_source": os.path.normpath(a["path"]) == os.path.normpath(a["dest"]),
                     "source": src, "dest": dst, "same_volume": same,
                     "indexed_bytes": indexed_sizes.get((a.get("owner_id"), a["id"]), indexed_sizes.get(a["id"]))})
     return out
