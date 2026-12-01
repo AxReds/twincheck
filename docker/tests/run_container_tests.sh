@@ -189,6 +189,7 @@ for i in $(seq 1 60); do docker exec "${PROJECT}-mariadb" mariadb-admin -uroot -
 MIP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${PROJECT}-mariadb")"
 docker run --rm --user "$CUID:$CGID" --read-only --tmpfs /tmp:rw,size=1g --cap-drop ALL --security-opt no-new-privileges:true \
   -v "$ROOT/app/tests:/opt/twincheck/app/tests:ro" -v "$ROOT/app/tools:/opt/twincheck/app/tools:ro" \
+  -v "$ROOT/docker:/opt/twincheck/docker:ro" -v "$ROOT/.env.example:/opt/twincheck/.env.example:ro" \
   -e TWINCHECK_TEST_MARIADB_HOST="$MIP" -e TWINCHECK_TEST_MARIADB_PASSWORD=test-only-password -e TWINCHECK_BIG_ROWS="${TWINCHECK_BIG_ROWS:-1000000}" \
   --entrypoint python3 "$IMG" -B -m unittest discover -s /opt/twincheck/app/tests -v > "$WORK/unittest.log" 2>&1 \
   && ok "unit/integration tests in the container (SQLite + MariaDB, real ExifTool/ffmpeg)" || { ko "unit/integration tests in the container"; tail -40 "$WORK/unittest.log"; }

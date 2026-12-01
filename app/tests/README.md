@@ -38,6 +38,9 @@ MariaDB for tests: `docker compose -f docker/docker-compose.test.yml up -d`, the
 `TWINCHECK_TEST_MARIADB_HOST=127.0.0.1 TWINCHECK_TEST_MARIADB_PORT=33306 TWINCHECK_TEST_MARIADB_PASSWORD=test-only-password python3 -B -m unittest discover -s app/tests`.
 
 Container-level tests (permissions, network, kill/resume): `bash docker/tests/run_container_tests.sh`.
+The container unit gate mounts tests, tools and deployment fixtures read-only;
+application code still comes from the built image. Deployment assertions do not
+require Git or add files/dependencies to the production image.
 
 ## Frontend regressions
 
