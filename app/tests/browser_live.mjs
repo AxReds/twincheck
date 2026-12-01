@@ -53,7 +53,8 @@ export async function runRc15Regressions(page, role = 'admin') {
   await panel.locator('select').nth(1).selectOption('auto');
   assert(await panel.isHidden() && await btn.evaluate((node) => node === document.activeElement), 'Theme selection failed to close menu');
 
-  const data = await page.evaluate(async () => (await fetch('/api/dashboard')).json());
+  const scope = role === 'admin' ? await page.locator('.library-scope').inputValue() : 'user';
+  const data = await page.evaluate(async (scope) => (await fetch('/api/dashboard?scope=' + scope)).json(), scope);
   assert(await page.locator('.dashboard-kpi.amber .kpi-number').innerText() === new Intl.NumberFormat('en').format(data.metadata.pending),
     'Metadata pending count disagrees with API');
   const details = page.locator('.library-details');
@@ -68,7 +69,8 @@ export async function runRc15Regressions(page, role = 'admin') {
   const injected = { ...data, years: [{ year: '2026', media_kind: 'image', n: 1000000 }],
     types: [{ type: 'Other', n: 1000000 }, { type: 'JPG', n: 0 }] };
   const route = async (route) => route.fulfill({ json: injected });
-  await page.route('**/api/dashboard', route);
+  const dashboardRequests = /\/api\/dashboard(?:\?.*)?$/;
+  await page.route(dashboardRequests, route);
   try {
     for (const years of [1, 40]) {
       injected.years = Array.from({ length: years }, (_, n) => ({ year: String(1980 + n), media_kind: 'image', n: n ? 1 : 1000000 }));
@@ -87,7 +89,7 @@ export async function runRc15Regressions(page, role = 'admin') {
         (await page.locator('.dashboard-donut + ul').innerText()).includes('100'), 'Single-type full ring/100% missing');
       if (years > 15) assert(await page.locator('.chart-scroll').evaluate((node) => node.scrollWidth > node.clientWidth), 'Many years not scrollable');
     }
-  } finally { await page.unroute('**/api/dashboard', route); }
+  } finally { await page.unroute(dashboardRequests, route); }
 
   for (const code of ['en', 'it', 'es', 'fr', 'de', 'pt-BR', 'zh-Hans', 'ja', 'ru', 'ar']) {
     await page.evaluate(async (code) => {
@@ -115,7 +117,10 @@ export async function runRc15Regressions(page, role = 'admin') {
   const cards = await page.locator('.dashboard-card').evaluateAll((nodes) => nodes.map((node) => ({
     title: node.querySelector('h2').textContent, scope: Boolean(node.querySelector('.dashboard-scope')),
   })));
-  assert(cards.every((card) => card.scope === (role === 'admin' && !['Users', 'System'].includes(card.title))), 'Card scope labels wrong');
+  assert(cards.every((card) => card.scope === (role === 'admin' && scope === 'all' && !['Users', 'System'].includes(card.title))), 'Card scope labels disagree with shared Scope');
+  assert(await page.locator('.library-scope').count() === (role === 'admin' ? 1 : 0), 'Home must have one admin Scope control and no base-user Scope control');
+  if (role === 'admin') assert(await page.locator('.library-scope option').evaluateAll((nodes) =>
+    nodes.map((node) => node.value).join(',') === 'user,all'), 'Shared Scope contains unsupported values');
   assert(role === 'admin' || cards.every((card) => !['Users', 'System'].includes(card.title)), 'Private dashboard leaked instance cards');
   return { role, nativeMenu: true, unchangedLayout: true, yearScaling: true, singleTypeRing: true, reviewedLocales: 10 };
 }
@@ -132,17 +137,28 @@ export async function runLiveRegressions(page) {
   try {
     await page.goto(base + '/#/plans/' + preview.preview.id);
     await page.locator('main .table-wrap').waitFor();
-    await page.locator('main .table-wrap').evaluate((node) => { node.scrollTop = 200; });
-    const scroll = await page.locator('main .table-wrap').evaluate((node) => node.scrollTop);
-    assert(scroll > 0, 'Synthetic preview must contain enough rows to scroll');
+    const table = page.locator('main .table-wrap');
+    const originalTable = await table.elementHandle();
     const filter = page.locator('main select');
+    const originalFilter = await filter.elementHandle();
+    await page.evaluate(() => {
+      const filters = document.querySelector('main .filters').getBoundingClientRect();
+      const header = document.querySelector('.mainnav').getBoundingClientRect();
+      window.scrollTo(0, Math.min(200, Math.max(1, filters.top - header.bottom - 10)));
+    });
     await filter.click();
+    const scroll = await page.evaluate(() => window.scrollY);
+    assert(scroll > 0, 'Synthetic preview must contain enough rows for page scrolling while its filter stays visible');
+    assert(await table.evaluate((node) => node.scrollHeight === node.clientHeight && node.scrollTop === 0),
+      'Paginated preview must not introduce an inner vertical scrollbar');
     assert(await filter.evaluate((node) => node.matches(':open')), 'Native preview select did not open');
     const before = refreshes;
     await page.waitForTimeout(8300);
     assert(refreshes >= before + 2, 'At least two real preview refreshes are required');
     assert(await filter.evaluate((node) => node.matches(':open')), 'Polling closed the native select');
-    assert(await page.locator('main .table-wrap').evaluate((node) => node.scrollTop) === scroll, 'Polling reset table scroll');
+    assert(await page.evaluate(() => window.scrollY) === scroll, 'Polling reset page scroll');
+    assert(await table.evaluate((node, original) => node === original, originalTable), 'Polling replaced the preview table');
+    assert(await filter.evaluate((node, original) => node === original, originalFilter), 'Polling replaced the preview filter');
     await page.keyboard.press('Escape');
   } finally { page.off('response', response); }
 
@@ -188,10 +204,10 @@ export async function runRc14Regressions(page) {
   const finished = (req) => pending.delete(req);
   page.on('request', request); page.on('requestfinished', finished); page.on('requestfailed', finished);
   try {
-    await page.goto(base + '/#/home');
+    await page.goto(base + '/#/home?scope=all');
     await page.locator('.dashboard-kpi').first().waitFor();
     assert(await page.locator('.dashboard-kpi').count() === 4, 'Home KPIs missing');
-    const data = await page.evaluate(async () => (await fetch('/api/dashboard')).json());
+    const data = await page.evaluate(async () => (await fetch('/api/dashboard?scope=all')).json());
     const dup = await page.evaluate(async () => (await fetch('/api/duplicates?scope=all')).json());
     assert(data.duplicates.groups === dup.total && data.duplicates.recoverable === dup.recoverable, 'Home and Duplicates disagree');
     await page.locator('.dashboard-kpi.red a').click();
@@ -217,8 +233,10 @@ export async function runRc14Regressions(page) {
     await page.locator('.reset-wizard select').waitFor();
     assert(await page.locator('.reset-wizard input[type="checkbox"]:checked').count() === 0, 'reset options start ON');
     await page.locator('.reset-wizard select').selectOption({ label: 'pippo' });
-    await page.getByRole('button', { name: 'Preview reset', exact: true }).click();
-    await page.locator('.reset-wizard tbody').waitFor();
+    await page.getByRole('button', { name: 'Preview Reset', exact: true }).click();
+    await page.locator('.reset-wizard > .table-wrap tbody').waitFor();
+    assert(await page.locator('.reset-wizard > .table-wrap thead th').allTextContents().then((labels) =>
+      labels.join('|') === 'Category|Will Be Deleted|Kept'), 'reset preview must distinguish deleted and kept records');
     assert(await page.locator('.reset-wizard a').getAttribute('href') === '#/admin/transfer', 'reset export link missing');
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     const run = page.locator('.reset-wizard .danger');
@@ -264,6 +282,11 @@ export async function runRc13Regressions(page) {
     await page.locator('.combo-option').filter({ hasText: value }).first().click();
   };
   try {
+    await page.evaluate(async () => {
+      const { get, post } = await import('/static/js/api.js');
+      const { groups } = await get('/api/admin/users');
+      if (!groups.length) await post('/api/admin/groups', { name: 'Native Regression Group' });
+    });
     await go('#/jobs');
     await page.keyboard.press('Tab');
     assert(await page.evaluate(() => document.activeElement.matches('a, button, input, select') &&
@@ -276,7 +299,7 @@ export async function runRc13Regressions(page) {
     assert(await page.locator('main').evaluate((node) => getComputedStyle(node).outlineStyle === 'none'), 'main has a navigation ring');
     const immediate = [
       ['#/jobs', '/api/jobs', 'status', 'completed', 'open'],
-      ['#/duplicates', '/api/duplicates', 'scope', 'global', 'user'],
+      ['#/duplicates?scope=user', '/api/duplicates', 'scope', 'all', 'all'],
       ['#/metadata', '/api/review', 'status', 'decided', 'pending'],
     ];
     for (const [route, endpoint, key, value, reset] of immediate) {
@@ -286,9 +309,20 @@ export async function runRc13Regressions(page) {
       await page.reload();
       await page.locator('.filters select').first().waitFor();
       assert(await page.locator('.filters select').first().inputValue() === value, 'F5 lost immediate filter on ' + route);
-      await page.locator('.mainnav a[href="' + route + '"]').click();
-      await page.waitForFunction((value) => document.querySelector('main .filters select')?.value === value, reset);
+      if (key === 'scope') {
+        assert(await page.locator('.library-scope option').evaluateAll((nodes) =>
+          nodes.map((node) => node.value).join(',') === 'user,all'), 'Duplicates exposes obsolete Global scope');
+        const search = page.locator('.filters input[type="search"]');
+        await search.fill('synthetic');
+        await waitQuery(endpoint, 'search', 'synthetic', () => search.press('Enter'));
+      }
       await page.locator('.filters button').filter({ hasText: /Clear/ }).first().click();
+      await page.waitForFunction(({ value, key }) => document.querySelector('main .filters select')?.value === value &&
+        (key !== 'scope' || document.querySelector('.filters input[type="search"]')?.value === ''), { value: reset, key });
+      if (key !== 'scope') await waitQuery(endpoint, key, value, () => page.locator('.filters select').first().selectOption(value));
+      await page.locator('.mainnav a[href="' + route.split('?')[0] + '"]').click();
+      await page.waitForFunction((value) => document.querySelector('main .filters select')?.value === value, reset);
+      assert(await page.locator('.filters button').filter({ hasText: /Clear/ }).first().isHidden(), 'Top-menu entry did not reset filters or treats shared Scope as a filter');
     }
 
     await go('#/logs?job_id=1');
@@ -326,8 +360,12 @@ export async function runRc13Regressions(page) {
     for (const route of ['#/admin/users', '#/admin/groups']) {
       await go(route);
       const search = page.locator('.filters input[type="search"]');
+      const endpoint = '/api/admin/users';
+      const before = calls.filter((url) => url.pathname === endpoint).length;
       await search.fill('missing-name');
-      assert(await page.locator('.filter-apply').evaluate((node) => node.classList.contains('pending')), 'admin Apply is not pending');
+      await page.waitForTimeout(100);
+      assert(await page.locator('.filter-apply').count() === 0 && calls.filter((url) => url.pathname === endpoint).length === before,
+        'admin search queries before Enter or exposes obsolete Apply');
       await page.locator('.filters select').last().selectOption('1');
       await page.waitForFunction(() => location.hash.includes('active=1'));
       assert(!new URL(page.url()).hash.includes('search='), 'state applies pending admin text');
@@ -338,7 +376,7 @@ export async function runRc13Regressions(page) {
       await search.waitFor();
       assert(await search.inputValue() === 'missing-name', 'F5 loses admin text');
       await search.fill('');
-      await page.locator('.filter-apply').click();
+      await search.press('Enter');
       await page.waitForFunction(() => !location.hash.includes('search='));
       await page.locator('.filters button').filter({ hasText: /Clear/ }).first().click();
       await page.waitForFunction(() => !location.hash.includes('?'));
@@ -347,14 +385,20 @@ export async function runRc13Regressions(page) {
     await page.goto(base + '/#/admin/settings');
     await page.locator('.exclusions-list').waitFor();
     assert(await page.locator('.exclusions-list .badge').count() === 7, 'built-in patterns are not labelled');
-    await page.locator('.exclusions-list button').filter({ hasText: /^Add pattern$/ }).click();
-    await page.locator('.modal').waitFor();
-    await page.getByLabel('Pattern', { exact: true }).fill('*');
-    await page.locator('.modal button').filter({ hasText: /^Save$/ }).click();
+    const addPattern = page.locator('.settings-rc17-exclusion-add input').first();
+    await addPattern.fill('*');
+    await page.locator('.settings-rc17-exclusion-add button').click();
     await page.getByText('This pattern would exclude every name. Use a more specific pattern.', { exact: true }).first().waitFor();
-    assert(await page.locator('.modal').count() === 1, 'invalid pattern closed dialog');
-    await page.getByLabel('Pattern', { exact: true }).fill('Backup');
-    await page.getByLabel('Test a name', { exact: true }).fill('Backup');
+    assert(await addPattern.getAttribute('aria-invalid') === 'true' && await page.locator('.exclusions-list tbody tr').count() === 7 &&
+      await page.locator('.modal').count() === 0, 'invalid pattern was accepted or its inline error opened a dialog');
+    await addPattern.fill('Backup');
+    await addPattern.press('Enter');
+    const backup = page.locator('.exclusions-list tbody tr').filter({ hasText: 'Backup' });
+    await backup.waitFor();
+    await backup.getByRole('button', { name: 'Edit Backup', exact: true }).click();
+    await page.locator('.exclusion-dialog').waitFor();
+    assert(await page.locator('.exclusion-dialog').getByLabel('Pattern', { exact: true }).inputValue() === 'Backup', 'Edit did not preserve the newly added pattern');
+    await page.locator('.exclusion-dialog').getByLabel('Test a name', { exact: true }).fill('Backup');
     await page.locator('.exclusion-dialog [role="status"]').filter({ hasText: 'Excluded by: Backup' }).waitFor();
     await page.locator('.modal button').filter({ hasText: /^Save$/ }).click();
     await page.locator('.modal').waitFor({ state: 'hidden' });

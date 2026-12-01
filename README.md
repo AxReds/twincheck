@@ -44,7 +44,25 @@ See the [TwinCheck roadmap](docs/ROADMAP.md) for planned improvements.
 [Vote on roadmap issues](https://github.com/AxReds/twincheck/issues?q=is:open+label:roadmap+sort:reactions-+1-desc)
 with a 👍, or propose new ideas in [Discussions](https://github.com/AxReds/twincheck/discussions/categories/ideas).
 
-## Database controls and current-library scope (rc.16)
+## Ownership, Scope and Recovery (rc.17)
+
+The built-in account is created as **admin** at first start. Its username is
+read-only, reserved case-insensitively, and cannot be renamed, removed or
+deactivated. Existing installations keep their account names. The console
+password-reset command always targets the built-in account; reset other users'
+passwords from Settings → Users.
+
+Administrators supervise every library and can export **All Libraries**, but
+only the owner can analyze, review, write metadata or move files in an assigned
+source. Administrative access does not grant file-changing rights over another
+user's library. Source and destination assignments cannot overlap across users,
+including administrators. Ownership transfer is not part of 1.0.1.
+
+Home, Duplicates, Metadata, Organize and History & Undo share one **Scope**
+selection: **My Sources** (initial default) or **All Libraries**. It is remembered
+per account across pages and browser sessions. Base users never see this control.
+The step bar always describes the signed-in account's own workflow, independently
+of Scope. The unfinished cross-user global analysis is unavailable.
 
 Settings → Database has **Current Database**, **Switch Database**, and **Maintenance**.
 Current Database checks reachability, response time, a rolled-back write, integrity,
@@ -73,14 +91,22 @@ Compose first if the host folder moved.
 
 Home, Duplicates, Metadata and History use current assigned folders, not old owner
 IDs alone. Destinations and reserved duplicate folders are not analysis sources.
-Metadata, Organize and History share the All libraries/My sources scope controls;
-Metadata remembers the last scope, and Home opens the all-library view for admins.
+Historical manifest rows outside those folders remain available to administrators
+in **Outside current source folders**, including previewed, confirmed move undo.
+The list and manifest CSV follow the selected Scope. CSV includes the owner in
+`user`; administrative CSV additionally has `original_path_container` and
+`new_path_container`. Current Database and maintenance previews explicitly
+partition the whole index into current-source and outside-source rows, including
+moved and missing records, rather than silently dropping their history.
 Flagged means existing date decisions needing explicit re-check, a subset of To review.
 The displayed review date is the chosen organizing date, not a claim about original
 EXIF reliability. Missing metadata analysis is shown separately.
 
-The administrative System section shows CPU load and process CPU, host/container
-memory, data/state storage, uptime, database and version/health cards. It uses local
+The administrative System section shows CPU load and process CPU, separate host
+and actual cgroup memory usage/limit (including **no limit**), data/state storage,
+uptime, database and version/health cards. Shared disks have one storage bar.
+Optional `HOST_LABEL` has no configured default: unset, Host uses the container
+hostname; set it explicitly to display a friendly host name. It uses local
 proc/cgroup metrics and statvfs, refreshes with visible-only dashboard polling, and
 does not expose hardware metrics to base users. Storage warns at 85% and 95% used.
 
@@ -148,7 +174,7 @@ On a server with **Portainer** you do not need the source code: use the publishe
    analysis buttons are intentionally absent from the review pages; compatibility APIs remain for
    automation and older clients.
 5. **Check: Duplicates and Metadata** - these are review-and-action pages. They show only the latest
-   accessible library analysis, with one status notice and *History in Jobs*.
+   accessible library analysis, with one status notice.
    *Update analysis* leads back to Analyze; a stale notice explains file changes or an incomplete
    analysis, never a database-only review edit. Review duplicate
    results, including EXIF and file-system dates (change the
@@ -176,9 +202,12 @@ On a server with **Portainer** you do not need the source code: use the publishe
    **Postpone** leaves the item To review with a grey timestamped note, emits `REVIEW_SKIPPED`
    and is not organized. A shared status keeps badges, filters, counts and Organize consistent
    across re-analysis and old item links; saved/kept/re-check choices are never silently changed.
-   **Save**, **Accept** and **Keep stored date** stay on the item and display the result;
-   the corresponding **and next** controls advance explicitly. The Decided list explains each
-   decision. Save controls stay visible while scrolling; previews and review items have back links.
+   **Save and Next** saves the decision and opens the next item; **Postpone**
+   leaves it for later. The actions menu contains **Save** (stay on this item)
+   and **Leave as It Is and Next**. Each action explains its effect in a tooltip.
+   The organizing-date proposal and **Use Proposal** are next to the chosen date.
+   The Decided list explains each decision. Detail headers use a secondary list
+   button (or Escape), retaining URL filters, page, row count and scroll position.
 8. **Organize** - preview the `Year/Month/Day` structure, confirm the move. Dates use the configured
    library timezone. Ambiguous historical decisions stay unchanged in the needs re-check queue:
    accept the converted proposal, keep the stored date or choose another. Organize skips them until
@@ -190,12 +219,13 @@ On a server with **Portainer** you do not need the source code: use the publishe
 11. **Export and migration** - *Settings → Export & Migration* (admin): encrypted archive,
     import into an empty database, or direct migration; preview, checkpoints, final verification,
     then optionally switch to the new database.
-12. **Admin password reset** - `docker compose exec app reset-admin-password` (or `--generate`,
-    `--user <name>`). Works with the app running; all sessions of that user are closed.
+12. **Admin password reset** - `docker compose exec app reset-admin-password` (or `--generate`).
+    Works with the app running; all sessions of the built-in account are closed.
 
 All displayed dates use **yyyy-mm-dd hh:mm:ss**, independent of browser language. Operational
 instants are browser-local, with offset/timezone on hover; timezone-free capture dates stay
-unchanged. Tables scroll inside bounded containers with sticky headers in both themes.
+unchanged. Paginated library lists use page scrolling with sticky headers, not
+an additional inner table scrollbar, in both themes.
 Analyze shows the last three analysis jobs and links to their full history. Phase-completion
 logs distinguish newly hashed/extracted values from reused values and unreadable files.
 

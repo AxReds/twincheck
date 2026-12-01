@@ -41,6 +41,42 @@ Container-level tests (permissions, network, kill/resume): `bash docker/tests/ru
 
 ## Frontend regressions
 
+rc.17 preserves the existing scenarios and adds supervisor/owner rejection for
+every tool-writing endpoint, every base-user administrative API denial,
+cross-role source overlap, built-in identity, serialized file writers, complete
+file/group partitions, outside-source manifest/CSV/undo/verification and exact
+writable-field counts. Fixtures are synthetic; no owner's library is opened.
+The 168-row population regression proves `168 = 59 + 109`, where the 109 outside
+rows include 39 moved files previously omitted from orphan counts.
+
+Run the retained fixture/restart gate, native scope/route/logout acceptance,
+and retained live gates:
+
+```sh
+PYTHONPATH=app/tests python -B -m browser_rc16
+PYTHONPATH=app/tests python -B -m browser_rc17
+PYTHONPATH=app/tests python -B -c 'from browser_rc16 import legacy_gate; legacy_gate()'
+```
+
+The fixture includes the database/picker/maintenance scenarios from
+`frontend_rc17_database.mjs`. The independent Home, settings and library matrices
+also have executable Node entrypoints:
+
+```sh
+export PLAYWRIGHT_ENTRY="$(python -B -c 'from pathlib import Path; import playwright; print(Path(playwright.__file__).parent / "driver/package/index.mjs")')"
+TMPDIR=/tmp node app/tests/frontend_rc17_home.mjs
+TWINCHECK_BROWSER_RUNTIME=/tmp TMPDIR=/tmp node app/tests/frontend_rc17_settings.mjs
+TMPDIR=/tmp node app/tests/frontend_rc17_library.mjs
+```
+
+Keep the production CSP intact: native checks must not add `unsafe-eval`, inline
+script permissions or a bypass. Route attacks return Home without rendering URL
+text; base administrative routes show Not allowed. Logout is tested in both
+themes with one direct login navigation, no document reload and immediate
+Username focus. Shared Scope, private workflow steps, contextual detail/Back,
+URL-restored filters/pagination/scroll, read-only foreign reviews, unclipped menus
+and number/unit nonbreaking behavior are checked at the documented widths/themes.
+
 rc.16 retains the existing scenarios and adds scope/disabled-action, canonical
 Flagged, picker/test invalidation, camera/chart, normal-user row and System threshold
 checks. The real-server gate warms the asset cache, restarts the synthetic instance

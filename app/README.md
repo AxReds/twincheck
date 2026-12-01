@@ -56,6 +56,47 @@ Base-user pipeline results and all stored historical results are filtered throug
 assigned source/destination paths, not only `owner_id`. The same check is applied while reading
 duplicates, metadata, reviews, plans, logs, exports, previews, report data and cache entries.
 
+## Supervisor Ownership and Scope (rc.17)
+
+First setup creates the built-in `admin` account with a locked username; that
+case-insensitive name is reserved for it. Existing built-in names are preserved.
+The account cannot be renamed, deleted or deactivated. The console reset resolves
+the built-in identity, including legacy names; an explicit `--user` can identify
+only that account. Other password resets belong in the Users UI.
+
+Administrative read/export visibility is separate from file-changing authority.
+Analyze, preview, confirmation, keeper changes, review decisions, reopen and job
+controls cannot change another owner's files (HTTP 403). Background execution
+revalidates assignments too. Sources/destinations cannot overlap between any
+roles. Same-owner file writers are serialized with a visible waiting reason.
+
+The shared per-account Scope is My Sources by default or All Libraries for
+administrators; base users never get the control or all-library APIs. It persists
+across the five library pages and browser sessions. Workflow steps remain private
+and ignore Scope. The incomplete global-analysis API is unavailable.
+
+Current Database and reset/orphan previews report whole-index, inside-source and
+outside-source partitions for files and duplicate groups. The identity
+`total = inside_sources + outside_sources` includes moved and missing index rows.
+An unreadable count from a past analysis is distinct from the current indexed
+population; the metadata information text explains both.
+
+History keeps administrative access to journaled operations outside assignments,
+even after index cleanup. Only the built-in admin may preview and confirm undo of
+those outside-source moves. Per-operation undo rejects later dependent operations
+and rechecks expected content/metadata before restoration. Normal users remain
+restricted to their current assigned paths.
+
+Manifest CSV follows the same Scope and population as History. Its columns are
+`id, job_id, file_id, action, original_path, new_path, sha256_before, sha256_after,
+metadata_before, metadata_after, created_at, undone_at, user`; administrators also
+receive `original_path_container, new_path_container`. The standard paths remain
+library-relative; the additional columns contain full container paths.
+
+No schema migration is added: version 6 remains current. Optional `HOST_LABEL`
+defaults to an empty setting, and the UI falls back to the container hostname.
+No application Internet access, runtime dependency or container privilege is added.
+
 ## Times and CSV
 
 The admin-only **Library timezone** setting in Settings → General is stored in the

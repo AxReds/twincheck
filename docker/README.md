@@ -65,7 +65,7 @@ application inside the container.
 | `DATA_PATH` | Host folder mounted on `/data` (photo libraries, read/write). Relative paths are relative to `docker/`. | `../library` | no | `/volume1/photo` | Compose |
 | `STATE_PATH` | Host folder mounted on `/state`. | `../state` | no | `/volume1/docker/twincheck` | Compose |
 | `TMP_SIZE` | Size of the `/tmp` tmpfs (ExifTool and ffmpeg temporary files). | `512m` | no | `2g` | Compose |
-| `CONTAINER_NAME` | Container name (also the default host label). | `twincheck` | no | `twincheck` | Compose |
+| `CONTAINER_NAME` | Docker container name; independent of the optional dashboard host label. | `twincheck` | no | `twincheck` | Compose |
 | `JOB_WORKERS` | Background jobs running at the same time. | `2` | no | `4` | App |
 | `MAX_REQUEST_KB` | Maximum size of a normal API request body (KiB). | `1024` | no | `2048` | App |
 | `MAX_UPLOAD_MB` | Maximum size of a migration archive uploaded from the browser (MiB). Larger archives: copy them into `/state/imports`. | `102400` | no | `20480` | App |
@@ -130,6 +130,35 @@ Locate SQLite File / Edit MariaDB Connection require the vault's same Database I
 while Switch Database is reserved for a different target. Neither copies data.
 The picker sees only container paths under `/data` or `/state`; fix host volume
 mappings in Portainer/Compose before browsing a moved state directory.
+
+### Candidate rc.17 Ownership and Scope
+
+Publish/deploy only `1.0.1-rc.17` and `rc`; stable image tags are unchanged.
+Schema remains 6, with **no migration** from rc.16.
+
+First setup creates the built-in `admin` account. Its username is reserved and
+locked; the account cannot be removed or deactivated. Existing installations
+keep their account names. The console reset always resolves this built-in
+identity; reset other users' passwords in Settings → Users.
+
+Admin can see/export All Libraries but can analyze or change files only in its
+own assigned sources. Assignments cannot overlap across roles. My Sources is the
+initial shared Scope, remembered per account across Home, Duplicates, Metadata,
+Organize and History & Undo. Base users have no Scope control. The step bar stays
+private. Incomplete global analysis and library takeover are not available.
+
+Historical moves outside assigned folders remain in History and its scoped CSV;
+the built-in admin can preview and confirm their undo. CSV adds `user` (owner) and,
+for administrators, `original_path_container` and `new_path_container`. Database
+and maintenance counts declare current sources, outside sources and whole index,
+including moved/missing records.
+
+`HOST_LABEL` is optional and has no configured default. When unset, Host displays
+the container hostname, not `CONTAINER_NAME` or an invented host label.
+`.env.example` contains only a commented fictitious example. Set it explicitly
+in the deployment environment if a friendly physical-host label is wanted.
+Container memory comes from the process cgroup; an unlimited cgroup displays its
+actual usage and “no limit”. Shared `/data` and `/state` disks have one storage bar.
 
 Test recovery only on an isolated copy: stop and back up state/database, preserve the
 key separately, use copied or read-only library mounts and a different published port.
@@ -234,7 +263,7 @@ Changes affect the next analysis only; internal `.twincheck-*` exclusions remain
 ```sh
 docker compose exec app reset-admin-password                 # asks the new password twice (hidden input)
 docker compose exec app reset-admin-password --generate      # random password, shown once, must be changed at login
-docker compose exec app reset-admin-password --user alice    # another account
+docker compose exec app reset-admin-password --user admin    # optional built-in identity only
 ```
 
 It uses the key already in the container, takes the same lock as the running application (which
