@@ -144,6 +144,7 @@ def index_dir(ctx: JobContext, source_id: str, files: list, scan_job: int, count
 
 @register("scan", auto_resume=True)
 def scan_job(ctx: JobContext) -> dict:
+    validate_job_sources(ctx)
     roots: list[str] = ctx.params["roots"]
     source_id: str = ctx.params["source_id"]
     partial = ctx.params.get("partial_scan", False)
@@ -342,6 +343,15 @@ class PipelineContext:
         return self.parent.log(event, level=level, **params)
 
 
+def validate_job_sources(ctx: JobContext) -> None:
+    from . import access
+    user = ctx.app.user(ctx.owner_id)
+    if not user:
+        raise PathError("source_not_assigned")
+    for root in ctx.params["roots"]:
+        access.source_for_path(ctx.app.settings.data_dir.as_posix(), user, root, ctx.params.get("source_id"))
+
+
 @register("analyze_library", auto_resume=True)
 def analyze_library(ctx: JobContext) -> dict:
     """Read-only scan/hash/date/dedupe/metadata chain with resumable stages."""
@@ -349,6 +359,7 @@ def analyze_library(ctx: JobContext) -> dict:
     from .dedupe import dedupe_analyze
     from .metadata import ensure_capture_dates, metadata_analyze
 
+    validate_job_sources(ctx)
     results = dict(ctx.checkpoint.get("results") or {})
     stages = dict(ctx.checkpoint.get("stages") or {})
     completed = set(ctx.checkpoint.get("completed") or [])

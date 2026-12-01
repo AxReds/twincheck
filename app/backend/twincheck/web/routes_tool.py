@@ -322,6 +322,9 @@ def job_action(req: Request):
     elif action == "cancel":
         core.jobs.cancel(j["id"])
     elif action == "resume":
+        if j["kind"] in {"scan", "analyze_library", "dedupe_analyze", "metadata_analyze",
+                          "dedupe_plan", "organize_plan", "review_plan"} and not _can_write_job(req, j):
+            fail(403, "library_owner_only")
         if core.maintenance:
             fail(503, "maintenance")
         if j["kind"] in ("export", "import", "migrate"):

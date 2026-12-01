@@ -17,6 +17,22 @@ from twincheck.services import access
 
 
 class Rc17Ownership(unittest.TestCase):
+    def test_removed_assignments_cannot_be_analyzed_by_queued_or_resumed_jobs(self):
+        inst = Instance().start()
+        self.addCleanup(inst.cleanup)
+        inst.setup()
+        uid, user, sid = library(inst, inst.admin(), "pippo", 3323)
+        inst.core.jobs.pause_all()
+        params = {"source_id": sid, "roots": [str(inst.data / "pippo")],
+                  "root": str(inst.data / "pippo"), "dest": str(inst.data / "pippo")}
+        queued = inst.core.jobs.submit("analyze_library", uid, params, force=True)
+        with inst.core.vault.transaction() as data:
+            data["users"][uid]["sources"] = []
+        inst.core.jobs.unblock()
+        self.assertEqual(wait_job(inst.core, queued)["status"], "failed")
+        self.assertEqual(user.post(f"/api/jobs/{queued}/resume").status, 403)
+        self.assertEqual(inst.core.db.scalar("SELECT COUNT(*) FROM files WHERE owner_id=?", (uid,)), 2)
+
     def test_supervisor_reads_exports_but_all_write_endpoints_require_owner(self):
         with tempfile.TemporaryDirectory() as tmp:
             for params in backends(tmp):
@@ -108,7 +124,7 @@ class Rc17Ownership(unittest.TestCase):
                 raise AssertionError("Synthetic writer was not released")
             return {}
 
-        inst = Instance().start()
+        inst = Instance(env={"JOB_WORKERS": "1"}).start()
         self.addCleanup(inst.cleanup)
         self.addCleanup(release.set)
         inst.setup()

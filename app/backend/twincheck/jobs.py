@@ -261,8 +261,6 @@ class JobManager:
         db = self.app.db
         with self._lock:
             free = self.workers - len(self.running)
-            if free <= 0:
-                return
             busy_writers = set()
             for jid, t in self.running.items():
                 spec = REGISTRY.get(getattr(t, "job_kind", ""))
@@ -270,8 +268,6 @@ class JobManager:
                     busy_writers.add(getattr(t, "owner_id", None))
             rows = db.query("SELECT * FROM jobs WHERE status='queued' ORDER BY id LIMIT 50")
             for row in rows:
-                if free <= 0:
-                    break
                 spec = REGISTRY.get(row["kind"])
                 if spec is None:
                     continue
@@ -280,7 +276,10 @@ class JobManager:
                                ("secret_required", utcnow(), row["id"]))
                     continue
                 if spec.writes_files and row["owner_id"] in busy_writers:
-                    db.execute("UPDATE jobs SET message=? WHERE id=?", ("waiting_for_job", row["id"]))
+                    if row["message"] != "waiting_for_job":
+                        db.execute("UPDATE jobs SET message=? WHERE id=?", ("waiting_for_job", row["id"]))
+                    continue
+                if free <= 0:
                     continue
                 db.execute("UPDATE jobs SET status='running', message=NULL, started_at=COALESCE(started_at, ?), updated_at=? WHERE id=?",
                            (utcnow(), utcnow(), row["id"]))
