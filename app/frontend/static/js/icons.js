@@ -20,6 +20,7 @@ const shapes = {
   'key-round': ['M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z', ['circle', { cx: 16.5, cy: 7.5, r: .5, fill: 'currentColor' }]],
   'log-out': ['m16 17 5-5-5-5', 'M21 12H9', 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'],
   'users-round': ['M18 21a8 8 0 0 0-16 0', ['circle', { cx: 10, cy: 8, r: 5 }], 'M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3'],
+  'group-network': [['circle', { cx: 12, cy: 5, r: 3 }], ['circle', { cx: 5, cy: 19, r: 3 }], ['circle', { cx: 19, cy: 19, r: 3 }], 'M12 8v5', 'M5 16v-3h14v3'],
   'sliders-horizontal': ['M10 5H3', 'M12 19H3', 'M14 3v4', 'M16 17v4', 'M21 12h-9', 'M21 19h-5', 'M21 5h-7', 'M8 10v4', 'M8 12H3'],
   database: [['ellipse', { cx: 12, cy: 5, rx: 9, ry: 3 }], 'M3 5V19A9 3 0 0 0 21 19V5', 'M3 12A9 3 0 0 0 21 12'],
   'arrow-right-left': ['m16 3 4 4-4 4', 'M20 7H4', 'm8 21-4-4 4-4', 'M4 17h16'],

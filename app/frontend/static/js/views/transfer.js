@@ -73,7 +73,8 @@ export async function transfer(main, state) {
       let archivePath = null;
       const archiveLabel = h('code', {});
       const browse = button('picker.browse', async () => {
-        const selection = await pickPath('import');
+        const selection = await pickPath({ purpose: 'import', titleKey: 'picker.import_title', helpKey: 'picker.import_help',
+          mode: 'file', extensions: ['.tcarc'], confirmKey: 'picker.select_file' });
         if (selection) { archivePath = selection.absolute_path; mount(archiveLabel, archivePath); }
       });
       sel.addEventListener('change', () => { archivePath = null; mount(archiveLabel); });

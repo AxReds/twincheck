@@ -113,7 +113,9 @@ export function field(labelKey, input, hintKey) {
       h('label', { for: input.id }, input, t(labelKey)),
       hintKey ? h('small', { class: 'hint' }, t(hintKey)) : null);
   }
-  return h('div', { class: 'field' }, h('label', { for: control.id }, t(labelKey)), input, hintKey ? h('small', { class: 'hint' }, t(hintKey)) : null);
+  return h('div', { class: 'field' + (input.classList.contains('library-scope') ? ' scope-field' : ''), hidden: input.hidden },
+    h('label', { for: control.id }, t(input.classList.contains('library-scope') ? 'library.scope' : labelKey)),
+    input, hintKey ? h('small', { class: 'hint' }, t(hintKey)) : null);
 }
 
 export function button(labelKey, onClick, cls = '', params) {

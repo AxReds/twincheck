@@ -1,17 +1,18 @@
 // Administration: users, groups, sources, settings, database, audit, security.
-import { h, mount, button, field, table, modal, toast, badge, instant } from '../dom.js';
+import { h, mount, button, field, table, modal, toast, badge, instant, actionAvailability } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post, patch, del } from '../api.js';
-import { folderBrowser, kv, pager, comboBox, filterControls } from '../components.js';
+import { kv, pager, comboBox, filterControls } from '../components.js';
 import { testResult } from './setup.js';
 import { icon, iconButton } from '../icons.js';
 import { securityActivity } from './tool.js';
 import { excludedNames } from '../exclusions.js';
 import { maintenancePanel } from '../maintenance.js';
 import { pickPath } from '../picker.js';
+import { databaseInventory } from '../database-inventory.js';
 
 export function adminNav(state, active) {
-  const items = [['settings', 'admin.settings', 'sliders-horizontal'], ['users', 'admin.users', 'users-round'], ['groups', 'admin.groups', 'users-round'], ['database', 'admin.database', 'database']];
+  const items = [['settings', 'admin.settings', 'sliders-horizontal'], ['users', 'admin.users', 'users-round'], ['groups', 'admin.groups', 'group-network'], ['database', 'admin.database', 'database']];
   if (state.perms.transfer_database) items.push(['transfer', 'admin.transfer', 'arrow-right-left']);
   if (state.perms.security_settings) items.push(['security', 'admin.security', 'shield']);
   return [h('p', { class: 'notice warn http-warning', role: 'note' }, t('admin.http_warning')),
@@ -19,8 +20,114 @@ export function adminNav(state, active) {
 }
 
 function shell(main, state, active, titleKey, ...body) {
-  mount(main, h('h1', {}, t('nav.admin')), adminNav(state, active), h('h2', {}, t(titleKey)), ...body,
-    h('a', { class: 'back-link', href: '#/home' }, t('common.back')));
+  const actions = body[0]?.classList?.contains('settings-rc17-heading-actions') ? body.shift() : null;
+  mount(main, h('h1', {}, t('nav.admin')), adminNav(state, active),
+    h('div', { class: 'settings-rc17-page-heading' }, h('h2', {}, t(titleKey)), actions), ...body);
+}
+
+function unavailable(control, reasonKey) {
+  const reason = t(reasonKey);
+  actionAvailability(control, false, reason);
+  if ('disabled' in control) control.disabled = true;
+  control.setAttribute('aria-label', [control.getAttribute('aria-label') || control.textContent.trim(), reason].filter(Boolean).join(' · '));
+  return control;
+}
+
+let closeSettingsMenu = null;
+function rowMenu(target, items) {
+  let close = null;
+  const trigger = h('button', { type: 'button', class: 'btn icon-button settings-rc17-menu-trigger',
+    title: t('settings_rc17.more_actions'), 'aria-label': t('settings_rc17.more_actions') + ' · ' + target,
+    'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => close ? close(true) : open() },
+  h('span', { 'aria-hidden': 'true' }, '⋯'));
+  const open = () => {
+    closeSettingsMenu?.();
+    const id = 'settings-menu-' + Math.random().toString(36).slice(2);
+    const menu = h('div', { id, class: 'settings-rc17-row-menu', role: 'menu',
+      'aria-label': t('settings_rc17.more_actions') + ' · ' + target }, items.map((item, index) => {
+      const control = button(item.key, async () => { close(true); await item.action(); });
+      control.setAttribute('role', 'menuitem');
+      control.tabIndex = -1;
+      if (item.reason) {
+        unavailable(control, item.reason);
+        const reasonId = `${id}-reason-${index}`;
+        control.setAttribute('aria-describedby', reasonId);
+        return h('div', { role: 'presentation' }, control,
+          h('small', { id: reasonId, class: 'muted settings-rc17-disabled-reason' }, t(item.reason)));
+      }
+      return control;
+    }));
+    const position = () => {
+      const rect = trigger.getBoundingClientRect();
+      const height = Math.min(menu.scrollHeight, window.innerHeight - 16);
+      const upward = window.innerHeight - rect.bottom < height + 12 && rect.top > window.innerHeight - rect.bottom;
+      menu.classList.toggle('settings-rc17-upward', upward);
+      menu.style.maxHeight = Math.max(40, (upward ? rect.top : window.innerHeight - rect.bottom) - 12) + 'px';
+      menu.style.top = Math.max(8, upward ? rect.top - Math.min(height, rect.top - 12) - 4 : rect.bottom + 4) + 'px';
+      menu.style.left = Math.max(8, Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+    };
+    const outside = (event) => {
+      if (!menu.contains(event.target) && !trigger.contains(event.target)) close(false);
+    };
+    const navigate = (event) => {
+      if (event.key === 'Escape' || event.key === 'Tab') {
+        if (event.key === 'Escape') event.preventDefault();
+        close(true);
+      } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        const controls = [...menu.querySelectorAll('button:not([disabled])')];
+        const index = controls.indexOf(document.activeElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1 :
+          (index + (event.key === 'ArrowDown' ? 1 : -1) + controls.length) % controls.length;
+        controls[next]?.focus();
+      }
+    };
+    close = (restore) => {
+      menu.remove();
+      trigger.setAttribute('aria-expanded', 'false');
+      trigger.removeAttribute('aria-controls');
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', navigate);
+      window.removeEventListener('hashchange', dismiss);
+      window.removeEventListener('resize', position);
+      window.removeEventListener('scroll', position, true);
+      close = null;
+      closeSettingsMenu = null;
+      if (restore && trigger.isConnected) trigger.focus();
+    };
+    const dismiss = () => close?.(false);
+    closeSettingsMenu = close;
+    document.body.appendChild(menu);
+    trigger.setAttribute('aria-controls', id);
+    trigger.setAttribute('aria-expanded', 'true');
+    position();
+    menu.querySelector('button:not([disabled])')?.focus();
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', navigate);
+    window.addEventListener('hashchange', dismiss);
+    window.addEventListener('resize', position);
+    window.addEventListener('scroll', position, true);
+  };
+  trigger.addEventListener('keydown', (event) => {
+    if (['ArrowDown', 'ArrowUp'].includes(event.key)) { event.preventDefault(); if (!close) open(); }
+  });
+  return trigger;
+}
+
+function settingsFilters(fields, load) {
+  const filters = filterControls(fields, () => { closeSettingsMenu?.(); refresh(); load(); });
+  const refresh = () => {
+    filters.clear.hidden = !Object.values(fields).some((control) => control.value !== '');
+  };
+  for (const control of Object.values(fields)) control.addEventListener('input', refresh);
+  refresh();
+  return filters;
+}
+
+function newAction(labelKey, action) {
+  const control = button(labelKey, action, 'primary');
+  control.prepend(h('span', { 'aria-hidden': 'true' }, '+ '));
+  return control;
 }
 
 async function showPassword(pw) {
@@ -30,28 +137,28 @@ async function showPassword(pw) {
 // --- sources editor -----------------------------------------------------------------------------
 function sourcesEditor(initial) {
   const list = initial.map((s) => ({ ...s }));
-  const box = h('div', { class: 'sources-editor' });
+  const box = h('div', { class: 'sources-editor settings-rc17-sources' });
+  const sourcePath = (path) => path.startsWith('/') ? path : '/data/' + path;
   const render = () => mount(box,
     list.length ? table(['admin.src_path', 'admin.src_dest', 'admin.src_label', ''], list.map((s, i) => {
-      const dest = h('input', { type: 'text', value: s.dest === s.path ? '' : (s.dest || ''), placeholder: t('admin.src_dest_same') });
+      const dest = h('input', { type: 'text', value: s.dest === s.path ? '' : (s.dest || ''), placeholder: t('admin.src_dest_same'),
+        'aria-label': t('admin.src_dest') + ' · ' + sourcePath(s.path) });
       dest.addEventListener('input', () => { s.dest = dest.value; });
-      const label = h('input', { type: 'text', value: s.label || '' });
+      const label = h('input', { type: 'text', value: s.label || '', 'aria-label': t('admin.src_label') + ' · ' + sourcePath(s.path) });
       label.addEventListener('input', () => { s.label = label.value; });
       const browseDest = button('picker.browse', async () => {
-        const selected = await pickPath();
+        const selected = await pickPath({ purpose: 'folder', mode: 'folder',
+          titleKey: 'settings_rc17.select_destination_folder', helpKey: 'settings_rc17.source_picker_help', confirmKey: 'settings_rc17.choose_folder' });
         if (selected) { s.dest = selected.path; dest.value = selected.path; }
       });
-      return h('tr', {}, h('td', {}, h('code', {}, s.path)), h('td', {}, dest, browseDest), h('td', {}, label),
+      return h('tr', {}, h('td', {}, h('code', {}, sourcePath(s.path))), h('td', {}, dest, browseDest), h('td', {}, label),
         h('td', {}, iconButton('common.remove', 'trash', s.label || s.path, () => { list.splice(i, 1); render(); }, true)));
     })) : h('p', { class: 'muted' }, t('admin.no_sources')),
-    button('picker.browse', async () => {
-      const selected = await pickPath();
+    button('admin.add_source', async () => {
+      const selected = await pickPath({ purpose: 'folder', mode: 'folder',
+        titleKey: 'settings_rc17.select_source_folder', helpKey: 'settings_rc17.source_picker_help', confirmKey: 'settings_rc17.choose_folder' });
       if (selected) { list.push({ path: selected.path, dest: '', label: '' }); render(); }
     }),
-    h('details', { class: 'panel' }, h('summary', {}, t('admin.add_source')), folderBrowser((p) => {
-      if (!p) { toast(t('error.source_is_data_root'), 'error'); return; }
-      list.push({ path: p, dest: '', label: '' }); render();
-    })),
     h('p', { class: 'hint' }, t('admin.sources_rules')));
   render();
   return { el: box, value: () => list.map((s) => ({ id: s.id, path: s.path, dest: s.dest || '', label: s.label || '' })) };
@@ -59,61 +166,91 @@ function sourcesEditor(initial) {
 
 // --- users ------------------------------------------------------------------------------------------
 export async function users(main, state) {
+  closeSettingsMenu?.();
   const d = await get('/api/admin/users');
   const groupName = (id) => (d.groups.find((g) => g.id === id) || {}).name || id;
   const editable = (u) => state.user.role === 'admin' || u.role === 'user';
   const act = async (fn) => { try { await fn(); toast(t('common.saved'), 'ok'); users(main, state); } catch (e) { toast(e.message, 'error'); } };
-  const editUser = async (u) => {
-    const role = h('select', { disabled: u.fixed || state.user.role !== 'admin' }, ['user', 'administrator'].map((r) => h('option', { value: r, selected: u.role === r }, t('role.' + r))));
-    const groups = h('div', { class: 'checks' }, d.groups.map((g) => h('label', {}, h('input', { type: 'checkbox', value: g.id, checked: u.groups.includes(g.id) }), ' ', g.name)));
-    const src = sourcesEditor(u.sources);
-    const body = h('div', { class: 'form' }, u.fixed ? null : field('admin.role', role),
-      u.role === 'user' ? field('admin.groups', groups) : null, h('h3', {}, t('admin.sources')), src.el);
-    if (!await modal({ titleKey: 'admin.edit_user', body, confirmKey: 'common.save' })) return;
-    const payload = { groups: [...groups.querySelectorAll('input:checked')].map((i) => i.value) };
-    if (!u.fixed && state.user.role === 'admin') payload.role = role.value;
-    payload.sources = src.value();
-    await act(() => patch('/api/admin/users/' + u.id, payload));
+  const editUser = async (u = null) => {
+    const username = h('input', { type: 'text', value: u?.username || '', autocomplete: 'off', readonly: !!u });
+    if (u) {
+      username.title = t(u.fixed ? 'settings_rc17.builtin_username_locked' : 'settings_rc17.username_locked');
+      username.setAttribute('aria-description', username.title);
+    }
+    const roles = u?.fixed ? ['admin'] : state.user.role === 'admin' ? ['user', 'administrator'] : ['user'];
+    const role = h('select', {}, roles.map((value) => h('option', { value, selected: (u?.role || 'user') === value }, t('role.' + value))));
+    if (u?.fixed || state.user.role !== 'admin') unavailable(role, u?.fixed ? 'settings_rc17.builtin_role_locked' : 'settings_rc17.admin_role_only');
+    const password = h('input', { type: 'password', autocomplete: 'new-password', placeholder: t('admin.password_generate_hint') });
+    const groups = h('div', { class: 'checks' }, d.groups.map((g) => h('label', {},
+      h('input', { type: 'checkbox', value: g.id, checked: u?.groups?.includes(g.id) }), ' ', g.name)));
+    const groupField = field('admin.groups', d.groups.length ? groups : h('div', {},
+      h('span', { class: 'muted' }, t('settings_rc17.no_groups_yet')), ' · ',
+      h('a', { href: '#/admin/groups', onclick: () => dialog.querySelector('.actions > button').click() }, t('admin.groups'))));
+    const updateGroups = () => { groupField.hidden = role.value !== 'user'; };
+    role.addEventListener('change', updateGroups);
+    updateGroups();
+    const src = sourcesEditor(u?.sources || []);
+    const error = h('p', { class: 'notice error settings-rc17-inline-error', role: 'alert', hidden: true, tabindex: '-1' });
+    const body = h('div', { class: 'form settings-rc17-user-dialog' }, field('admin.username', username, u ? undefined : 'admin.username_rules'),
+      u ? h('small', { class: 'hint' }, username.title) : null, field('admin.role', role),
+      !u ? field('admin.password', password, 'setup.password_rules') : null, groupField,
+      h('h3', {}, t('admin.sources')), src.el, error);
+    let response;
+    const pending = modal({ titleKey: u ? 'admin.edit_user' : 'admin.new_user', body, confirmKey: u ? 'common.save' : 'admin.create',
+      onConfirm: async () => {
+        error.hidden = true;
+        const payload = { groups: role.value === 'user' ? [...groups.querySelectorAll('input:checked')].map((input) => input.value) : [],
+          sources: src.value() };
+        if (!u?.fixed && state.user.role === 'admin') payload.role = role.value;
+        try {
+          response = u ? await patch('/api/admin/users/' + u.id, payload) :
+            await post('/api/admin/users', { ...payload, role: role.value, username: username.value.trim(), password: password.value || undefined });
+          return true;
+        } catch (e) {
+          error.textContent = e.message; error.hidden = false; error.focus();
+          return false;
+        }
+      } });
+    const dialog = body.closest('[role="dialog"]');
+    if (u) dialog.querySelector('h2').textContent = t('admin.edit_user') + ' · ' + u.username;
+    if (!await pending) return;
+    toast(t('common.saved'), 'ok');
+    await users(main, state);
+    if (response?.generated_password) await showPassword(response.generated_password);
   };
 
-  const rows = d.users.map((u) => h('tr', {},
+  const rows = d.users.map((u) => {
+    const allowed = editable(u);
+    const edit = iconButton('admin.edit', 'pencil', u.username, () => editUser(u));
+    if (!allowed) unavailable(edit, 'settings_rc17.admin_role_only');
+    const remove = iconButton('common.remove', 'trash', u.username, async () => {
+      if (!await modal({ titleKey: 'admin.delete_user', body: h('p', {}, t('admin.delete_user_confirm', { username: u.username })), danger: true, confirmKey: 'common.delete' })) return;
+      await act(() => del('/api/admin/users/' + u.id));
+    }, true);
+    if (u.fixed || u.id === state.user.id || !allowed) unavailable(remove, u.fixed ? 'settings_rc17.builtin_remove' :
+      u.id === state.user.id ? 'settings_rc17.own_remove' : 'settings_rc17.admin_role_only');
+    return h('tr', {},
     h('td', {}, h('strong', {}, u.username), u.fixed ? ' ' : null, u.fixed ? badge(t('admin.fixed'), 'muted') : null),
     h('td', {}, t('role.' + u.role)), h('td', {}, u.active ? badge(t('admin.active'), 'ok') : badge(t('admin.inactive'), 'warn')),
     h('td', {}, u.groups.map(groupName).join(', ')),
-    h('td', {}, u.sources.map((s) => h('div', {}, h('code', {}, s.path), s.dest !== s.path ? h('span', { class: 'muted' }, ' → ' + s.dest) : null))),
-    h('td', { class: 'actions' }, editable(u) ? [
-      iconButton('admin.edit', 'pencil', u.username, () => editUser(u)),
-      !u.fixed ? button(u.active ? 'admin.deactivate' : 'admin.activate', async () => { await act(() => patch('/api/admin/users/' + u.id, { active: !u.active })); }) : null,
-      button('admin.reset_password', async () => {
+    h('td', {}, u.sources.map((s) => h('div', {}, h('code', {}, s.path.startsWith('/') ? s.path : '/data/' + s.path),
+      h('span', { class: 'muted' }, ' → ' + (!s.dest || s.dest === s.path ? t('admin.src_dest_same') : s.dest))))),
+    h('td', { class: 'settings-rc17-actions-cell' }, h('div', { class: 'settings-rc17-row-actions' }, edit, remove,
+      rowMenu(u.username, [{ key: 'admin.reset_password', reason: !allowed ? 'settings_rc17.admin_role_only' : null, action: async () => {
         if (!await modal({ titleKey: 'admin.reset_password', body: h('p', {}, t('admin.reset_password_confirm', { username: u.username })) })) return;
         try { const r = await post(`/api/admin/users/${u.id}/password`); await showPassword(r.generated_password); } catch (e) { toast(e.message, 'error'); }
-      }),
-      !u.fixed && u.id !== state.user.id ? iconButton('common.remove', 'trash', u.username, async () => {
-        if (!await modal({ titleKey: 'admin.delete_user', body: h('p', {}, t('admin.delete_user_confirm', { username: u.username })), danger: true, confirmKey: 'common.delete' })) return;
-        await act(() => del('/api/admin/users/' + u.id));
-      }, true) : null] : null)));
+      } }, { key: u.active ? 'admin.deactivate' : 'admin.activate',
+        reason: u.fixed ? 'settings_rc17.builtin_deactivate' : u.id === state.user.id ? 'settings_rc17.own_deactivate' :
+          !allowed ? 'settings_rc17.admin_role_only' : null,
+        action: () => act(() => patch('/api/admin/users/' + u.id, { active: !u.active })) }]))));
+  });
 
-  // creation form
-  const uname = h('input', { type: 'text', autocomplete: 'off' });
-  const role = h('select', {}, h('option', { value: 'user' }, t('role.user')), state.user.role === 'admin' ? h('option', { value: 'administrator' }, t('role.administrator')) : null);
-  const pw = h('input', { type: 'password', autocomplete: 'new-password', placeholder: t('admin.password_generate_hint') });
-  const groupsBox = h('div', { class: 'checks' }, d.groups.map((g) => h('label', {}, h('input', { type: 'checkbox', value: g.id }), ' ', g.name)));
-  const src = sourcesEditor([]);
-  const create = async () => {
-    try {
-      const r = await post('/api/admin/users', { username: uname.value.trim(), role: role.value, password: pw.value || undefined,
-        groups: [...groupsBox.querySelectorAll('input:checked')].map((i) => i.value), sources: role.value === 'user' ? src.value() : [] });
-      if (r.generated_password) await showPassword(r.generated_password);
-      toast(t('common.saved'), 'ok');
-      users(main, state);
-    } catch (e) { toast(e.message, 'error'); }
-  };
   const search = h('input', { type: 'search' });
   const filterRole = h('select', {}, h('option', { value: '' }, t('review.status.all')),
     ['admin', 'administrator', 'user'].map((role) => h('option', { value: role }, t('role.' + role))));
   const active = h('select', {}, h('option', { value: '' }, t('review.status.all')),
     h('option', { value: '1' }, t('admin.active')), h('option', { value: '0' }, t('admin.inactive')));
-  const list = h('div', {});
+  const list = h('div', { class: 'settings-rc17-table' });
   const load = () => mount(list, table(['admin.col_user', 'admin.col_role', 'admin.col_state', 'admin.col_groups', 'admin.col_sources', ''],
     rows.filter((row, index) => {
       const u = d.users[index];
@@ -121,16 +258,24 @@ export async function users(main, state) {
         (!filters.get('role') || u.role === filters.get('role')) &&
         (!filters.get('active') || String(Number(u.active)) === filters.get('active'));
     })));
-  const filters = filterControls({ search, role: filterRole, active }, load);
+  const filters = settingsFilters({ search, role: filterRole, active }, load);
   shell(main, state, 'users', 'admin.users',
+    h('div', { class: 'settings-rc17-heading-actions' }, newAction('admin.new_user', () => editUser())),
     h('div', { class: 'filters' }, field('filters.search', search), field('admin.role', filterRole),
-      field('admin.col_state', active), filters.apply, filters.clear), list,
-    h('details', { class: 'panel' }, h('summary', {}, t('admin.new_user')),
-      h('div', { class: 'form' }, field('admin.username', uname, 'admin.username_rules'), field('admin.role', role), field('admin.password', pw, 'setup.password_rules'),
-        d.groups.length ? field('admin.groups', groupsBox) : null, h('h3', {}, t('admin.sources')), src.el,
-        h('div', { class: 'actions' }, button('admin.create', create, 'primary')))),
+      field('admin.col_state', active), filters.clear), list,
     state.perms.reassign_owner ? await ownersPanel() : null);
   load();
+  const requested = new URLSearchParams(location.hash.split('?')[1] || '').get('edit');
+  const selected = requested && d.users.find((u) => u.id === requested && editable(u));
+  if (selected) {
+    const url = new URL(location.href);
+    const params = new URLSearchParams(url.hash.split('?')[1] || '');
+    params.delete('edit');
+    const query = params.toString();
+    url.hash = url.hash.split('?')[0] + (query ? '?' + query : '');
+    history.replaceState(null, '', url);
+    editUser(selected);
+  }
 }
 
 async function ownersPanel() {
@@ -149,33 +294,62 @@ async function ownersPanel() {
 
 // --- groups ------------------------------------------------------------------------------------------
 export async function groups(main, state) {
+  closeSettingsMenu?.();
   const d = await get('/api/admin/users');
   const baseUsers = d.users.filter((u) => u.role === 'user');
   const reload = () => groups(main, state);
-  const rows = d.groups.map((g) => {
-    const members = h('div', { class: 'checks' }, baseUsers.map((u) => h('label', {}, h('input', { type: 'checkbox', value: u.id, checked: u.groups.includes(g.id) }), ' ', u.username)));
-    const name = h('input', { type: 'text', value: g.name });
-    return h('tr', {}, h('td', {}, name), h('td', {}, g.active ? badge(t('admin.active'), 'ok') : badge(t('admin.inactive'), 'warn')), h('td', {}, members),
-      h('td', { class: 'actions' },
-        iconButton('admin.edit', 'pencil', g.name, async () => { try { await patch('/api/admin/groups/' + g.id, { name: name.value, members: [...members.querySelectorAll('input:checked')].map((i) => i.value) }); toast(t('common.saved'), 'ok'); reload(); } catch (e) { toast(e.message, 'error'); } }),
-        button(g.active ? 'admin.deactivate' : 'admin.activate', async () => { try { await patch('/api/admin/groups/' + g.id, { active: !g.active }); reload(); } catch (e) { toast(e.message, 'error'); } }),
-        iconButton('common.remove', 'trash', g.name, async () => { if (await modal({ titleKey: 'admin.delete_group', body: h('p', {}, t('admin.delete_group_confirm', { name: g.name })), danger: true, confirmKey: 'common.delete' })) { try { await del('/api/admin/groups/' + g.id); reload(); } catch (e) { toast(e.message, 'error'); } } }, true)));
-  });
-  const name = h('input', { type: 'text' });
+  const editGroup = async (g = null) => {
+    let groupId = g?.id;
+    const name = h('input', { type: 'text', value: g?.name || '' });
+    const members = h('div', { class: 'checks' }, baseUsers.map((u) => h('label', {},
+      h('input', { type: 'checkbox', value: u.id, checked: g && u.groups.includes(g.id) }), ' ', u.username)));
+    const error = h('p', { class: 'notice error settings-rc17-inline-error', role: 'alert', hidden: true });
+    const body = h('div', { class: 'form settings-rc17-group-dialog' }, field('admin.group_name', name), field('admin.col_members', members), error);
+    if (!await modal({ titleKey: g ? 'settings_rc17.edit_group' : 'settings_rc17.new_group', body,
+      confirmKey: g ? 'common.save' : 'admin.create', onConfirm: async () => {
+        error.hidden = true;
+        const ids = [...members.querySelectorAll('input:checked')].map((input) => input.value);
+        try {
+          if (groupId) await patch('/api/admin/groups/' + groupId, { name: name.value.trim(), members: ids });
+          else {
+            const result = await post('/api/admin/groups', { name: name.value.trim() });
+            groupId = result.id;
+            if (ids.length) await patch('/api/admin/groups/' + groupId, { members: ids });
+          }
+          return true;
+        } catch (e) { error.textContent = e.message; error.hidden = false; return false; }
+      } })) return;
+    toast(t('common.saved'), 'ok'); await reload();
+  };
+  const rows = d.groups.map((g) => h('tr', {}, h('td', {}, h('strong', {}, g.name)),
+    h('td', {}, g.active ? badge(t('admin.active'), 'ok') : badge(t('admin.inactive'), 'warn')),
+    h('td', {}, baseUsers.filter((u) => u.groups.includes(g.id)).map((u) => u.username).join(', ')),
+    h('td', { class: 'settings-rc17-actions-cell' }, h('div', { class: 'settings-rc17-row-actions' },
+      iconButton('admin.edit', 'pencil', g.name, () => editGroup(g)),
+      iconButton('common.remove', 'trash', g.name, async () => {
+        if (await modal({ titleKey: 'admin.delete_group', body: h('p', {}, t('admin.delete_group_confirm', { name: g.name })), danger: true, confirmKey: 'common.delete' })) {
+          try { await del('/api/admin/groups/' + g.id); await reload(); } catch (e) { toast(e.message, 'error'); }
+        }
+      }, true),
+      rowMenu(g.name, [{ key: g.active ? 'admin.deactivate' : 'admin.activate', action: async () => {
+        try { await patch('/api/admin/groups/' + g.id, { active: !g.active }); await reload(); } catch (e) { toast(e.message, 'error'); }
+      } }])))));
   const search = h('input', { type: 'search' });
   const active = h('select', {}, h('option', { value: '' }, t('review.status.all')),
     h('option', { value: '1' }, t('admin.active')), h('option', { value: '0' }, t('admin.inactive')));
-  const list = h('div', {});
+  const list = h('div', { class: 'settings-rc17-table' });
   const load = () => mount(list, d.groups.length ? table(['admin.col_group', 'admin.col_state', 'admin.col_members', ''],
     rows.filter((row, index) => {
       const g = d.groups[index];
       return (!filters.get('search') || g.name.toLowerCase().includes(filters.get('search').toLowerCase())) &&
         (!filters.get('active') || String(Number(g.active)) === filters.get('active'));
-    })) : h('p', { class: 'muted' }, t('admin.no_groups')));
-  const filters = filterControls({ search, active }, load);
-  shell(main, state, 'groups', 'admin.groups', h('p', { class: 'hint' }, t('admin.groups_help')),
-    h('div', { class: 'filters' }, field('filters.search', search), field('admin.col_state', active), filters.apply, filters.clear), list,
-    h('div', { class: 'form inline' }, field('admin.group_name', name), button('admin.create', async () => { try { await post('/api/admin/groups', { name: name.value }); reload(); } catch (e) { toast(e.message, 'error'); } }, 'primary')));
+    })) : h('div', { class: 'empty-state' }, h('p', {}, t('settings_rc17.empty_groups')),
+    newAction('settings_rc17.new_group', () => editGroup())));
+  const filters = settingsFilters({ search, active }, load);
+  shell(main, state, 'groups', 'admin.groups',
+    h('div', { class: 'settings-rc17-heading-actions' }, newAction('settings_rc17.new_group', () => editGroup())),
+    d.groups.length ? h('p', { class: 'hint' }, t('admin.groups_help')) : null,
+    d.groups.length ? h('div', { class: 'filters' }, field('filters.search', search), field('admin.col_state', active), filters.clear) : null, list);
   load();
 }
 
@@ -191,6 +365,7 @@ export async function settings(main, state) {
   const height = h('input', { type: 'number', min: '240', max: '2160', value: String(s.previews.transcode_height) });
   const crf = h('input', { type: 'number', min: '18', max: '40', value: String(s.previews.crf) });
   const lang = h('select', { disabled: !state.perms.security_settings }, d.locales.map((l) => h('option', { value: l.code, selected: l.code === s.default_lang }, l.name)));
+  if (!state.perms.security_settings) unavailable(lang, 'error.forbidden');
   const saveButton = button('common.save', () => save(), 'primary');
   const timezone = state.user.role === 'admin' ? comboBox({
     value: s.library_timezone,
@@ -201,7 +376,7 @@ export async function settings(main, state) {
         .map((zone) => ({ value: zone.name, label: `${zone.name} (UTC${zone.offset})`, section: 'common.suggested' })),
       ...d.timezones.map((zone) => ({ value: zone.name, label: `${zone.name} (UTC${zone.offset})`, section: 'settings.all_timezones' })),
     ],
-    onChange: (value, valid) => { saveButton.disabled = !valid; },
+    onChange: (value, valid) => { actionAvailability(saveButton, valid, t('error.invalid_timezone')); },
   }) : null;
   if (timezone) timezone.input.classList.add('timezone-input');
   const loginVersion = state.user.role === 'admin' ? h('input', { type: 'checkbox', checked: s.show_version_on_login }) : null;
@@ -243,27 +418,35 @@ export async function settings(main, state) {
 export function dbForm(prefill = {}, { existing = false } = {}) {
   const s = { type: prefill.type || 'sqlite', path: prefill.path || '', host: prefill.host || '',
     port: prefill.port || '', database: prefill.database || '', user: prefill.user || '', password: '' };
-  const box = h('div', { class: 'form' });
+  const box = h('div', { class: 'form rc17-db-form' });
   const inputs = {};
+  let fileMode = 'database';
   const render = () => {
     const group = 'db-type-' + Math.random().toString(36).slice(2);
     const type = h('fieldset', { class: 'database-types' }, h('legend', {}, t('db.type')),
       ['sqlite', 'mariadb'].map((value) => {
-        const control = h('input', { type: 'radio', name: group, value, checked: s.type === value, disabled: existing });
+        const control = h('input', { type: 'radio', name: group, value, checked: s.type === value, disabled: existing,
+          title: existing ? t('db.current_type_locked') : undefined, 'aria-description': existing ? t('db.current_type_locked') : undefined });
         control.addEventListener('change', () => { read(); s.type = value; render(); box.dispatchEvent(new Event('change', { bubbles: true })); });
         return h('label', { class: 'card' }, control, ' ', t('db.type.' + value));
       }));
     const mk = (k, ty = 'text') => { inputs[k] = h('input', { type: ty, value: s[k] ?? '', placeholder: t('db.' + k), autocomplete: 'off' }); return inputs[k]; };
     for (const k of Object.keys(inputs)) delete inputs[k];
-    const selected = h('code', {}, s.path);
+    const selected = h('input', { type: 'text', readonly: true, value: s.path, placeholder: t('db.no_file'), 'aria-label': t('db.filename') });
+    const fileGroup = 'db-file-mode-' + Math.random().toString(36).slice(2);
+    const choices = !existing ? h('fieldset', { class: 'rc17-db-file-choices' }, h('legend', {}, t('db.sqlite_action')),
+      ['database', 'database_new'].map((value) => h('label', {}, h('input', { type: 'radio', name: fileGroup, value, checked: fileMode === value,
+        onchange: () => { read(); fileMode = value; s.path = ''; render(); box.dispatchEvent(new Event('change', { bubbles: true })); } }),
+      ' ', t(value === 'database' ? 'db.use_existing' : 'db.create_empty')))) : null;
     const browse = button('picker.browse', async () => {
-      const path = await pickPath(existing ? 'database' : 'database_new');
+      const path = await pickPath({ purpose: existing ? 'database' : fileMode });
       if (path) {
-        s.path = path.absolute_path; mount(selected, s.path);
+        s.path = path.absolute_path; selected.value = s.path;
         box.dispatchEvent(new Event('change', { bubbles: true }));
       }
     });
-    mount(box, type, s.type === 'sqlite' ? field('db.filename', h('div', {}, selected, browse), 'db.filename_hint')
+    mount(box, type, s.type === 'sqlite' ? [choices,
+      field('db.filename', h('div', { class: 'rc17-db-path' }, selected, browse), existing || fileMode === 'database' ? 'picker.database_help' : 'picker.database_new_help')]
       : [field('db.host', mk('host')), field('db.port', mk('port', 'number')), field('db.database', mk('database')), field('db.user', mk('user')),
         field('db.password', mk('password', 'password'), existing ? 'db.password_keep' : null), h('p', { class: 'hint' }, t('db.mariadb_privileges'))]);
   };
@@ -275,23 +458,43 @@ export function dbForm(prefill = {}, { existing = false } = {}) {
 export async function database(main, state) {
   const d = await get('/api/admin/db');
   const reload = () => database(main, state);
-  const form = dbForm();
-  const result = h('div', {});
+  const form = dbForm({ type: d.current?.type });
+  const result = h('div', { class: 'rc17-db-result', 'aria-live': 'polite' });
   const hashMode = h('select', {}, ['none', 'sample', 'full'].map((m) => h('option', { value: m }, t('db.hash_mode.' + m))));
+  const steps = h('ol', { class: 'steps rc17-db-steps' }, ['db.step_choose', 'db.step_test', 'db.step_switch'].map((key) => h('li', {}, t(key))));
   let lastTest = null; let lastBody = null;
+  const testedTarget = () => !!(lastTest?.reachable && lastTest.compatible !== false && !lastTest.is_current);
+  const updateSteps = () => {
+    const settings = form.value();
+    const targetChosen = settings.type === 'sqlite' ? !!settings.path : !!(settings.host && settings.database && settings.user);
+    const active = testedTarget() ? 2 : targetChosen ? 1 : 0;
+    [...steps.children].forEach((step, index) => {
+      step.classList.toggle('active', index === active);
+      step.classList.toggle('done', index < active);
+      if (index === active) step.setAttribute('aria-current', 'step'); else step.removeAttribute('aria-current');
+    });
+  };
   const doTest = async (body) => {
-    try { lastTest = await post('/api/admin/db/test', body); lastBody = body; mount(result,
-      lastTest.is_current ? h('p', { class: 'notice' }, t('db.same_current')) : testResult(lastTest), switchButton()); }
+    const snapshot = JSON.stringify(form.value());
+    try {
+      const info = await post('/api/admin/db/test', body);
+      if (snapshot !== JSON.stringify(form.value())) return;
+      lastTest = info; lastBody = body; updateSteps(); mount(result,
+        lastTest.is_current ? h('p', { class: 'notice' }, t('db.same_current')) : testResult(lastTest), switchButton());
+    }
     catch (e) { invalidate(); toast(e.message, 'error'); }
   };
   const switchButton = () => {
     const control = button('db.switch', () => doSwitch(lastBody, lastTest), 'primary');
-    control.disabled = !(lastTest?.reachable && lastTest.compatible !== false && !lastTest.is_current);
-    control.title = t(lastTest?.is_current ? 'db.same_current' : 'db.test_first');
+    control.disabled = !testedTarget();
+    control.title = control.disabled ? t(lastTest?.is_current ? 'db.same_current' : 'db.test_different_first') : '';
     control.setAttribute('aria-description', control.title);
-    return h('div', { class: 'actions' }, field('db.hash_mode', hashMode, 'reset.disk_check_hint'), control);
+    return h('div', { class: 'rc17-db-switch-action' },
+      testedTarget() ? field('db.hash_mode', hashMode, 'reset.disk_check_hint') : null,
+      h('div', { class: 'actions', hidden: !testedTarget() }, control),
+      !testedTarget() ? h('p', { class: 'hint' }, control.title) : null);
   };
-  const invalidate = () => { lastTest = null; lastBody = null; mount(result, switchButton()); };
+  const invalidate = () => { lastTest = null; lastBody = null; updateSteps(); mount(result, switchButton()); };
   form.el.addEventListener('input', invalidate);
   form.el.addEventListener('change', invalidate);
   const doSwitch = async (body, info, confirmMigration = false) => {
@@ -314,9 +517,9 @@ export async function database(main, state) {
     }
   };
   const cur = d.current || {};
-  const currentForm = dbForm(cur.type === 'mariadb' ? cur : { type: 'sqlite' }, { existing: true });
-  const connectionResult = h('div', {});
-  const checkResult = h('div', {});
+  const currentForm = dbForm(cur, { existing: true });
+  const connectionResult = h('div', { class: 'rc17-db-result', 'aria-live': 'polite' });
+  const checkResult = h('div', { class: 'rc17-db-result', 'aria-live': 'polite' });
   let connectionTest = null;
   const saveConnection = button(cur.type === 'mariadb' ? 'db.save_connection' : 'db.use_file', async () => {
     if (!await modal({ titleKey: 'db.save_connection', body: h('p', {}, t('db.no_copy')) })) return;
@@ -342,8 +545,8 @@ export async function database(main, state) {
       const data = await post('/api/admin/db/connection/test', { database: settings, keep_password: true });
       if (JSON.stringify(settings) !== JSON.stringify(currentForm.value())) return;
       connectionTest = data;
-      saveConnection.disabled = !data.same_identity || !data.test_token;
-      saveConnection.title = t(data.same_identity ? 'db.no_copy' : 'db.identity_refusal');
+      saveConnection.disabled = !data.reachable || data.compatible === false || !data.same_identity || !data.test_token;
+      saveConnection.title = t(!saveConnection.disabled ? 'db.no_copy' : !data.same_identity ? 'db.identity_refusal' : 'db.test_first');
       saveConnection.setAttribute('aria-description', saveConnection.title);
       mount(connectionResult, testResult(data), !data.same_identity ? h('p', { class: 'notice error' }, t('db.identity_refusal')) : null);
     } catch (error) { invalidateConnection(); toast(error.message, 'error'); }
@@ -362,26 +565,29 @@ export async function database(main, state) {
     h('h3', {}, t('db.in_use')), badge(t(d.status.connected ? 'db.connected_status' : 'db.unreachable_status'), d.status.connected ? 'ok' : 'error'),
     kv([['db.type', cur.type ? t('db.type.' + cur.type) : null], ['picker.location', cur.type === 'sqlite' ? h('code', {}, cur.path) : cur.type ? h('code', {}, `${cur.host}:${cur.port}/${cur.database}`) : null],
       ...(cur.type === 'mariadb' ? [['db.user', cur.user], ['db.password', '******** · ' + t('db.stored_vault')]] : []),
-      ['db.connected', d.status.connected ? t('common.yes') : t('common.no')], ['db.schema_version', d.status.schema_version ? String(d.status.schema_version) : null],
+      ['db.schema_version', d.status.schema_version ? String(d.status.schema_version) : null],
       ['db.db_id', d.database_id], ['report.col_size', d.info?.size == null ? null : fmt.bytes(d.info.size)],
-      ['db.files', d.info ? String(d.info.files) : null], ['db.open_jobs', d.info ? String(d.info.open_jobs) : null],
-      ['reset.last_schema_change', d.info ? h('span', {}, instant(d.info.last_update), ' · ',
-        ['created', 'migration'].includes(d.info.schema_change?.kind) ?
-          t('db.schema_' + d.info.schema_change.kind, { version: d.info.schema_change.version }) : t('common.na')) : null]]),
+      ...(!d.info?.inventory ? [['db.files', d.info ? String(d.info.files) : null]] : []), ['db.open_jobs', d.info ? String(d.info.open_jobs) : null],
+      ['reset.last_schema_change', d.info ? h('span', {}, instant(d.info.last_update),
+        d.info.schema_change?.version != null && ['created', 'migration'].includes(d.info.schema_change.kind) ?
+          ' · ' + t('db.schema_' + d.info.schema_change.kind, { version: d.info.schema_change.version }) : '') : null]]),
+    databaseInventory(d.info?.inventory),
     d.info && d.info.provenance ? h('p', { class: 'hint', title: fmt.dateTooltip(d.info.provenance.date) }, t('db.provenance', { source: d.info.provenance.source_db_id, date: fmt.date(d.info.provenance.date) })) : null,
     button('db.check_current', async () => {
       try {
         const data = await post('/api/admin/db/current/check');
         mount(checkResult, h('ul', {}, data.checks.map((check) => h('li', { class: check.ok ? 'ok' : 'crit' },
-          check.ok ? '✓ ' : '✕ ', t('db.check.' + check.name), check.ms == null ? '' : ' · ' + fmt.number(check.ms) + ' ms',
+          check.ok ? '✓ ' : '✕ ', t('db.check.' + check.name),
+          check.ms == null ? '' : ' · ' + t('db.response_time', { time: fmt.unit(check.ms, 'millisecond', { maximumFractionDigits: 1 }) }),
           check.hint ? ' · ' + t('error.' + check.hint, { reason: t('db.unreachable_status') }) : ''))));
       } catch (error) { toast(error.message, 'error'); }
     }), checkResult,
-    h('section', { class: 'card' }, h('h3', {}, t(cur.type === 'mariadb' ? 'db.edit_connection' : 'db.locate_file')),
-      h('p', { class: 'hint' }, t('db.container_paths')), currentForm.el,
+    h(cur.type === 'mariadb' ? 'section' : 'details', { class: 'card rc17-db-reconnect', open: !!d.recovery_mode },
+      h(cur.type === 'mariadb' ? 'h3' : 'summary', {}, t(cur.type === 'mariadb' ? 'db.edit_connection' : 'db.locate_file')),
+      h('p', { class: 'hint' }, t(cur.type === 'mariadb' ? 'db.container_paths' : 'db.locate_help')), currentForm.el,
       h('div', { class: 'actions' }, button(cur.type === 'mariadb' ? 'db.test_settings' : 'db.test_file', testConnection), saveConnection),
       connectionResult));
-  mount(switching, h('ol', { class: 'steps' }, ['db.step_choose', 'db.step_test', 'db.step_switch'].map((key) => h('li', {}, t(key)))),
+  mount(switching, steps,
     h('h3', {}, t('db.change')), h('p', { class: 'hint' }, t('db.change_help')), form.el,
     h('div', { class: 'actions' }, button('db.test_new', () => doTest({ database: form.value() }))), result,
     h('a', { href: '#/admin/transfer' }, t('admin.transfer')),

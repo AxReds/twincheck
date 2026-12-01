@@ -11,6 +11,18 @@
 <pre id="results"></pre>
 <script type="module">
 const realFetch = window.fetch.bind(window);
+if (new URLSearchParams(location.search).has('rc17-database-only')) {
+  const theme = new URLSearchParams(location.search).get('theme');
+  if (['light', 'dark'].includes(theme)) document.documentElement.dataset.theme = theme;
+  try {
+    const { runRc17DatabaseRegressions } = await import('./frontend_rc17_database.mjs');
+    window.testResults = await runRc17DatabaseRegressions();
+  } catch (error) {
+    window.testResults = [{ name: 'rc.17 database/picker/maintenance', passed: false, error: error.message }];
+  }
+  document.getElementById('results').textContent = JSON.stringify(window.testResults, null, 2);
+  window.testsDone = true;
+} else {
 const interactive = location.search.includes('interactive');
 const fixtureTheme = new URLSearchParams(location.search).get('theme');
 const fixtureUsers = {
@@ -65,6 +77,7 @@ const metrics = {
 };
 window.fetch = async (url, opts = {}) => {
   const path = String(url).split('?')[0];
+  const requestedScope = new URLSearchParams(String(url).split('?')[1] || '').get('scope');
   if (path.startsWith('/api/locales/')) return realFetch('../frontend/locales/' + path.split('/').pop() + '.json?rc6');
   if (/^\/api\/review\/\d+\/preview$/.test(path)) {
     requests.push({ url: String(url), at: performance.now() });
@@ -77,7 +90,7 @@ window.fetch = async (url, opts = {}) => {
   });
   if (/^\/api\/jobs\/\d+$/.test(path)) {
     requests.push({ url: String(url), at: performance.now() });
-    return new Response(JSON.stringify({ id: Number(path.split('/').at(-1)), status: 'completed' }), {
+    return new Response(JSON.stringify({ id: Number(path.split('/').at(-1)), kind: 'verify', status: 'completed', can_write: true }), {
       headers: { 'Content-Type': 'application/json' },
     });
   }
@@ -122,7 +135,7 @@ window.fetch = async (url, opts = {}) => {
   else if (path === '/api/sysinfo') data = metrics;
   else if (path === '/api/analysis/status') data = analysisStatus;
   else if (path === '/api/dashboard') data = {
-    scope: user.role === 'user' ? 'user' : 'all', analysis_status: analysisStatus,
+    scope: user.role === 'user' ? 'user' : requestedScope === 'user' ? 'user' : 'all', analysis_status: analysisStatus,
     files: { total: 54, photos: 50, videos: 4 }, duplicates: { groups: duplicateGroups.length, recoverable: 12 },
     metadata: { pending: 50, decided: 0, needs_recheck: 0 }, preview: savedPreviewFixture,
     libraries: [], data_volume: metrics.volumes.data, jobs: { running: 1, completed_24h: 2 },
@@ -139,10 +152,14 @@ window.fetch = async (url, opts = {}) => {
     data = { ok: true, theme: user.theme };
   }
   else if (path === '/api/me/security-banner/dismiss') data = { ok: true };
-  else if (path === '/api/report') data = { files: [], review: [], duplicates: {}, manifest: [], operations: operationsFixture };
+  else if (path === '/api/report') data = { files: [], review: [], duplicates: {}, manifest: [],
+    manifest_count: operationsFixture.reduce((count, row) => count + row.count, 0), operations: operationsFixture,
+    operation_counts: { done: operationsFixture.length, undone: 0, failed: 0, in_progress: 0 },
+    outside_sources: { count: 0, operations: [] } };
   else if (path === '/api/organize/preview') data = { preview: savedPreviewFixture };
   else if (/^\/api\/organize\/preview\/\d+\/discard$/.test(path)) { savedPreviewFixture = null; data = { ok: true }; }
   else if (path === '/api/library/status') data = analysisStatus;
+  else if (path === '/api/library/workflow') data = { completed_steps: [], completed_dates: {} };
   else if (path === '/api/metadata/results') data = {
     analyzed_at: '2026-11-24T20:00:00Z', summary: { analysed: 54, fills: 0, review: 50 }, review_pending: 50,
     review_counts: { total: 50, decided: 0, pending: 50, needs_recheck: 0 }, plan_job_id: 1,
@@ -229,6 +246,14 @@ window.fetch = async (url, opts = {}) => {
   };
   else if (path === '/api/admin/db/reset/confirm') data = { job_id: 1 };
   else if (path === '/api/admin/db/orphans/preview') data = { counts: { files: 0, review_items: 0, plan_items: 0 }, fingerprint: 'synthetic' };
+  else if (path === '/api/picker' && new URL(String(url), location.href).searchParams.get('purpose') === 'folder') {
+    const selected = new URL(String(url), location.href).searchParams.get('path') || '';
+    const folder = browseTree?.[selected];
+    data = folder ? { root: folder.root || '/data', path: folder.path, total: folder.dirs.length, offset: 0,
+      entries: folder.dirs.map((name) => ({ name, path: [folder.path, name].filter(Boolean).join('/'), directory: true, selectable: true })) } : {
+      root: '/data', path: '', total: 1, offset: 0, entries: [{ name: browsePath, path: browsePath, directory: true, selectable: true }],
+    };
+  }
   else if (path === '/api/picker') data = { root: '/state', path: '', total: 3, offset: 0, entries: [
     { name: 'folder', path: 'folder', directory: true, selectable: false },
     { name: 'synthetic.sqlite3', path: 'synthetic.sqlite3', directory: false, selectable: true, size: 1024, date: '2026-11-24T20:00:00Z' },
@@ -236,7 +261,7 @@ window.fetch = async (url, opts = {}) => {
   ] };
   else if (path === '/api/picker/validate') {
     const selection = JSON.parse(opts.body);
-    data = { path: selection.new_name || selection.path, absolute_path: '/state/' + (selection.new_name || selection.path) };
+    data = { path: selection.new_name || selection.path, absolute_path: (selection.purpose === 'folder' ? '/data/' : '/state/') + (selection.new_name || selection.path) };
   }
   else if (path === '/api/admin/db/test') data = { type: 'sqlite', reachable: true, compatible: true,
     is_current: JSON.parse(opts.body).database?.path === '/state/synthetic.sqlite3', schema_version: 6,
@@ -288,6 +313,10 @@ window.fetch = async (url, opts = {}) => {
     }
     if (['/api/metadata/results', '/api/review'].includes(path)) data.population = populationFixture();
   }
+  if (['/api/review', '/api/jobs', '/api/duplicates'].includes(path)) {
+    const key = path === '/api/duplicates' ? 'groups' : 'items';
+    data[key] = data[key].map((row) => ({ can_write: true, ...row }));
+  } else if (/^\/api\/review\/\d+$/.test(path) && opts.method !== 'POST') data = { can_write: true, ...data };
   requests.push({ url: String(url), body: opts.body && JSON.parse(opts.body), at: performance.now() });
   return new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
 };
@@ -382,12 +411,22 @@ await test('B3: user control has reserved space even with long usernames', async
   } finally { btn.textContent = old; }
 });
 await test('B4: scan selection survives page changes including the data root', async () => {
+  const previous = sourceData;
+  sourceData = { sources: [{ id: 'assigned-root', label: 'Assigned root', path_rel: '', same_as_source: true }],
+    can_browse: true, scan_selection: null };
+  app.state.scanPath = null;
+  try {
   for (const path of ['test-folder', '']) {
     browsePath = path;
     await go('#/analyze');
-    const choose = [...document.querySelectorAll('main button')].find((el) => el.textContent === t('browser.choose'));
-    assert(choose, 'folder browser did not load');
-    choose.click();
+    if (path) {
+      [...document.querySelectorAll('main button')].find((el) => el.textContent === t('scan.change_folder')).click(); await sleep();
+      document.querySelector('.picker-dialog tbody tr').click();
+      [...document.querySelectorAll('.picker-dialog button')].find((el) => el.textContent === t('picker.choose_folder')).click(); await sleep();
+    } else {
+      const source = document.querySelector('main select');
+      source.value = 'assigned-root'; source.dispatchEvent(new Event('change'));
+    }
     await go('#/home');
     await go('#/analyze');
     const codes = [...document.querySelectorAll('main p code')];
@@ -395,28 +434,33 @@ await test('B4: scan selection survives page changes including the data root', a
     const before = requests.length;
     [...document.querySelectorAll('main button')].find((el) => el.textContent === t('scan.analyze_library')).click();
     await new Promise((resolve) => setTimeout(resolve, 80));
-    assert(requests.slice(before).some((r) => r.url === '/api/library/analyze' && (r.body.path === path || r.body.source_id)),
+    assert(requests.slice(before).some((r) => r.url === '/api/library/analyze' && r.body.source_id === 'assigned-root' &&
+      (path ? r.body.path === path : !Object.hasOwn(r.body, 'path'))),
       'visible selection was not submitted for analysis');
   }
-  await go('#/home');
+  } finally { sourceData = previous; app.state.scanPath = null; await go('#/home'); }
 });
 await test('B4: initial selection and browser markings match the submitted source/path', async () => {
   const source = { id: 'source-test', label: 'Assigned', path: 'assigned', path_rel: 'assigned', same_as_source: true };
-  for (const selection of [{ path: 'previous', source_id: null }, { path: 'assigned', source_id: source.id }, null]) {
+  for (const selection of [{ path: 'assigned/previous', source_id: source.id }, { path: 'assigned', source_id: source.id },
+    { path: 'outside', source_id: null }, null]) {
     sourceData = { sources: [source], can_browse: true, scan_selection: selection };
     app.state.scanPath = null;
     browsePath = selection?.path || '';
     await go('#/analyze');
     const chosen = document.querySelector('main p code');
-    assert(chosen.textContent === (selection ? selection.path : ''), 'initial selected label is incorrect');
-    const choose = [...document.querySelectorAll('main button')].find((el) => el.textContent === t('browser.choose'));
-    assert(choose.getAttribute('aria-pressed') === String(Boolean(selection)), 'browser marks a folder that is not selected');
+    const assigned = Boolean(selection && selection.path.startsWith('assigned'));
+    assert(chosen.textContent === (assigned ? selection.path : ''), 'initial selected label accepts an unassigned folder or loses an assigned selection');
+    assert(document.querySelectorAll('main .browser').length === 0 &&
+      [...document.querySelectorAll('main button')].filter((el) => el.textContent === t('scan.change_folder')).length === 1,
+      'Analyze has duplicate folder pickers');
     const before = requests.length;
     [...document.querySelectorAll('main button')].find((el) => el.textContent === t('scan.analyze_library')).click();
     await new Promise((resolve) => setTimeout(resolve, 80));
     const submitted = requests.slice(before).find((r) => r.url === '/api/library/analyze');
-    if (selection) {
-      assert(submitted && (selection.source_id ? submitted.body.source_id === selection.source_id : submitted.body.path === selection.path), 'label and initial scan submission disagree');
+    if (assigned) {
+      assert(submitted?.body.source_id === source.id &&
+        (selection.path === source.path_rel ? !Object.hasOwn(submitted.body, 'path') : submitted.body.path === selection.path), 'label and initial scan submission disagree');
     } else {
       assert(!submitted && visible(document.querySelector('main p[role="status"]')), 'no selection must show an inline message, not submit a scan');
     }
@@ -446,6 +490,7 @@ await test('B11: base-user tree stays within sources and submits the selected su
     { id: 'second', label: 'Other source', path: 'Other source', path_rel: 'second', same_as_source: true },
   ], can_browse: true, scan_selection: { path: 'mine', source_id: 'own' } };
   browseTree = {
+    '': { path: '', root: '/data', dirs: ['mine', 'second'] },
     mine: { path: 'mine', root: 'mine', display_path: 'Mine', dirs: ['child'] },
     'mine/child': { path: 'mine/child', root: 'mine', display_path: 'Mine/child', dirs: [] },
     second: { path: 'second', root: 'second', display_path: 'Other source', dirs: [] },
@@ -453,11 +498,15 @@ await test('B11: base-user tree stays within sources and submits the selected su
   app.state.scanPath = null;
   try {
     await go('#/analyze');
-    assert(![...document.querySelectorAll('.browser button')].some((b) => b.textContent === '..'), 'source root exposes parent navigation');
-    [...document.querySelectorAll('.browser button')].find((b) => b.textContent === 'child/').click();
+    [...document.querySelectorAll('main button')].find((b) => b.textContent === t('scan.change_folder')).click(); await sleep();
+    assert([...document.querySelectorAll('.picker-dialog tbody tr')].map((row) => row.dataset.path).join(',') === 'mine,second',
+      'folder picker exposes folders outside assigned sources');
+    document.querySelector('.picker-dialog tr[data-path="mine"] button').click();
     await sleep();
-    assert(document.querySelector('.browser-head code').textContent === 'Mine/child', 'subfolder was not browsed within source label');
-    [...document.querySelectorAll('.browser button')].find((b) => b.textContent === t('browser.choose')).click();
+    assert(document.querySelector('.picker-breadcrumb').textContent.includes('mine') &&
+      ![...document.querySelectorAll('.picker-dialog button')].some((b) => b.textContent === '..'), 'source navigation escaped its assigned folder');
+    document.querySelector('.picker-dialog tr[data-path="mine/child"]').click();
+    [...document.querySelectorAll('.picker-dialog button')].find((b) => b.textContent === t('picker.choose_folder')).click(); await sleep();
     [...document.querySelectorAll('main button')].find((b) => b.textContent === t('scan.analyze_library')).click();
     await new Promise((resolve) => setTimeout(resolve, 80));
     const submitted = requests.filter((r) => r.url === '/api/library/analyze').at(-1).body;
@@ -467,8 +516,12 @@ await test('B11: base-user tree stays within sources and submits the selected su
     select.value = 'second';
     select.dispatchEvent(new Event('change'));
     await sleep();
-    assert(document.querySelector('.browser-head code').textContent === 'Other source', 'switching assigned sources did not switch browser');
-    assert(![...document.querySelectorAll('.browser button')].some((b) => b.textContent === '..'), 'second source exposes parent navigation');
+    assert(document.querySelector('main p code').textContent === 'second' && select.value === 'second', 'switching assigned sources did not change the selected path');
+    const before = requests.length;
+    [...document.querySelectorAll('main button')].find((b) => b.textContent === t('scan.analyze_library')).click();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert(requests.slice(before).some((r) => r.url === '/api/library/analyze' && r.body.source_id === 'second' && !r.body.path),
+      'second source selection submits another source or an unassigned path');
   } finally {
     app.state.perms = perms;
     sourceData = { sources: [], can_browse: true, scan_selection: null };
@@ -525,20 +578,23 @@ await test('B8: admin can discover Administration and edit own source assignment
   browsePath = 'admin-library';
   for (const hash of ['#/analyze', '#/organize']) {
     await go(hash);
-    const link = document.querySelector('main a[href="#/admin/users"]');
+    const link = document.querySelector('main a[href="#/admin/users?edit=' + app.state.user.id + '"]');
     assert(link, hash + ' has no actionable source-assignment link');
   }
   assert(!document.querySelector('.mainnav a[href="#/admin/users"]'), 'Administration must not be in main navigation');
   const menuLink = document.querySelector('.menu-panel a[href="#/admin/settings"]');
   assert(menuLink && menuLink.nextElementSibling.getAttribute('href') === '#/security-activity', 'Settings must precede Security Log in the user menu');
-  await go('#/admin/users');
+  await go('#/admin/users?edit=' + app.state.user.id);
   assert(document.querySelector('.user-btn.active'), 'Administration does not highlight the user menu button');
   assert(document.querySelectorAll('.active').length === 1, 'admin pages highlight more than one element');
-  document.querySelector('main button.icon-button[aria-label^="' + t('admin.edit') + '"]').click();
-  await sleep();
   const editor = document.querySelector('.modal .sources-editor');
-  assert(editor, 'admin cannot edit own sources');
-  [...editor.querySelectorAll('button')].find((el) => el.textContent === t('browser.choose')).click();
+  assert(editor && document.querySelector('.modal h2').textContent === t('admin.edit_user') + ' · ' + app.state.user.username,
+    'current-user assignment link does not open Edit User');
+  assert(!new URLSearchParams(location.hash.split('?')[1] || '').has('edit'), 'Edit User query would reopen after saving');
+  [...editor.querySelectorAll('button')].find((el) => el.textContent === t('admin.add_source')).click();
+  await sleep();
+  document.querySelector('.picker-dialog tbody tr').click();
+  [...document.querySelectorAll('.picker-dialog button')].find((el) => el.textContent === t('settings_rc17.choose_folder')).click();
   await sleep();
   const save = [...document.querySelectorAll('.modal button')].find((el) => el.textContent === t('common.save'));
   save.click();
@@ -560,7 +616,8 @@ await test('B8: admin can discover Administration and edit own source assignment
   }
   const beforeAdmin = requests.filter((r) => r.url.startsWith('/api/admin')).length;
   await go('#/admin/users');
-  assert(location.hash === '#/home', 'direct admin URL must redirect a base user Home');
+  assert(document.querySelector('main h1')?.textContent === t('error.not_allowed'),
+    'direct admin URL must show Not allowed to a base user');
   assert(requests.filter((r) => r.url.startsWith('/api/admin')).length === beforeAdmin, 'base user route called an admin API');
   app.state.perms = perms;
   await setLanguage('en');
@@ -627,7 +684,9 @@ await test('U10/U11/U38: metadata has one readable summary, explained population
     analysed: 54, unreadable: 0, reliable: 4, review_files: 50, flagged: 0, pending: 50, decided: 0 })),
     'metadata result is not human-readable');
   assert(document.querySelector('.analysis-population [role="note"]').title.includes('54'), 'population detail is not explained in the tooltip');
-  assert(document.querySelector('.start-review').getAttribute('href') === '#/metadata/review/1', 'Start review does not open first pending item');
+  assert(document.querySelector('.start-review').getAttribute('href').startsWith('#/metadata/review/1?return=') &&
+    new URLSearchParams(document.querySelector('.start-review').hash.split('?')[1]).get('return').startsWith('#/metadata'),
+    'Start review does not open the first pending item with a list return URL');
   assert(!document.querySelector('.metadata-help').open && document.querySelector('.review-queue'), 'rules are not collapsed after the direct list');
   await go('#/home');
 });
@@ -644,7 +703,8 @@ await test('B20/B21/B25: one results notice, no stale job cards or contradictory
         assert(!stale || notices.some((el) => el.textContent.includes(t('analysis.changes', { new: 2, changed: 0, removed: 0 }))),
           'stale notice does not explain actual file counts');
         assert(document.querySelectorAll('main .job-card').length === 0, 'per-step history card is still visible');
-        assert(document.querySelector('main a.history-link[href="#/jobs"]'), 'Jobs history link is missing');
+        assert(!document.querySelector('main a.history-link[href^="#/jobs"]') &&
+          document.querySelector('.mainnav a[href="#/jobs"]'), 'Isolated history link remains or top-menu Jobs navigation is missing');
       }
     }
   } finally { analysisStatus = saved; await go('#/home'); }
@@ -684,12 +744,16 @@ await test('U15: sub-pages have contextual back links and explain empty plans', 
   for (const kind of ['metadata_analyze', 'review_plan', 'dedupe_plan', 'organize_plan', 'undo_moves_plan']) {
     planKind = kind;
     await go('#/plans/1');
-    assert(document.querySelector('main .back-link'), 'preview back link missing');
+    assert(document.querySelectorAll('main .detail-header button').length === 1 &&
+      document.querySelector('main .detail-header span').textContent.includes('#1') &&
+      !document.querySelector('main .back-link'), 'preview lacks the consistent list button/item header');
     assert(document.querySelector('main .empty-state'), 'empty plan explanation missing');
     assert(!document.querySelector('main table'), 'unexplained empty table shown');
   }
   await go('#/metadata/review/1');
-  assert(document.querySelector('main .back-link[href="#/metadata/review"]'), 'review back link missing');
+  assert(document.querySelector('main .detail-header button').textContent === '← ' + t('nav.metadata'), 'review list button missing');
+  document.querySelector('main .detail-header button').click(); await sleep(); await sleep();
+  assert(location.hash === '#/metadata/review', 'review list button does not return to Metadata');
   await go('#/home');
 });
 await test('U16: 24-hour inputs, Use copies proposal, sticky controls precede fields', async () => {
@@ -700,7 +764,11 @@ await test('U16: 24-hour inputs, Use copies proposal, sticky controls precede fi
   assert(!document.querySelector('input[type="datetime-local"]'), 'locale-dependent AM/PM input remains');
   assert(document.querySelector('.organizing-date').placeholder === 'e.g. 2007-08-26 20:36:42' &&
     controls.textContent.includes(t('review.date_format')), 'short date example or full format hint missing');
-  [...document.querySelectorAll('main button')].find((el) => el.textContent === t('review.use_proposal')).click();
+  document.querySelector('.review-proposal button').click();
+  assert(document.querySelector('.organizing-date').value === '2020-01-02 03:04:05' &&
+    [...document.querySelectorAll('input.date-input')].every((el) => el.value === ''),
+    'top Use Proposal does not choose an organizing date without writing fields');
+  document.querySelector('.proposal button').click();
   assert(document.querySelector('input.date-input').value === '2020-01-02 03:04:05', 'Use does not copy 24-hour proposal');
   const proposal = document.querySelector('.proposal').textContent;
   assert(proposal.includes('Europe/Rome') && !proposal.includes('(UTC)'), 'converted proposal source is mislabeled UTC');
@@ -733,7 +801,9 @@ await test('B23: re-check notice preserves UTC date and exposes both confirmatio
       const notice = document.querySelector('.recheck-notice');
       assert(notice?.textContent.includes('2007-08-29 19:51:02') && notice.textContent.includes('2007-08-29 21:51:02'),
         'stored and converted dates are not explained');
-      [...notice.querySelectorAll('button')].find((el) => el.textContent === t(converted ? 'review.accept' : 'review.keep_stored')).click();
+      if (converted) document.querySelector('.review-proposal button').click();
+      document.querySelector('.review-more summary').click();
+      [...document.querySelectorAll('.review-more button')].find((el) => el.textContent === t('common.save')).click();
       await sleep();
       const saved = requests.filter((r) => r.url === '/api/review/1' && r.body).at(-1).body;
       assert(saved.date === (converted ? '2007-08-29T21:51:02' : '2007-08-29T19:51:02'), 'confirmation changed the wrong date');
@@ -851,7 +921,9 @@ await test('U19: Save and Accept stay on the item; next controls are explicit', 
     assert(document.querySelector('.review-head').textContent.includes(t('review.status.decided')), 'Save result not shown');
     [...document.querySelectorAll('main button')].find((el) => el.textContent === t('review.save_next')).click();
     await sleep(); await sleep();
-    assert(location.hash === '#/metadata/review/2', 'Save and next does not advance');
+    assert(location.hash.split('?')[0] === '#/metadata/review/2' &&
+      new URLSearchParams(location.hash.split('?')[1]).get('return') === '#/metadata/review',
+      'Save and next does not advance while preserving its list return');
   } finally { reviewStateFixture = null; await go('#/home'); }
 });
 await test('U27: ArrowUp starts at the last match when the committed option is filtered out', async () => {
@@ -1072,19 +1144,24 @@ await test('U33/#64: live export counts, role notes and shared analysis populati
 });
 await test('U26: Analyze limits history to three jobs, with Change folder and clean notice', async () => {
   const oldPath = app.state.scanPath;
+  const oldSources = sourceData;
+  sourceData = { sources: [{ id: 'synthetic-source', label: 'Assigned', path_rel: 'synthetic', same_as_source: true }],
+    can_browse: true, scan_selection: { path: 'synthetic', source_id: 'synthetic-source' } };
   app.state.scanPath = 'synthetic';
   jobFixture = Array.from({ length: 5 }, (_, n) => ({ id: n + 1, kind: 'analyze_library', status: 'completed' }));
   try {
     await go('#/analyze');
     assert(document.querySelectorAll('main .job-card').length === 3, 'Analyze shows more than three jobs');
-    assert(document.querySelector('main details > summary').textContent === t('scan.change_folder'),
-      'selected folder expander still asks to choose first');
+    assert([...document.querySelectorAll('main button')].filter((el) => el.textContent === t('scan.change_folder')).length === 1 &&
+      !document.querySelector('main .browser'), 'Analyze must expose one contextual folder picker');
     assert(!/\.\s*·/.test(document.querySelector('main .notice').textContent), 'orphan notice separator remains');
-    const link = document.querySelector('main a[href="#/jobs?kind=analyze_library"]');
-    assert(link?.textContent === t('scan.all_analysis_jobs'), 'all-analysis-jobs link missing');
+    const link = document.querySelector('.mainnav a[href="#/jobs"]');
+    assert(link && !document.querySelector('main .history-link'), 'Jobs is not available in the top menu or an obsolete isolated history link remains');
     await go(link.getAttribute('href'));
+    const status = document.querySelector('main .filters select');
+    status.value = 'all'; status.dispatchEvent(new Event('change')); await sleep();
     assert(document.querySelectorAll('main .job-card').length === 5, 'Jobs does not show full analysis history');
-  } finally { jobFixture = []; app.state.scanPath = oldPath; await go('#/home'); }
+  } finally { jobFixture = []; sourceData = oldSources; app.state.scanPath = oldPath; await go('#/home'); }
 });
 await test('U15: Logs explains no matches and all empty tables have a message', async () => {
   emptyLogs = true;
@@ -1095,8 +1172,9 @@ await test('U15: Logs explains no matches and all empty tables have a message', 
       'Logs empty state lacks explanation/reset');
     assert(!document.querySelector('main table'), 'Logs renders header-only table');
     await go('#/report');
-    assert(document.querySelectorAll('main .empty-state').length >= 2 && !document.querySelector('main table'),
-      'Report still has header-only tables');
+    assert(document.querySelectorAll('main .empty-state').length === 1 &&
+      document.querySelector('main .empty-state').textContent === t('report.no_operations') && !document.querySelector('main table'),
+      'Report must show one no-operations message without header-only tables');
   } finally { emptyLogs = false; await go('#/home'); }
 });
 await test('B19: login version ON/OFF uses public bootstrap only and fits both themes', async () => {
@@ -1126,11 +1204,19 @@ await test('B19: login version ON/OFF uses public bootstrap only and fits both t
   }
 });
 await test('U12: pipeline button and five-phase progress are available', async () => {
+  const oldSources = sourceData, oldPath = app.state.scanPath;
+  try {
+  sourceData = { sources: [], can_browse: true };
+  await go('#/analyze');
+  const unavailable = [...document.querySelectorAll('main button')].find((b) => b.textContent === t('scan.analyze_library'));
+  assert(unavailable?.disabled && unavailable.title === t('admin.no_sources'), 'Admin without sources can analyze arbitrary folders');
+  sourceData = { sources: [{ id: 'pipeline-source', label: 'Assigned', path_rel: 'pipeline', same_as_source: true }],
+    can_browse: true, scan_selection: { path: 'pipeline', source_id: 'pipeline-source' } };
+  app.state.scanPath = null;
   await go('#/analyze');
   const analyze = [...document.querySelectorAll('main button')].find((b) => b.textContent === t('scan.analyze_library'));
   assert(analyze, 'Analyze library button is missing');
-  const choose = [...document.querySelectorAll('main button')].find((b) => b.textContent === t('browser.choose'));
-  if (choose) choose.click();
+  assert(document.querySelector('main p code').textContent === 'pipeline', 'Analyze does not use its assigned source');
   const analyzeRequests = () => requests.filter((r) => r.url === '/api/library/analyze').length;
   const beforeAnalyze = analyzeRequests();
   analyze.click();
@@ -1157,6 +1243,7 @@ await test('U12: pipeline button and five-phase progress are available', async (
       'pipeline phase is not translated');
   }
   await go('#/home');
+  } finally { sourceData = oldSources; app.state.scanPath = oldPath; await go('#/home'); }
 });
 await test('U12: empty and stale states lead to Scan with one update action', async () => {
   const saved = analysisStatus;
@@ -1187,7 +1274,7 @@ await test('B26: expired sessions stop polling and keep login typing/focus until
   for (let i = 0; i < 100 && !document.querySelector('input[autocomplete="username"]'); i++) await sleep();
   const form = document.querySelector('.auth-card form');
   assert(form, 'session expiry did not show login');
-  const pollCount = () => requests.filter((r) => r.url.startsWith('/api/jobs') || r.url === '/api/sysinfo' || r.url === '/api/dashboard').length;
+  const pollCount = () => requests.filter((r) => r.url.startsWith('/api/jobs') || r.url === '/api/sysinfo' || r.url.split('?')[0] === '/api/dashboard').length;
   const stopped = pollCount();
   const username = form.querySelector('input[type="text"]');
   const password = form.querySelector('input[type="password"]');
@@ -1224,7 +1311,7 @@ await test('B26: expired sessions stop polling and keep login typing/focus until
   await sleep();
   assert(document.querySelector('.topbar'), 'successful login did not restore the shell');
   const resumed = requests.slice(requests.findLastIndex((r) => r.url === '/api/bootstrap') + 1);
-  assert(resumed.some((r) => r.url === '/api/sysinfo') && resumed.some((r) => r.url === '/api/dashboard'), 'polling did not resume after successful login');
+  assert(resumed.some((r) => r.url === '/api/sysinfo') && resumed.some((r) => r.url.split('?')[0] === '/api/dashboard'), 'polling did not resume after successful login');
   expireLate();
   const error = await lateResponse;
   await sleep();
@@ -1264,7 +1351,7 @@ async function interactiveFixture(run, signedOut = false, query = '') {
   saved.forEach(([key]) => localStorage.removeItem(key));
   if (signedOut) localStorage.setItem('fixture_signed_out', '1');
   const frame = document.createElement('iframe');
-  frame.hidden = true;
+  frame.style.cssText = 'position:fixed;left:-10000px;width:1200px;height:900px';
   const loaded = () => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('theme persistence fixture did not load')), 8000);
     frame.addEventListener('load', () => { clearTimeout(timer); resolve(); }, { once: true });
@@ -1301,10 +1388,11 @@ await test('B10/U7: theme persists through real reload and logout/login', async 
       await ready('.user-btn');
       doc = frame.contentDocument;
       assert(doc.documentElement.dataset.theme === expected && doc.querySelector('.theme-select').value === mode, 'theme preference lost after reload');
-      const loggedOut = loaded();
       doc.querySelector('.menu-panel button').click();
-      await loggedOut;
       await ready('.auth-card');
+      assert(frame.contentDocument === doc, 'logout reloaded the page');
+      assert(frame.contentWindow.location.hash === '#/login', 'logout did not navigate directly to login');
+      assert(doc.activeElement?.autocomplete === 'username', 'logout did not focus Username immediately');
       doc = frame.contentDocument;
       assert(doc.querySelector('.auth-card') && doc.documentElement.dataset.theme === expected, 'login page lost remembered theme after logout');
       assert(!doc.querySelector('.theme-select'), 'login retains the redundant Theme dropdown');
@@ -1334,10 +1422,10 @@ await test('B12: login remembers the last authenticated user, not the previous s
       await ready('.user-btn');
       const expected = fixtureUsers[username].theme;
       assert(doc.documentElement.dataset.theme === expected, 'authenticated user theme was not restored');
-      const loggedOut = loaded();
       doc.querySelector('.menu-panel button').click();
-      await loggedOut;
       await ready('.auth-card');
+      assert(frame.contentDocument === doc, 'logout reloaded the page');
+      assert(doc.activeElement?.autocomplete === 'username', 'logout did not focus Username immediately');
       doc = frame.contentDocument;
       assert(doc.documentElement.dataset.theme === expected && !doc.querySelector('.theme-select') &&
         doc.querySelector('.theme-toggle').getAttribute('aria-label') === t(expected === 'dark' ? 'theme.to_light' : 'theme.to_dark'),
@@ -1525,7 +1613,9 @@ await test('U35: last sign-in and failed-attempt banners work without an operati
         'failed-attempt highlight/filter link is wrong');
     }
     await go('#/security-activity?event=LOGIN_FAILED');
-    assert(document.querySelector('main tbody tr')?.textContent.includes('LOGIN_FAILED') && document.querySelector('.back-link'), 'security page depends on the database or lacks Back');
+    assert(document.querySelector('main tbody tr')?.textContent.includes('LOGIN_FAILED') &&
+      ![...document.querySelectorAll('main a, main button')].some((node) => node.textContent.trim() === t('common.back')),
+      'security page depends on the database or retains standalone Back');
   } finally { app.state.boot.db = oldDb; app.state.boot.security_banner = oldBanner; window.dispatchEvent(new CustomEvent('po:password-changed')); await sleep(); await go('#/home'); }
 });
 await test('B35: Organize preview keeps table scroll and select identity across two refresh cycles', async () => {
@@ -1538,20 +1628,20 @@ await test('B35: Organize preview keeps table scroll and select identity across 
     await go('#/plans/1');
     const wrap = document.querySelector('main .table-wrap');
     const filter = document.querySelector('main select');
-    wrap.scrollTop = 200;
-    const scroll = wrap.scrollTop;
-    assert(scroll > 0, 'preview fixture is not scrollable');
+    window.scrollTo(0, 200);
+    const scroll = window.scrollY;
+    assert(scroll > 0 && wrap.scrollHeight === wrap.clientHeight, 'paginated preview must use page scroll, not an inner table scrollbar');
     filter.focus();
     const before = requests.filter((r) => r.url.startsWith('/api/plans/1')).length;
     await new Promise((resolve) => setTimeout(resolve, 8300));
     assert(requests.filter((r) => r.url.startsWith('/api/plans/1')).length >= before + 2, 'two refresh cycles did not occur');
-    assert(document.querySelector('main .table-wrap') === wrap && wrap.scrollTop === scroll, 'preview table was replaced or scrolled');
+    assert(document.querySelector('main .table-wrap') === wrap && window.scrollY === scroll, 'preview table was replaced or page scroll changed');
     assert(document.querySelector('main select') === filter && document.activeElement === filter, 'select was replaced or lost focus');
     planItemsFixture[0].note = 'file_changed';
     await new Promise((resolve) => setTimeout(resolve, 4200));
-    assert(document.querySelector('main .table-wrap') === wrap && wrap.scrollTop === scroll &&
+    assert(document.querySelector('main .table-wrap') === wrap && window.scrollY === scroll &&
       wrap.querySelector('tbody tr').textContent.includes(t('plan.note.file_changed')), 'changed preview data did not update in place: ' + JSON.stringify({
-        same: document.querySelector('main .table-wrap') === wrap, before: scroll, after: wrap.scrollTop,
+        same: document.querySelector('main .table-wrap') === wrap, before: scroll, after: window.scrollY,
         text: wrap.querySelector('tbody tr').textContent,
       }));
   } finally { planItemsFixture = []; planKind = 'review_plan'; await go('#/home'); }
@@ -1735,7 +1825,10 @@ await test('P3/P4: review dimensions and History wording are exact', async () =>
     operationsFixture = [{ id: 33, date: '2026-11-28T12:00:00Z', type: 'dedupe_apply', count: 35, user: 'synthetic', undone: 0 }];
     await go('#/report');
     assert(document.querySelector('.intro').textContent === 'Operations performed, their undo, and final verification.', 'History description wrong');
-    assert(document.querySelector('#operation-33 td:last-child').textContent === '0', 'Undone includes redundant text');
+    assert(document.querySelector('#operation-33 td:nth-child(5)').textContent === '0' &&
+      document.querySelector('#operation-33 a').textContent === t('review.open') &&
+      document.querySelector('#operation-33 button').textContent === t('report.undo_operation'),
+      'Undone includes redundant text or per-operation detail/undo actions are missing');
   } finally { dimensionsFixture = false; operationsFixture = []; await go('#/home'); }
 });
 await test('P5: absent and legacy analysis never show fabricated zero or historical queue results', async () => {
@@ -1765,7 +1858,7 @@ await test('P6/U49: immediate selectors are compact, clearable, URL-persistent a
   app.state.perms = { ...previous, global_dedupe: true };
   const cases = [
     ['#/jobs', '.filters select', 'completed', 'status', 'open'],
-    ['#/duplicates', '.filters select', 'global', 'scope', 'user'],
+    ['#/duplicates?scope=user', '.filters select', 'all', 'scope', 'all'],
     ['#/metadata', '.filters select', 'decided', 'status', 'pending'],
     ['#/plans/1', '.filters select', 'planned', 'status', ''],
   ];
@@ -1785,8 +1878,18 @@ await test('P6/U49: immediate selectors are compact, clearable, URL-persistent a
       assert(select.getBoundingClientRect().width < document.querySelector('main').getBoundingClientRect().width - 25, 'full-width select on ' + route);
       await app.route(); await sleep();
       assert(document.querySelector(selector).value === value, 'URL filter reconstruction failed on ' + route);
+      if (key === 'scope') {
+        assert(![...select.options].some((option) => option.value === 'global') &&
+          [...document.querySelectorAll('.filters button')].find((node) => node.textContent === t('logs.clear')).hidden,
+          'Global scope remains selectable or shared Scope is treated as a resettable filter');
+        const search = document.querySelector('.filters input[type="search"]');
+        search.value = 'synthetic'; search.dispatchEvent(new Event('input'));
+        search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sleep();
+      }
       [...document.querySelectorAll('.filters button')].find((node) => node.textContent === t('logs.clear')).click(); await sleep();
-      assert(document.querySelector(selector).value === defaultValue, 'Clear failed on ' + route);
+      assert(document.querySelector(selector).value === defaultValue &&
+        (key !== 'scope' || document.querySelector('.filters input[type="search"]').value === ''),
+        'Clear failed or reset the shared Scope on ' + route);
     }
     for (const route of ['#/logs', '#/security-activity', '#/admin/users', '#/admin/groups']) {
       await go(route);
@@ -1841,42 +1944,49 @@ await test('U49: Security searchable select, User and UTC dates apply immediatel
   assert(document.querySelector('.filters input[type="date"]').value === '2026-11-24', 'date did not survive URL reconstruction');
   await go('#/home');
 });
-await test('U49: admin list text waits for Enter/Apply; state dropdowns keep unapplied text', async () => {
+await test('U49/P35: admin list text waits for Enter without Apply; state dropdowns keep unapplied text', async () => {
   groupsFixture = [{ id: 'synthetic-group', name: 'Synthetic', active: true }];
   try {
     for (const route of ['#/admin/users', '#/admin/groups']) {
       await go(route);
       const text = document.querySelector('.filters input[type="search"]');
-      const apply = document.querySelector('.filter-apply');
+      assert(!document.querySelector('.filter-apply'), 'admin lists have an unnecessary Apply on ' + route);
+      assert(document.querySelector('.filters button').hidden, 'Clear appears for default admin filters on ' + route);
       text.value = 'missing-name'; text.dispatchEvent(new Event('input')); await sleep();
-      assert(document.querySelector('main tbody') && apply.classList.contains('pending') && !location.hash.includes('search='), 'typing applies admin search on ' + route);
+      assert(document.querySelector('main tbody') && !location.hash.includes('search='), 'typing applies admin search on ' + route);
       const state = [...document.querySelectorAll('.filters select')].at(-1);
       state.value = '1'; state.dispatchEvent(new Event('change')); await sleep();
       assert(document.querySelector('main tbody') && !location.hash.includes('search=') && text.value === 'missing-name', 'state commits pending admin search on ' + route);
       text.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sleep();
-      assert(!document.querySelector('main tbody') && location.hash.includes('search=missing-name') && !apply.classList.contains('pending'), 'Enter fails admin search on ' + route);
-      text.value = ''; text.dispatchEvent(new Event('input')); apply.click(); await sleep();
-      assert(document.querySelector('main tbody'), 'Apply fails admin search on ' + route);
+      assert(!document.querySelector('main tbody') && location.hash.includes('search=missing-name'), 'Enter fails admin search on ' + route);
+      text.value = ''; text.dispatchEvent(new Event('input'));
+      text.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sleep();
+      assert(document.querySelector('main tbody'), 'Enter fails to clear admin search on ' + route);
       await app.route(); await sleep();
       assert([...document.querySelectorAll('.filters select')].at(-1).value === '1', 'admin URL state reconstruction fails on ' + route);
       [...document.querySelectorAll('.filters button')].find((node) => node.textContent === t('logs.clear')).click(); await sleep();
       assert(!location.hash.includes('?'), 'admin Clear leaves filters on ' + route);
+      assert(document.querySelector('.filters button').hidden, 'Clear remains after restoring admin defaults on ' + route);
     }
   } finally { groupsFixture = []; await go('#/home'); }
 });
 await test('U48: managed defaults, name testing, validation and staged save confirmations', async () => {
   exclusionsFixture = { exclude: ['.*', '@eaDir', '#recycle', '$RECYCLE.BIN', 'lost+found', 'Thumbs.db', 'desktop.ini'] };
   const control = (key) => document.getElementById([...document.querySelectorAll('.modal label')].find((node) => node.textContent === t(key)).htmlFor);
+  const addControl = (key) => document.getElementById([...document.querySelectorAll('.settings-rc17-exclusion-add label')].find((node) => node.textContent === t(key)).htmlFor);
+  const add = async () => { document.querySelector('.settings-rc17-exclusion-add button').click(); await sleep(); };
   const clickModal = async (key) => { [...document.querySelectorAll('.modal button')].find((node) => node.textContent === t(key)).click(); await sleep(); };
   try {
     await go('#/admin/settings');
     assert(!document.querySelector('textarea') && document.querySelectorAll('.exclusions-list tbody tr').length === 7, 'exclusions remain free text or missing defaults');
     assert(document.querySelectorAll('.exclusions-list .badge').length === 7 && document.querySelector('.exclusions-list').textContent.includes(t('exclusions.default.hidden')), 'default tags/descriptions missing');
-    [...document.querySelectorAll('.exclusions-list button')].find((node) => node.textContent === t('exclusions.add')).click(); await sleep();
-    control('exclusions.pattern').value = '*'; await clickModal('common.save');
-    assert(document.querySelector('.modal-overlay'), 'exclude-all pattern accepted');
-    control('exclusions.pattern').value = 'Backup';
-    control('exclusions.description').value = 'Synthetic backup';
+    addControl('exclusions.pattern').value = '*'; await add();
+    assert(!document.querySelector('.settings-rc17-exclusion-add [role="alert"]').hidden &&
+      !document.querySelector('.modal-overlay'), 'exclude-all pattern accepted or error not inline');
+    addControl('exclusions.pattern').value = 'Backup';
+    addControl('exclusions.description').value = 'Synthetic backup';
+    await add();
+    [...document.querySelectorAll('.exclusions-list tbody tr')].find((node) => node.textContent.includes('Backup')).querySelector('button').click(); await sleep();
     control('exclusions.test_name').value = 'Backup'; control('exclusions.test_name').dispatchEvent(new Event('input')); await sleep();
     assert(document.querySelector('.exclusion-dialog [role="status"]').textContent === t('exclusions.matches', { patterns: 'Backup' }), 'name test does not report matching pattern');
     await clickModal('common.save');
@@ -1927,7 +2037,13 @@ await test('U48: Edit rejects duplicate/empty/invalid patterns and Restore defau
 if (app.state.view?.destroy) app.state.view.destroy();
 if (app.state.stopMetrics) app.state.stopMetrics();
 await test('U50/P7: scoped dashboard tiles, SVG text alternatives, responsive cards and menu bounds', async () => {
-  await go('#/home');
+  await go('#/home?scope=user');
+  assert(document.querySelector('.library-scope').value === 'user' &&
+    document.querySelector('.dashboard-kpi.red a').getAttribute('href') === '#/duplicates?scope=user' &&
+    document.querySelector('.dashboard-kpi.amber a').getAttribute('href') === '#/metadata?scope=user' &&
+    document.querySelector('.dashboard-kpi.green a').getAttribute('href') === '#/organize?scope=user',
+    'Home own-library links lost their shared scope');
+  await go('#/home?scope=all');
   const tiles = [...document.querySelectorAll('.dashboard-kpi')];
   assert(tiles.length === 4, 'dashboard must have four KPIs');
   assert(tiles.every((tile) => tile.querySelector('.kpi-number') && tile.querySelector('svg') && tile.querySelector('a')),
@@ -1955,24 +2071,26 @@ await test('P9/P10: no-source notice is singular and an empty duplicate preview 
   try {
     analysisStatus = { exists: false, empty: true, no_sources: true };
     for (const route of ['#/home', '#/duplicates', '#/metadata', '#/organize']) {
-      await go(route);
+      await go(route + '?scope=user');
       assert(document.querySelector('main').innerText.includes(t('admin.no_sources')), 'no-source guidance absent: ' + route);
       assert(!document.querySelector('.analysis-needed'), 'no-source guidance duplicated by analysis notice');
       assert(!document.querySelector('main').innerText.includes(t('dup.none')), 'no-source is represented as no duplicates');
     }
     analysisStatus = saved;
     analysisStatus = { exists: false, empty: true, no_sources: false, own_no_sources: true };
-    await go('#/duplicates?scope=global');
+    await go('#/duplicates?scope=all');
     assert(document.querySelector('.analysis-needed') && !document.querySelector('main').innerText.includes(t('dup.none')),
-      'missing global analysis was replaced by a private no-source or zero-result claim');
+      'missing all-library analysis was replaced by a private no-source or zero-result claim');
     analysisStatus = saved;
-    [...document.querySelectorAll('.filters button')].find((button) => button.textContent === t('logs.clear')).click(); await sleep(); await sleep();
-    assert(!document.querySelector('.analysis-needed'), 'clearing Global reused its missing-analysis state for My sources');
+    const scope = document.querySelector('.library-scope');
+    scope.value = 'user'; scope.dispatchEvent(new Event('change')); await sleep(); await sleep();
+    assert(!document.querySelector('.analysis-needed'), 'changing Scope reused missing all-library analysis for My Sources');
     planKind = 'dedupe_plan';
     await go('#/plans/1');
     const main = document.querySelector('main');
-    assert(main.innerText.includes(t('dashboard.no_duplicates')) && main.querySelector('.back-link').getAttribute('href') === '#/duplicates',
-      'old empty duplicate preview lacks its message/back link');
+    assert(main.innerText.includes(t('dashboard.no_duplicates')) &&
+      main.querySelector('.detail-header button').textContent === '← ' + t('nav.duplicates'),
+      'old empty duplicate preview lacks its message/list button');
     assert(!visible(main.querySelector('.filters')) && !main.innerText.includes(t('plan.execution')), 'empty preview exposes filters or Execution');
     await go('#/duplicates');
     assert(document.querySelector('.actions button').disabled, 'zero-group move preview is enabled');
@@ -1987,7 +2105,12 @@ await test('P8/U51: database sub-tabs, reset options OFF, exact preview and type
   tabs[2].click(); await sleep(); await sleep();
   assert([...document.querySelectorAll('.database-maintenance input[type="checkbox"]')].every((input) => !input.checked),
     'reset options are not OFF');
-  assert(document.querySelector('.database-maintenance .notice.error').textContent === t('reset.history_warning'), 'undo warning missing');
+  const warning = document.querySelector('.database-maintenance .notice.error');
+  assert(warning.hidden && warning.textContent === t('reset.history_warning'), 'unchecked history shows an undo warning');
+  document.querySelector('.database-maintenance input[type="checkbox"]').click();
+  assert(!warning.hidden, 'checked history lacks its undo warning');
+  document.querySelector('.database-maintenance input[type="checkbox"]').click();
+  assert(warning.hidden, 'unchecking history retains its undo warning');
   document.querySelector('.reset-wizard button').click(); await sleep(); await sleep();
   assert(document.querySelector('.reset-wizard tbody').textContent.includes('54') &&
     document.querySelector('.reset-wizard a').getAttribute('href') === '#/admin/transfer', 'exact preview or export-first link missing');
@@ -2065,7 +2188,7 @@ await test('P12/P15: only library cards have scope and metadata flagged means ne
   try {
     dashboardFixture = { metadata: { pending: 7, decided: 3, total: 10, needs_recheck: 2 }, jobs: {},
       years: [], cameras: [], undated: 54, files: { total: 1000000000000000, photos: 54, videos: 0 } };
-    await go('#/home');
+    await go('#/home?scope=all');
     const cards = [...document.querySelectorAll('.dashboard-card')];
     for (const card of cards) {
       const instance = [t('admin.users'), t('dashboard.system')].includes(card.querySelector('h2').textContent);
@@ -2091,7 +2214,7 @@ await test('P13: Home source notice follows instance/admin versus private/user s
   const saved = analysisStatus, role = user.role, perms = app.state.perms;
   try {
     analysisStatus = { exists: true, no_sources: false, own_no_sources: true };
-    await go('#/home');
+    await go('#/home?scope=all');
     assert(!document.querySelector('main').textContent.includes(t('admin.no_sources')), 'admin sees private no-source notice on all-library Home');
     for (const route of ['#/duplicates?scope=user', '#/metadata', '#/organize']) {
       await go(route);
@@ -2101,7 +2224,7 @@ await test('P13: Home source notice follows instance/admin versus private/user s
     await go('#/home');
     assert(document.querySelector('main').textContent.includes(t('admin.no_sources')), 'instance with no sources lacks notice');
     user.role = 'user';
-    app.state.perms = { ...perms, manage_users: false };
+    app.state.perms = { ...perms, manage_users: false, see_all_sources: false, global_dedupe: false };
     await go('#/home');
     assert(document.querySelector('main').textContent.includes(t('scan.no_sources')), 'source-less user notice lost');
     assert(!document.querySelector('.dashboard-card h2')?.textContent.includes(t('admin.users')), 'private dashboard leaked admin card');
@@ -2157,7 +2280,9 @@ await test('rc.16 P10: empty-scope actions remain visible, disabled and explaine
     assert(visible(preview) && preview.disabled && preview.title && preview.getAttribute('aria-description'), 'Preview disappeared or lacks a disabled reason');
     assert(visible(csv) && csv.getAttribute('aria-disabled') === 'true' && !csv.hasAttribute('href') &&
       csv.title && csv.getAttribute('aria-description'), 'CSV disappeared or remains actionable without groups');
-    assert(document.querySelector('.empty-state') && !document.querySelector('main .notice.warn'), 'empty scope lacks informational guidance');
+    assert([...document.querySelectorAll('main .notice')].filter((node) => node.textContent.includes(t('admin.no_sources'))).length === 1 &&
+      !document.querySelector('.empty-state') && !document.querySelector('main .notice.warn') &&
+      !document.querySelector('main').textContent.includes(t('analysis.no_results')), 'empty scope duplicates guidance or shows an irrelevant analyze prompt');
     await go('#/duplicates?scope=all');
     assert(!document.querySelector('main').textContent.includes(t('admin.no_sources')), 'All libraries shows a private no-source notice');
   } finally { analysisStatus = saved; await go('#/home'); }
@@ -2179,15 +2304,16 @@ await test('rc.16 P17/P17b: picker, exact test invalidation and same-database re
   await go('#/admin/database');
   [...document.querySelectorAll('[role="tab"]')].find((node) => node.textContent === t('db.switch_tab')).click();
   const panel = document.querySelector('.database-switch');
-  assert(panel.querySelectorAll('input[type="radio"]').length === 2 && !panel.querySelector('input[type="text"]'), 'database type cards or Browse-only SQLite selection missing');
-  assert(panel.querySelectorAll('code').length === 1 && panel.querySelector('code').textContent === '', 'new SQLite path was prefilled');
+  assert(panel.querySelectorAll('.database-types input[type="radio"]').length === 2 &&
+    panel.querySelectorAll('.rc17-db-file-choices input[type="radio"]').length === 2, 'database type cards or existing/create choices missing');
+  assert(panel.querySelector('.rc17-db-path input').readOnly && panel.querySelector('.rc17-db-path input').value === '', 'SQLite path was prefilled or is editable');
   [...panel.querySelectorAll('button')].find((node) => node.textContent === t('picker.browse')).click(); await sleep(); await sleep();
   const dialog = document.querySelector('.picker-dialog');
-  assert(dialog?.open && [...dialog.querySelectorAll('button')].find((node) => node.textContent === 'not-a-database.txt').disabled,
+  assert(dialog?.open && !dialog.textContent.includes('not-a-database.txt') && !dialog.textContent.includes('folder/'),
     'picker failed to open or permits unsupported files');
   assert(dialog.querySelectorAll('th').length === 3, 'picker lacks name/size/date columns');
-  [...dialog.querySelectorAll('button')].find((node) => node.textContent === 'synthetic.sqlite3').click();
-  [...dialog.querySelectorAll('button')].find((node) => node.textContent === t('browser.choose')).click(); await sleep(); await sleep();
+  [...dialog.querySelectorAll('tbody tr')].find((node) => node.textContent.includes('synthetic.sqlite3')).click();
+  [...dialog.querySelectorAll('button')].find((node) => node.textContent === t('picker.select_file')).click(); await sleep(); await sleep();
   [...panel.querySelectorAll('button')].find((node) => node.textContent === t('db.test_new')).click(); await sleep(); await sleep();
   assert(panel.textContent.includes(t('db.same_current')) &&
     [...panel.querySelectorAll('button')].find((node) => node.textContent === t('db.switch')).disabled, 'same-database target is not refused clearly');
@@ -2213,16 +2339,19 @@ await test('rc.16 P18/P19: camera make prefix and round full-width chart axes', 
   } finally { dashboardFixture = null; await go('#/home'); }
 });
 await test('rc.16 P23: normal-user Libraries and Jobs fill their row', async () => {
-  const role = user.role;
+  const role = user.role, perms = app.state.perms;
   try {
     user.role = 'user';
+    app.state.perms = { ...perms, manage_users: false, see_all_sources: false, global_dedupe: false };
     await go('#/home');
-    const row = [...document.querySelectorAll('.dashboard > .dashboard-two')].find((node) => node.querySelectorAll('.dashboard-card').length === 2 &&
-      node.querySelector('.dashboard-card h2').textContent === t('dashboard.libraries'));
+    const row = document.querySelector('.dashboard > .dashboard-resources.dashboard-two');
+    assert(row && row.querySelectorAll('.dashboard-card').length === 2 &&
+      row.querySelector('.dashboard-card h2').textContent === t('dashboard.libraries'),
+      'normal-user resource row must contain only Libraries and Jobs');
     const cards = [...row.querySelectorAll('.dashboard-card')];
     const expected = innerWidth > 600 ? (row.clientWidth - 16) / 2 : row.clientWidth;
     assert(cards.every((node) => Math.abs(node.getBoundingClientRect().width - expected) <= 2), 'normal-user row retains empty admin-card gaps');
-  } finally { user.role = role; await go('#/home'); }
+  } finally { user.role = role; app.state.perms = perms; await go('#/home'); }
 });
 await test('rc.16 System: six admin cards and exact storage warning thresholds', async () => {
   await go('#/home');
@@ -2231,16 +2360,42 @@ await test('rc.16 System: six admin cards and exact storage warning thresholds',
   const { renderSystem } = await import('../frontend/static/js/system.js');
   const section = renderSystem({ ...metrics, volumes: {
     data: { total: 1000, used: 850, free: 100, used_pct: 85, device: 1, reserved: 50 },
-    state: { total: 1000, used: 950, free: 50, used_pct: 95, device: 1, reserved: 0 },
+    state: { total: 1000, used: 950, free: 50, used_pct: 95, device: 2, reserved: 0 },
   } });
   assert(section.querySelectorAll('progress.warn').length === 1 && section.querySelectorAll('progress.crit').length === 1,
     'System storage does not warn exactly at 85/95 percent');
-  assert(section.textContent.includes(t('system.same_disk')) &&
-    section.textContent.includes(t('disk.reserved', { size: fmt.bytes(50) })), 'same disk/reserved notes missing');
+  assert(!section.textContent.includes(t('system.same_disk')) &&
+    section.textContent.includes(t('disk.reserved', { size: fmt.bytes(50) })), 'different disks/reserved notes wrong');
+  for (const [percent, expected] of [[84.9, ''], [85, 'warn'], [94.9, 'warn'], [95, 'crit']]) {
+    const volume = { total: 1000, used: percent * 10, free: 1000 - percent * 10, used_pct: percent, device: 1, reserved: 0 };
+    const shared = renderSystem({ ...metrics, volumes: { data: volume, state: volume } });
+    const bars = [...shared.querySelectorAll('progress')];
+    assert(bars.length === 1 && bars[0].className === expected, 'same disk threshold/bar count wrong at ' + percent);
+    assert(shared.textContent.includes(t('system.same_disk')) && shared.textContent.includes('/data · /state'),
+      'same-disk explanation missing');
+  }
 });
+}
+if (!interactive) {
+  await test('rc.17 Database, Contextual Picker and Maintenance Regression Gate', async () => {
+    const frame = document.createElement('iframe');
+    frame.title = 'Isolated database regression tests';
+    frame.src = 'frontend.html?rc17-database-only&theme=' + encodeURIComponent(document.documentElement.dataset.theme || 'light');
+    frame.style.inlineSize = '100%';
+    frame.style.blockSize = '1000px';
+    document.body.append(frame);
+    try {
+      for (let attempt = 0; attempt < 1000 && !frame.contentWindow?.testsDone; attempt++) await sleep();
+      assert(frame.contentWindow?.testsDone, 'Database regression module did not finish');
+      const databaseResults = frame.contentWindow.testResults;
+      results.push(...databaseResults);
+      assert(databaseResults.every((result) => result.passed), JSON.stringify(databaseResults.filter((result) => !result.passed)));
+    } finally { frame.remove(); }
+  });
 }
 window.testResults = results;
 window.testsDone = true;
+}
 </script>
 </body>
 </html>

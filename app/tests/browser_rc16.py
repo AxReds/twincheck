@@ -136,9 +136,10 @@ def restart_gate(browser, inst, password):
                         assert response.headers["cache-control"] == "no-cache"
                         assert response.headers["etag"] == old.headers["etag"]
                     page.goto(base + "/#/duplicates?scope=user")
-                    preview = page.get_by_role("button", name="Preview move to duplicates folder", exact=True)
+                    preview = page.get_by_role("button", name="Preview Move to Duplicates Folder", exact=True)
                     preview.wait_for(state="visible")
-                    page.locator("main .empty-state").wait_for(state="visible")
+                    page.locator("main .notice").first.wait_for(state="visible")
+                    assert page.locator("main .empty-state").count() == 0, "No-source guidance is duplicated"
                     assert preview.is_visible() and preview.is_disabled()
                     assert preview.get_attribute("aria-description")
                     csv = page.locator("main a[download]")

@@ -1,5 +1,5 @@
 // Reusable UI pieces: job progress, polling, source picker, folder browser.
-import { h, button, badge, progress, mount, toast, instant, field, modal, dataView } from './dom.js';
+import { h, button, badge, progress, mount, toast, instant, field, modal, dataView, actionAvailability } from './dom.js';
 import { t, fmt, currentLang, setLanguage } from './i18n.js';
 import { get, post, ApiError } from './api.js';
 
@@ -140,10 +140,12 @@ export function comboBox({ options, value = '', onChange = () => {}, searchKey =
 export function analysisSummary(population) {
   if (!population) return null;
   const counters = { ...population, flagged: population.needs_recheck || 0 };
+  const unreadable = population.analysis_unreadable !== undefined
+    ? ' ' + t('meta.unreadable_scope', { analysis: population.analysis_unreadable, current: population.unreadable }) : '';
   return h('div', { class: 'analysis-population' },
     h('p', { class: 'summary' }, t('meta.compact_summary', counters), ' ',
-      h('span', { tabindex: '0', role: 'note', title: t('meta.latest_population', counters) + ' ' + t('meta.current_population', population) + ' ' + t('meta.flagged_help'),
-        'aria-label': t('meta.latest_population', counters) + ' ' + t('meta.current_population', population) + ' ' + t('meta.flagged_help') }, 'ⓘ')));
+      h('span', { tabindex: '0', role: 'note', title: t('meta.latest_population', counters) + ' ' + t('meta.current_population', population) + ' ' + t('meta.flagged_help') + unreadable,
+        'aria-label': t('meta.latest_population', counters) + ' ' + t('meta.current_population', population) + ' ' + t('meta.flagged_help') + unreadable }, 'ⓘ')));
 }
 
 export function tablePaging(userId, name, go) {
@@ -151,6 +153,8 @@ export function tablePaging(userId, name, go) {
   let choice = '50';
   try { choice = localStorage.getItem(key) || choice; }
   catch (error) { toast(t('common.rows_storage_unavailable'), 'warn'); }
+  const requested = new URLSearchParams(location.hash.split('?')[1] || '').get('limit');
+  if (requested) choice = requested;
   if (!['10', '50', '100', 'all'].includes(choice)) choice = '50';
   const select = h('select', { class: 'rows-per-page', 'data-table': name },
     ['10', '50', '100', 'all'].map((value) => h('option', { value, selected: value === choice },
@@ -174,6 +178,7 @@ export function tablePaging(userId, name, go) {
     if (!await approve()) { choice = previous; select.value = choice; return; }
     try { localStorage.setItem(key, choice); }
     catch (error) { toast(t('common.rows_storage_unavailable'), 'warn'); }
+    pageFilters().save({ limit: choice, offset: '', scroll: '' });
     go(0);
   });
   return {
@@ -200,16 +205,15 @@ export function tablePaging(userId, name, go) {
 
 export function jobBadge(status) { return badge(t('job.status.' + status), STATUS_CLASS[status] || ''); }
 
-export function libraryScope(state, name, fallback = 'user', global = false) {
-  const key = `tc-scope:${state.user.id}:${name}`;
-  let stored = fallback;
+export function libraryScope(state, name, fallback = 'user') {
+  const key = `tc-scope:${state.user.id}`;
+  let stored = 'user';
   try { stored = localStorage.getItem(key) || stored; }
   catch (error) { toast(t('common.rows_storage_unavailable'), 'warn'); }
   const query = new URLSearchParams(location.hash.split('?')[1] || '');
-  const select = h('select', { class: 'library-scope' },
+  const select = h('select', { class: 'library-scope', hidden: !state.perms.see_all_sources },
     h('option', { value: 'user' }, t('dup.scope_user')),
-    state.perms.see_all_sources ? h('option', { value: 'all' }, t('dashboard.all_libraries')) : null,
-    global && state.perms.global_dedupe ? h('option', { value: 'global' }, t('dup.scope_global')) : null);
+    state.perms.see_all_sources ? h('option', { value: 'all' }, t('dashboard.all_libraries')) : null);
   select.value = query.get('scope') || stored;
   if (!select.value) select.value = 'user';
   const remember = () => {
@@ -222,8 +226,12 @@ export function libraryScope(state, name, fallback = 'user', global = false) {
   return select;
 }
 
+let ownWorkflow = null;
+export function setWorkflow(status) { ownWorkflow = status; }
+
 export function stepGuide(current, status) {
-  const done = status?.completed_steps || (status?.exists ? [1] : []);
+  const workflow = ownWorkflow || status;
+  const done = workflow?.completed_steps || (workflow?.exists ? [1] : []);
   const steps = [
     [1, 'analysis.step_analyze', '#/analyze'],
     [2, 'analysis.step_review', '#/duplicates'],
@@ -234,9 +242,11 @@ export function stepGuide(current, status) {
     steps.map(([number, label, href]) => h('li', {
       class: number === current ? 'current' : (done.includes(number) ? 'done' : ''),
       'aria-current': number === current ? 'step' : undefined,
-    }, number === current
-      ? h('span', {}, t(label))
-      : h('a', { href }, done.includes(number) ? t('analysis.step_done', { step: t(label) }) : t(label)))));
+    }, h(number === current ? 'span' : 'a', {
+      href: number === current ? undefined : href,
+      title: done.includes(number) && workflow?.completed_dates?.[number]
+        ? t('analysis.done_on', { date: fmt.date(workflow.completed_dates[number]) }) : undefined,
+    }, done.includes(number) ? '\u2713 ' + t(label) : t(label)))));
 }
 
 export function databaseNotice(state) {
@@ -275,10 +285,15 @@ export function jobCard(job, onChange) {
   const phaseText = phaseMatch
     ? t('job.pipeline_phase', { phase: phaseMatch[1], name: t('job.analysis_phase.' + phaseMatch[2]) })
     : job.phase ? t('job.phase', { phase: job.phase }) : '';
+  if (job.can_write === false) {
+    for (const control of actions.filter((node) => node.tagName === 'BUTTON'))
+      actionAvailability(control, false, t('error.library_owner_only'));
+  }
   return h('div', { class: 'job-card' },
     h('div', { class: 'job-head' }, h('strong', {}, t('job.kind.' + job.kind)), ' ', h('span', { class: 'muted' }, '#' + job.id), ' ', jobBadge(job.status),
       job.owner ? h('span', { class: 'muted' }, ' · ' + job.owner) : null),
     job.status === 'running' || job.status === 'queued' ? progress(job.progress_done, job.progress_total) : null,
+    job.message === 'waiting_for_job' ? h('p', { class: 'hint', role: 'status' }, t('job.waiting_for_job')) : null,
     h('div', { class: 'job-meta' }, pipelineResult || scanResult || [(phaseText ? phaseText + ' · ' : ''), count].join(''),
       job.updated_at ? [' · ', instant(job.updated_at)] : ''),
     job.status === 'interrupted' && !['scan', 'verify', 'reconcile'].includes(job.kind) ? h('p', { class: 'notice warn' }, t('job.needs_confirmation')) : null,
@@ -371,12 +386,14 @@ export function filterControls(fields, onApply, defaults = {}) {
     const pending = deferred.some(([key, control]) => read(control) !== applied[key]);
     apply.classList.toggle('pending', pending);
     apply.setAttribute('aria-label', t(pending ? 'filters.pending' : 'logs.apply'));
+    if (clear) clear.hidden = !Object.keys(fields).some((key) => applied[key] !== (defaults[key] ?? ''));
   };
   const commit = () => {
     url.save(applied);
     dirty();
     Promise.resolve().then(onApply).catch((error) => toast(error.message, 'error'));
   };
+  let clear = null;
   for (const [key, control] of Object.entries(fields)) {
     applied[key] = url.get(key);
     write(control, applied[key]);
@@ -389,13 +406,14 @@ export function filterControls(fields, onApply, defaults = {}) {
       });
     } else input.addEventListener('change', () => { applied[key] = read(control); commit(); });
   }
-  const clear = button('logs.clear', () => {
+  clear = button('logs.clear', () => {
     for (const [key, control] of Object.entries(fields)) {
       applied[key] = defaults[key] ?? '';
       write(control, applied[key]);
     }
     commit();
   });
+  dirty();
   return { get: (key) => applied[key], apply: deferred.length ? apply : null, clear };
 }
 

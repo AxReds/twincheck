@@ -2,7 +2,7 @@
 import { h, mount, clear, toast, dataView } from './dom.js';
 import { t, fmt, setLanguage, listLocales, browserLanguage, onLanguage } from './i18n.js';
 import { get, post, setCsrf, cancelReads, setDatabaseNamespace } from './api.js';
-import { poll, stopPolling, resumePolling, databaseNotice, refreshBlocked, langSelect } from './components.js';
+import { poll, stopPolling, resumePolling, databaseNotice, refreshBlocked, langSelect, setWorkflow } from './components.js';
 import { setThemeUser, themeSelect, themeToggle } from './theme.js';
 import { icon } from './icons.js';
 import { renderSetup } from './views/setup.js';
@@ -16,9 +16,9 @@ export const state = { boot: null, user: null, locales: [], perms: {}, stopMetri
 const root = document.getElementById('app');
 
 const ROUTES = [
-  [/^#\/?$/, () => tool.home], [/^#\/home$/, () => tool.home], [/^#\/analyze(?:\?.*)?$/, () => tool.scan],
+  [/^#\/?$/, () => tool.home], [/^#\/home(?:\?.*)?$/, () => tool.home], [/^#\/analyze(?:\?.*)?$/, () => tool.scan],
   [/^#\/duplicates(?:\?.*)?$/, () => tool.duplicates], [/^#\/metadata(?:\/(review))?(?:\?.*)?$/, () => tool.metadata],
-  [/^#\/metadata\/review\/(\d+)$/, () => review.item], [/^#\/organize(?:\?.*)?$/, () => tool.organize], [/^#\/plans\/(\d+)(?:\?.*)?$/, () => tool.plan],
+  [/^#\/metadata\/review\/(\d+)(?:\?.*)?$/, () => review.item], [/^#\/organize(?:\?.*)?$/, () => tool.organize], [/^#\/plans\/(\d+)(?:\?.*)?$/, () => tool.plan],
   [/^#\/report(?:\?.*)?$/, () => tool.report], [/^#\/jobs(?:\?.*)?$/, () => tool.jobs], [/^#\/logs(?:\?.*)?$/, () => tool.logs], [/^#\/me$/, () => tool.me],
   [/^#\/admin\/users(?:\?.*)?$/, () => admin.users], [/^#\/admin\/groups(?:\?.*)?$/, () => admin.groups], [/^#\/admin\/settings$/, () => admin.settings],
   [/^#\/admin\/database$/, () => admin.database], [/^#\/admin\/transfer$/, () => transferView.transfer],
@@ -214,9 +214,11 @@ window.addEventListener('po:database-changed', () => {
 });
 
 async function logout() {
-  try { await post('/api/logout'); } catch (e) { /* ignore */ }
-  location.hash = '#/home';
-  location.reload();
+  try { await post('/api/logout'); }
+  catch (error) { toast(error.message, 'error'); return; }
+  clearSession();
+  history.replaceState(null, '', '#/login');
+  renderLogin(root, state, boot);
 }
 
 let lastMetrics = null;
@@ -250,7 +252,7 @@ export async function route() {
   const menuClosed = closeUserMenu(true);
   if (state.view && state.view.destroy) state.view.destroy();
   state.view = null;
-  const hash = location.hash || '#/home';
+  let hash = location.hash || '#/home';
   if (state.boot.recovery_mode && hash !== '#/admin/database') {
     history.replaceState(null, '', '#/admin/database');
     state.view = await admin.database(activeShell.main, state);
@@ -269,8 +271,12 @@ export async function route() {
     return route();
   }
   if ((hash === '#/admin' || hash.startsWith('#/admin/')) && !state.perms.manage_users) {
-    location.hash = '#/home';
+    mount(clear(activeShell.main), h('h1', {}, t('error.not_allowed')));
     return;
+  }
+  if (!ROUTES.some(([pattern]) => pattern.test(hash)) || !validParameters(hash)) {
+    hash = '#/home';
+    history.replaceState(null, '', hash);
   }
   highlightSection(hash);
   const main = clear(shell.main);
@@ -278,6 +284,7 @@ export async function route() {
   if (!found) { mount(main, h('p', {}, t('error.not_found'))); return; }
   const m = hash.match(found[0]);
   try {
+    if (!state.boot.recovery_mode) setWorkflow(await get('/api/library/workflow'));
     const view = (await found[1]()(main, state, m.slice(1))) || null;
     if (generation !== routeGeneration || shell !== activeShell) { if (view?.destroy) view.destroy(); return; }
     state.view = view;
@@ -288,6 +295,26 @@ export async function route() {
   } catch (e) {
     if (generation === routeGeneration && shell === activeShell) mount(main, h('p', { class: 'notice error' }, e.message || t('error.generic', { code: '' })));
   }
+}
+
+function validParameters(hash) {
+  const enums = {
+    scope: ['user', 'all'], status: ['all', 'pending', 'decided', 'planned', 'blocked', 'done', 'failed', 'skipped',
+      'needs_recheck', 'queued', 'running', 'paused', 'interrupted', 'completed', 'cancelled', 'open', 'undone', 'in_progress'],
+    level: ['DEBUG', 'INFO', 'WARNING', 'ERROR'], role: ['admin', 'administrator', 'user'],
+    active: ['0', '1'], only_present: ['0', '1'], limit: ['10', '50', '100', 'all'],
+  };
+  for (const [key, value] of new URLSearchParams(hash.split('?')[1] || '')) {
+    if (enums[key]) { if (!enums[key].includes(value)) return false; }
+    else if (['offset', 'page', 'scroll', 'operation', 'job_id'].includes(key)) {
+      if (!/^\d{1,10}$/.test(value)) return false;
+    } else if (['owner', 'user', 'edit', 'kind', 'event', 'since', 'until', 'source_id'].includes(key)) {
+      if (!/^[A-Za-z0-9_:T.Z+-]{1,100}$/.test(value)) return false;
+    } else if (['search', 'q', 'reason', 'return'].includes(key)) {
+      if (value.length > 2000 || /[<>"\\]|javascript:|\.\.\//i.test(value)) return false;
+    } else return false;
+  }
+  return true;
 }
 
 function highlightSection(hash) {

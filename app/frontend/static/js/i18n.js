@@ -76,15 +76,18 @@ export function t(key, params = {}) {
 }
 
 export const fmt = {
-  number(n, opts) { return n === null || n === undefined ? t('common.na') : new Intl.NumberFormat(lang, opts).format(n); },
-  percent(p) { return p === null || p === undefined ? t('common.na') : new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(p) + '\u00a0%'; },
+  number(n, opts) {
+    return n === null || n === undefined ? t('common.na') : new Intl.NumberFormat(lang, opts).format(n).replace(/ /g, '\u00a0');
+  },
+  unit(n, unit, opts = {}) { return fmt.number(n, { style: 'unit', unit, unitDisplay: 'short', ...opts }); },
+  percent(p) { return p === null || p === undefined ? t('common.na') : fmt.number(p, { maximumFractionDigits: 1 }) + '\u00a0%'; },
   bytes(n) {
     if (n === null || n === undefined) return t('common.na');
     const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'];
     let i = 0; let v = Number(n);
     while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
-    if (i === 0) return t('dashboard.bytes', { count: v });
-    return new Intl.NumberFormat(lang, { style: 'unit', unit: units[i], unitDisplay: 'short', maximumFractionDigits: i ? 1 : 0 }).format(v);
+    if (i === 0) return t('dashboard.bytes', { count: v }).replace(/ /g, '\u00a0');
+    return fmt.unit(v, units[i], { maximumFractionDigits: 1 });
   },
   date(iso, timeZone) {
     if (!iso) return t('common.na');
@@ -123,9 +126,9 @@ export const fmt = {
     if (sec === null || sec === undefined) return t('common.na');
     const s = Math.floor(sec); const d = Math.floor(s / 86400); const h = Math.floor((s % 86400) / 3600); const m = Math.floor((s % 3600) / 60);
     const parts = [];
-    if (d) parts.push(new Intl.NumberFormat(lang, { style: 'unit', unit: 'day', unitDisplay: 'narrow' }).format(d));
-    if (h || d) parts.push(new Intl.NumberFormat(lang, { style: 'unit', unit: 'hour', unitDisplay: 'narrow' }).format(h));
-    parts.push(new Intl.NumberFormat(lang, { style: 'unit', unit: 'minute', unitDisplay: 'narrow' }).format(m));
+    if (d) parts.push(fmt.unit(d, 'day', { unitDisplay: 'narrow' }));
+    if (h || d) parts.push(fmt.unit(h, 'hour', { unitDisplay: 'narrow' }));
+    parts.push(fmt.unit(m, 'minute', { unitDisplay: 'narrow' }));
     return parts.join(' ');
   },
 };

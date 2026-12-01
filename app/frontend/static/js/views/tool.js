@@ -1,9 +1,9 @@
 // Tool pages: home, scan, duplicates, metadata, organise, plans, report & undo, jobs, logs, personal settings.
 import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability } from '../dom.js';
-import { t, fmt } from '../i18n.js';
+import { t, fmt, has } from '../i18n.js';
 import { get, post } from '../api.js';
-import { jobList, jobCard, sourceSelect, folderBrowser, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope } from '../components.js';
-import { reviewCounts, list as reviewQueue } from './review.js';
+import { jobList, jobCard, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope } from '../components.js';
+import { list as reviewQueue, listReturnLink, detailNavigation, restoreListScroll, trackListScroll } from './review.js';
 import { renderDashboard, analysisNotice as missingAnalysisNotice } from '../dashboard.js';
 import { pickPath } from '../picker.js';
 
@@ -11,8 +11,7 @@ function page(main, titleKey, introKey, ...body) {
   const guide = body[0]?.classList?.contains('step-guide') ? body.shift() : null;
   const hidden = ['scan.title', 'dup.title', 'meta.title', 'org.title', 'report.title', 'jobs.title', 'logs.title'].includes(titleKey);
   mount(main, h('h1', { class: hidden ? 'sr-only' : '' }, t(titleKey)), guide,
-    introKey ? h('p', { class: 'intro' }, t(introKey)) : null, ...body,
-    titleKey === 'security.activity' ? h('a', { class: 'back-link btn', href: '#/home' }, t('common.back')) : null);
+    introKey ? h('p', { class: 'intro' }, t(introKey)) : null, ...body);
 }
 
 async function startJob(url, body, then, control = null) {
@@ -75,86 +74,88 @@ export async function home(main, state) {
 function card(k, v) { return h('div', { class: 'card' }, h('div', { class: 'card-label' }, t(k)), h('div', { class: 'card-value' }, v)); }
 
 // --- scan -------------------------------------------------------------------------------------
-function noSources(state, tool = '') {
+function noSources(state, tool = 'home') {
   return state.perms.manage_users
     ? h('p', { class: 'notice' }, t('admin.no_sources'), ' ',
-      tool ? t('library.no_sources_admin', { scope: t('dashboard.all_libraries') }) : null, ' ',
-      tool ? h('a', { href: '#/' + tool + '?scope=all' }, t('dashboard.all_libraries')) : null, ' ',
-      h('a', { href: '#/admin/users' }, t('nav.admin'), ' → ', t('admin.users')),
-      ': ', t('admin.edit'), ' → ', t('admin.sources'))
+      tool ? h('a', { class: 'btn small', href: '#/' + tool + '?scope=all' }, t('library.show_all')) : null,
+      ' · ', h('a', { class: 'btn small', href: '#/admin/users?edit=' + encodeURIComponent(state.user.id) }, t('library.assign_sources')))
     : h('p', { class: 'notice warn' }, t('scan.no_sources'));
 }
 
 export async function scan(main, state) {
   const { select, sources, canBrowse, scanSelection } = await sourceSelect();
-  const adminBrowse = Boolean(state.perms.see_all_sources);
   if (state.scanPath === null && scanSelection) state.scanPath = scanSelection.path;
-  const selectedSource = () => sources.find((s) => s.path_rel === state.scanPath ||
-    (!adminBrowse && state.scanPath?.startsWith(s.path_rel + '/')));
+  const selectedSource = () => sources.find((s) => s.path_rel === state.scanPath) ||
+    sources.find((s) => state.scanPath !== null && (s.path_rel === '' || state.scanPath?.startsWith(s.path_rel + '/')));
+  if (!selectedSource()) state.scanPath = null;
   select.value = selectedSource()?.id || '';
   const adhocLabel = h('code', {});
   const noSelection = h('p', { class: 'notice warn', role: 'status' }, t('scan.choose_folder'));
+  let analyzeButton = null, activeJob = false;
+  const allScope = state.perms.see_all_sources && new URLSearchParams(location.hash.split('?')[1] || '').get('scope') === 'all';
+  const updateAvailability = () => {
+    if (analyzeButton && !analyzeButton.dataset.pending)
+      actionAvailability(analyzeButton, sources.length && state.scanPath !== null && !allScope && !activeJob,
+        t(allScope ? 'error.library_owner_only' : !sources.length ? state.perms.manage_users ? 'admin.no_sources' : 'scan.no_sources' :
+          activeJob ? 'job.waiting_for_job' : 'scan.choose_folder'));
+  };
   const updateSelection = () => {
-    const source = selectedSource();
     adhocLabel.textContent = state.scanPath === null ? '' : state.scanPath;
     noSelection.hidden = state.scanPath !== null;
     select.value = selectedSource()?.id || '';
-    browser?.querySelector('.browser')?.dispatchEvent(new Event('po:folder-selected'));
-    const summary = browser?.querySelector('summary');
-    if (summary) summary.textContent = t(state.scanPath !== null ? 'scan.change_folder' :
-      adminBrowse ? 'scan.browse_data' : 'scan.choose_folder');
+    updateAvailability();
   };
-  const browser = canBrowse ? h('details', { class: 'panel' }, h('summary', {}, t(adminBrowse ? 'scan.browse_data' : 'scan.choose_folder')),
-    folderBrowser((p) => { state.scanPath = p; updateSelection(); }, state.scanPath ?? (adminBrowse ? '' : null), () => state.scanPath)) : null;
   select.addEventListener('change', () => {
     state.scanPath = sources.find((s) => s.id === select.value)?.path_rel ?? null;
     updateSelection();
-    browser?.querySelector('.browser')?.dispatchEvent(new CustomEvent('po:folder-browse', { detail: state.scanPath }));
   });
   updateSelection();
   const flowStatus = await analysisState(selectedSource()?.id || '');
-  let analyzeButton = null;
-  const allLibraries = state.perms.see_all_sources && new URLSearchParams(location.hash.split('?')[1] || '').get('scope') === 'all'
-    ? await get('/api/dashboard') : null;
+  const allLibraries = allScope ? await get('/api/dashboard?scope=all') : null;
   page(main, 'scan.title', 'scan.intro',
     stepGuide(1, flowStatus), flowStatus.exists ? analysisNotice(flowStatus, true) : null,
     allLibraries ? h('section', { class: 'notice' }, h('strong', {}, t('dashboard.all_libraries')), h('p', {},
       t('dashboard.files'), ': ', fmt.number(allLibraries.files.total), ' · ', t('dashboard.media', allLibraries.files)),
       table(['dashboard.library', 'admin.col_user', 'dashboard.indexed_size'], allLibraries.libraries.map((library) =>
         h('tr', {}, h('td', {}, library.label), h('td', {}, library.owner), h('td', {}, fmt.bytes(library.indexed_bytes)))))) : null,
-    sources.length ? field('scan.source', select) : noSources(state),
-    button('picker.browse', async () => {
-      const path = await pickPath();
-      if (path) { state.scanPath = path.path; updateSelection(); }
-    }),
-    browser, h('p', {}, t('scan.adhoc_selected'), ' ', adhocLabel), noSelection,
+    sources.length ? field('scan.source', select) : noSources(state, 'analyze'),
+    sources.length && canBrowse ? button('scan.change_folder', async () => {
+      const path = await pickPath('folder');
+      if (path) {
+        state.scanPath = path.path;
+        if (!selectedSource()) state.scanPath = null;
+        updateSelection();
+      }
+    }) : null,
+    sources.length ? h('p', {}, t('scan.adhoc_selected'), ' ', adhocLabel) : null, sources.length ? noSelection : null,
     h('div', { class: 'actions' },
-      (sources.length || canBrowse) ? (analyzeButton = button('scan.analyze_library', (event) => {
+      analyzeButton = button('scan.analyze_library', (event) => {
         if (state.scanPath === null) { noSelection.hidden = false; return; }
         const source = selectedSource();
         startJob('/api/library/analyze', source
           ? { source_id: source.id, ...(state.scanPath !== source.path_rel ? { path: state.scanPath } : {}) }
           : { path: state.scanPath },
           null, event.currentTarget);
-      }, 'primary')) : null),
+      }, 'primary')),
     h('h2', {}, t('scan.jobs')));
   const jl = jobList(main, 'kind=analyze_library&limit=3', { onData: (items) => {
-    if (analyzeButton && !analyzeButton.dataset.pending)
-      analyzeButton.disabled = items.some((j) => ['queued', 'running'].includes(j.status));
+    activeJob = items.some((j) => ['queued', 'running'].includes(j.status));
+    updateAvailability();
   }});
-  main.appendChild(h('a', { class: 'history-link', href: '#/jobs?kind=analyze_library' }, t('scan.all_analysis_jobs')));
+  updateAvailability();
   return { destroy: jl.stop };
 }
 
 // --- duplicates ------------------------------------------------------------------------------
 export async function duplicates(main, state) {
-  const filters = pageFilters({ scope: 'user' });
-  let offset = 0;
+  const filters = pageFilters();
+  let offset = Math.max(0, Number(filters.get('offset')) || 0);
   const list = h('div', {});
   const summary = h('p', { class: 'summary' });
-  const scopeSel = libraryScope(state, 'duplicates', 'user', true);
-  scopeSel.value = filters.get('scope');
+  const scopeSel = libraryScope(state, 'duplicates');
   const scope = () => (scopeSel ? scopeSel.value : 'user');
+  const search = h('input', { type: 'search', value: filters.get('search'), 'aria-label': t('library.file_search') });
+  let appliedSearch = search.value;
   const storedStatus = await get('/api/analysis/status?scope=' + scope());
   let flowStatus = scope() === 'user' ? { ...await analysisState(), no_sources: storedStatus.no_sources } : storedStatus;
   let flowScope = scope();
@@ -174,13 +175,13 @@ export async function duplicates(main, state) {
     if (csvLink.getAttribute('aria-disabled') === 'true') event.preventDefault();
   });
   const actions = h('div', { class: 'actions' }, previewButton, csvLink);
-  const pagination = tablePaging(state.user.id, 'duplicates', (o) => { offset = o; refresh(); });
+  const pagination = tablePaging(state.user.id, 'duplicates', (o) => { offset = o; filters.save({ offset }); refresh(); });
   const load = async () => {
     previewButton.disabled = true;
     csvLink.setAttribute('aria-disabled', 'true');
     const generation = ++loadGeneration;
     const requestedScope = scope();
-    const d = await get(`/api/duplicates?scope=${requestedScope}&offset=${offset}&limit=${pagination.query()}`);
+    const d = await get('/api/duplicates?' + new URLSearchParams({ scope: requestedScope, offset, limit: pagination.query(), search: appliedSearch }));
     if (generation !== loadGeneration) return;
     const status = d.analysis_status || flowStatus;
     if (flowScope !== requestedScope) {
@@ -196,50 +197,62 @@ export async function duplicates(main, state) {
     const empty = !d.total || status.empty || status.no_sources;
     const reason = t(scope() === 'user' && status.no_sources ? (state.perms.manage_users ? 'admin.no_sources' : 'scan.no_sources') :
       status.empty ? 'analysis.no_results' : 'dashboard.no_duplicates');
-    previewButton.disabled = empty || (scope() === 'all' && !state.perms.global_dedupe);
-    previewButton.title = previewButton.disabled ? (!empty ? t('error.forbidden') : reason) : '';
-    previewButton.setAttribute('aria-description', previewButton.title);
+    const writable = scope() === 'user' && d.can_write !== false;
+    actionAvailability(previewButton, !empty && writable, !writable ? t('error.library_owner_only') : reason);
     csvLink.setAttribute('aria-disabled', String(empty));
     csvLink.title = empty ? reason : '';
     csvLink.setAttribute('aria-description', empty ? reason : '');
     if (empty) csvLink.removeAttribute('href');
     emptyHint.hidden = Boolean(d.total) || status.empty || status.no_sources;
     summary.hidden = status.empty || status.no_sources;
-    if (status.empty || status.no_sources) { mount(list, h('p', { class: 'empty-state muted' }, reason)); return; }
+    if (status.empty || status.no_sources) { mount(list); return; }
     if (!await pagination.check(d.total, d.groups.length) || generation !== loadGeneration) return;
     summary.textContent = t('dup.summary', { count: d.total, size: fmt.bytes(d.recoverable) });
     mount(list, d.groups.length && !flowStatus.empty ? d.groups.map((g) => group(g)) : h('p', { class: 'muted' }, t('dup.none')),
       pagination.render(d.total, offset));
+    restoreListScroll();
   };
   const group = (g) => h('fieldset', { class: 'dup-group' },
     h('legend', {}, t('dup.group_title', { size: fmt.bytes(g.size), count: g.members.length, recoverable: fmt.bytes(g.recoverable) })),
     h('code', { class: 'hash' }, g.sha256),
-    h('p', { class: 'keeper-decision', title: !g.capture_date ? fmt.dateTooltip(g.keeper_date) : undefined },
+    h('p', { class: 'keeper-decision', title: !g.keeper_date ? t('review.no_reliable_date') : !g.capture_date ? fmt.dateTooltip(g.keeper_date) : undefined },
       g.capture_date ? t('dup.capture_date', { date: fmt.localDate(g.capture_date) }) : t('dup.date_unknown'),
       g.date_flags === 'utc_ambiguous' ? ' · ' + t('review.utc') : '',
-      ' · ', t('dup.keeper_date', { date: g.capture_date ? fmt.localDate(g.keeper_date) : fmt.date(g.keeper_date) }),
+      ' · ', t('dup.keeper_date', { date: !g.keeper_date ? '—' : g.capture_date ? fmt.localDate(g.keeper_date) : fmt.date(g.keeper_date) }),
       ' · ', t('dup.keeper_rule.' + g.keeper_rule)),
     h('ul', {}, g.members.map((m) => {
       const r = h('input', { type: 'radio', name: 'keep' + g.id, checked: m.id === g.keeper_file_id, 'aria-label': t('dup.keep') });
+      if (scope() === 'all' || g.can_write === false) {
+        r.disabled = true;
+        r.title = t('error.library_owner_only');
+        r.setAttribute('aria-description', r.title);
+      }
       r.addEventListener('change', async () => { try { await post(`/api/duplicates/${g.id}/keeper`, { file_id: m.id }); refresh(); } catch (e) { toast(e.message, 'error'); } });
-      const exif = h(g.keeper_rule.startsWith('capture_date_') ? 'strong' : 'span', { class: 'dup-date-exif' },
-        t('dup.exif_date', { date: m.exif_date ? fmt.exifDate(m.exif_date, m.exif_offset) : t('dup.unknown_date') }));
-      const filesystem = h(g.keeper_rule.startsWith('mtime') ? 'strong' : 'span', { class: 'dup-date-filesystem', title: fmt.dateTooltip(m.filesystem_date) },
-        t('dup.filesystem_date', { date: fmt.date(m.filesystem_date) }));
+      const exif = h(g.keeper_rule.startsWith('capture_date_') ? 'strong' : 'span', { class: 'dup-date-exif',
+        title: m.exif_date ? undefined : t('review.no_reliable_date') },
+        t('dup.exif_date', { date: m.exif_date ? fmt.exifDate(m.exif_date, m.exif_offset) : '—' }));
+      const filesystem = h(g.keeper_rule.startsWith('mtime') ? 'strong' : 'span', { class: 'dup-date-filesystem',
+        title: m.filesystem_date ? fmt.dateTooltip(m.filesystem_date) : t('review.no_reliable_date') },
+        t('dup.filesystem_date', { date: m.filesystem_date ? fmt.date(m.filesystem_date) : '—' }));
       return h('li', { class: m.id === g.keeper_file_id ? 'keeper' : '' }, h('label', {}, r, ' ', m.id === g.keeper_file_id ? badge(t('dup.kept'), 'ok') : badge(t('dup.duplicate'), 'warn'), ' ',
         h('code', {}, m.path || t('dup.other_user')), m.owner ? h('span', { class: 'muted' }, ' · ' + m.owner) : null,
         ' · ', exif, ' · ', filesystem));
     })));
   const refresh = () => load().catch((error) => { if (error.name !== 'AbortError') toast(error.message, 'error'); });
-  if (scopeSel) scopeSel.addEventListener('change', () => { filters.save({ scope: scope() }); offset = 0; refresh(); });
+  const clear = button('logs.clear', () => { search.value = ''; appliedSearch = ''; offset = 0; filters.save({ search: '', offset: '', scroll: '' }); clear.hidden = true; refresh(); });
+  clear.hidden = !search.value;
+  search.addEventListener('input', () => { clear.hidden = !search.value && !appliedSearch; });
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); appliedSearch = search.value.trim(); offset = 0; filters.save({ search: appliedSearch, offset: '', scroll: '' }); refresh(); }
+  });
+  if (scopeSel) scopeSel.addEventListener('change', () => { filters.save({ scope: scope(), offset: '', scroll: '' }); offset = 0; refresh(); });
   page(main, 'dup.title', 'dup.intro',
     stepGuide(2, flowStatus), notice,
-    h('div', { class: 'filters' }, scopeSel ? field('dup.scope', scopeSel) : null,
-      button('logs.clear', () => { if (scopeSel) { scopeSel.value = 'user'; scopeSel.dispatchEvent(new Event('tc:scope-save')); } filters.save({ scope: 'user' }); offset = 0; refresh(); })),
+    h('div', { class: 'filters' }, scopeSel ? field('library.scope', scopeSel) : null, field('library.file_search', search), clear),
     scopeHint, actions, emptyHint,
-    h('p', { class: 'hint' }, t('dup.rule')), summary, list);
+    h('details', { class: 'duplicate-help' }, h('summary', {}, t('dup.keeper_help')), h('p', { class: 'hint' }, t('dup.rule'))), summary, list);
   await load();
-  main.appendChild(h('a', { class: 'small history-link', href: '#/jobs' }, t('analysis.history')));
+  return { destroy: trackListScroll() };
 }
 
 // --- metadata --------------------------------------------------------------------------------
@@ -262,31 +275,33 @@ export async function metadata(main, state, [view] = []) {
   const storedStatus = await get('/api/analysis/status?scope=' + scope);
   const flowStatus = scope === 'user' ? { ...await analysisState(), no_sources: storedStatus.no_sources } : storedStatus;
   const data = await get('/api/metadata/results?scope=' + scope);
+  const writable = scope !== 'all' && data.can_write !== false;
+  const fills = Number(data.writable_fields ?? data.summary?.writable_fields ?? 0);
+  const reviewFills = Number(data.review_writable_fields ?? 0);
+  const noWrites = t('meta.nothing_to_write');
   const queue = h('section', { class: 'review-queue' });
   const automatic = h('a', { class: 'btn primary' }, t('job.open_plan'));
-  if (data.plan_job_id) automatic.href = '#/plans/' + data.plan_job_id;
-  actionAvailability(automatic, flowStatus.exists && data.summary?.fills > 0,
-    t('meta.empty_fills', { count: data.review_pending || 0 }));
+  if (data.plan_job_id) listReturnLink(automatic, '#/plans/' + data.plan_job_id);
+  actionAvailability(automatic, writable && flowStatus.exists && fills > 0, writable ? noWrites : t('error.library_owner_only'));
   const write = button('review.write_plan', (event) => startJob('/api/review/plan', { scope }, openPlanWhenReady, event.currentTarget), 'primary');
-  actionAvailability(write, flowStatus.exists && data.review_write_pending > 0, t('review.no_saved_edits'));
+  actionAvailability(write, writable && flowStatus.exists && reviewFills > 0, writable ? noWrites : t('error.library_owner_only'));
   page(main, 'meta.title', 'meta.intro',
     stepGuide(2, flowStatus), scope === 'all' && flowStatus.empty && !flowStatus.no_sources ? analysisNotice(flowStatus) :
       scope === 'user' && (flowStatus.no_sources || flowStatus.own_no_sources) ? noSources(state, 'metadata') : analysisNotice(flowStatus),
-    field('dup.scope', scopeSelect), h('p', { class: 'hint scope-hint' }, t('library.scope_' + scope)),
+    field('library.scope', scopeSelect), h('p', { class: 'hint scope-hint' }, t('library.scope_' + scope)),
     flowStatus.exists ? metadataResult(data) : null,
     data.population?.not_analysed > 0 ? h('p', { class: 'notice' }, t('meta.not_analysed', { count: data.population.not_analysed }), ' ',
       h('a', { href: '#/analyze' }, t('nav.scan'))) : null,
     queue,
     h('div', { class: 'automatic-fills' },
-      h('h2', {}, t('review.auto_fill')),
+      h('h2', {}, fills + reviewFills > 0 ? t('meta.fields_to_write', { count: fills + reviewFills }) : noWrites),
       automatic),
     h('details', { class: 'panel metadata-help' }, h('summary', {}, t('meta.how_completion_works')),
       h('p', { class: 'hint' }, t('review.short_date_help')), h('p', { class: 'hint' }, t('review.write_help')),
       h('ul', { class: 'rules' }, ['meta.rule_copy', 'meta.rule_never_invent', 'meta.rule_never_overwrite', 'meta.rule_conflicts', 'meta.rule_video_utc', 'meta.rule_backup']
         .map((k) => h('li', {}, t(k))))),
-    h('div', { class: 'actions' }, write),
-    h('a', { class: 'small history-link', href: '#/jobs' }, t('analysis.history')));
-  await reviewQueue(queue, state, { embedded: true, scope, flowStatus });
+    h('div', { class: 'actions' }, write));
+  return reviewQueue(queue, state, { embedded: true, scope, flowStatus, canWrite: writable });
 }
 
 // --- organise ---------------------------------------------------------------------------------
@@ -298,10 +313,13 @@ export async function organize(main, state) {
   const selection = () => sources.find((source) => source.id === select.value);
   const params = () => ({ source_id: select.value, ...(scope === 'all' ? { owner: selection()?.owner_id } : {}) });
   const flowStatus = scope === 'all' ? await get('/api/analysis/status?scope=all') : await analysisState();
+  const canWrite = () => scope !== 'all' && selection()?.can_write !== false &&
+    (!selection()?.owner_id || selection().owner_id === state.user.id);
   const previewButton = button('org.plan', (event) => startJob('/api/organize/plan', params(), openPlanWhenReady, event.currentTarget), 'primary');
-  previewButton.disabled = !sources.length || !flowStatus.exists || flowStatus.empty;
-  previewButton.title = t(!sources.length && scope === 'user' ? (state.perms.manage_users ? 'admin.no_sources' : 'scan.no_sources') : 'analysis.no_results');
-  previewButton.setAttribute('aria-description', previewButton.title);
+  const updateAvailability = () => actionAvailability(previewButton,
+    canWrite() && sources.length && flowStatus.exists && !flowStatus.empty,
+    !canWrite() ? t('error.library_owner_only') : t(!sources.length && scope === 'user' ? (state.perms.manage_users ? 'admin.no_sources' : 'scan.no_sources') : 'analysis.no_results'));
+  updateAvailability();
   const previewBox = h('div', { class: 'organize-preview-banner' });
   const updatePreview = dataView(previewBox);
   const loadPreview = async () => {
@@ -314,16 +332,16 @@ export async function organize(main, state) {
       h('p', {}, t('org.last_preview', { id: preview.id, date: fmt.date(preview.date), count: preview.count })),
       preview.stale ? h('p', {}, t('org.stale.' + preview.reason)) : null,
       h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#/plans/' + preview.id }, t('job.open_plan')),
-        button('org.recompute', (event) => startJob('/api/organize/plan', params(), openPlanWhenReady, event.currentTarget)),
-        button('org.discard', async () => {
+        actionAvailability(button('org.recompute', (event) => startJob('/api/organize/plan', params(), openPlanWhenReady, event.currentTarget)), canWrite(), t('error.library_owner_only')),
+        actionAvailability(button('org.discard', async () => {
           try { await post(`/api/organize/preview/${preview.id}/discard`); await loadPreview(); }
           catch (e) { toast(e.message, 'error'); }
-        }))) : null);
+        }), canWrite(), t('error.library_owner_only')))) : null);
   };
-  select.addEventListener('change', loadPreview);
+  select.addEventListener('change', () => { updateAvailability(); loadPreview(); });
   page(main, 'org.title', 'org.intro',
     stepGuide(3, flowStatus), sources.length ? analysisNotice(flowStatus) : null,
-    field('dup.scope', scopeSelect), h('p', { class: 'hint scope-hint' }, t('library.scope_' + scope)),
+    field('library.scope', scopeSelect), h('p', { class: 'hint scope-hint' }, t('library.scope_' + scope)),
     previewBox,
     h('ul', { class: 'rules' }, ['org.rule_structure', 'org.rule_no_date', 'org.rule_no_rename', 'org.rule_companions', 'org.rule_mtime', 'org.rule_volumes']
       .map((k) => h('li', {}, t(k)))),
@@ -337,27 +355,29 @@ export async function organize(main, state) {
 
 // --- plan (dry-run) and confirmation ------------------------------------------------------------
 export async function plan(main, state, [id]) {
-  let offset = 0;
+  let offset = Math.max(0, Number(pageFilters().get('offset')) || 0);
   let section = '#/jobs';
   let status = pageFilters().get('status');
-  const box = h('div', {});
+  const box = h('div', { class: 'library-list' });
   const update = dataView(box);
   const applyBox = h('div', {});
-  const back = h('a', { class: 'back-link', href: section });
+  const header = h('div', {});
+  let navigation = null;
   let stopApply = null;
   const filter = h('select', {}, ['', 'planned', 'blocked', 'done', 'skipped', 'failed'].map((s) => h('option', { value: s }, s ? t('plan.status.' + s) : t('plan.all'))));
   filter.value = status;
   filter.addEventListener('change', () => { status = filter.value; pageFilters().save({ status }); offset = 0; load(); });
   const filterField = field('plan.filter', filter);
-  const filtersBox = h('div', { class: 'filters' }, filterField,
-    button('logs.clear', () => { filter.value = ''; filter.dispatchEvent(new Event('change')); }));
+  const clear = button('logs.clear', () => { filter.value = ''; filter.dispatchEvent(new Event('change')); });
+  clear.hidden = !status;
+  filter.addEventListener('change', () => { clear.hidden = !filter.value; });
+  const filtersBox = h('div', { class: 'filters' }, filterField, clear);
   const executionHeading = h('h2', {}, t('plan.execution'));
   const load = async () => {
     const d = await get(`/api/plans/${id}?offset=${offset}&limit=100${status ? '&status=' + status : ''}`);
     section = { review_plan: '#/metadata', metadata_analyze: '#/metadata', analyze_library: '#/metadata', dedupe_plan: '#/duplicates',
       organize_plan: '#/organize', undo_moves_plan: '#/report', undo_meta_plan: '#/report' }[d.job.kind] || '#/jobs';
-    back.href = section;
-    back.textContent = '← ' + t('common.back_to', { page: t('nav.' + section.slice(2)) });
+    if (!navigation) { navigation = detailNavigation('nav.' + section.slice(2), section, t('plan.title') + ' #' + id); mount(header, navigation.el); }
     const counts = {};
     for (const s of d.summary) counts[s.status] = (counts[s.status] || 0) + s.n;
     const total = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -392,7 +412,9 @@ export async function plan(main, state, [id]) {
         ' ', h('a', { href: '#/organize' }, t('org.recompute'))) : null,
       rows.length ? table(['plan.col_action', 'plan.col_from', 'plan.col_to', 'plan.col_status'], rows) : null,
       pager(total, offset, 100, (o) => { offset = o; load(); }),
-      d.can_confirm && (counts.planned || 0) > 0 ? h('div', { class: 'actions sticky' }, button('plan.confirm', () => confirmPlan(d, counts.planned), 'primary')) : null,
+      (d.can_confirm || d.can_write === false || d.job.can_write === false) && (counts.planned || 0) > 0
+        ? h('div', { class: 'actions sticky' }, actionAvailability(button('plan.confirm', () => confirmPlan(d, counts.planned), 'primary'),
+          d.can_confirm && d.can_write !== false && d.job.can_write !== false, t('error.library_owner_only'))) : null,
       d.apply_jobs.length ? h('p', {}, t('plan.apply_jobs'), ' ', d.apply_jobs.map((a) => h('span', {}, '#' + a.id + ' ', jobBadge(a.status), ' '))) : null];
     });
   };
@@ -407,78 +429,151 @@ export async function plan(main, state, [id]) {
       stopApply = jobList(applyBox, 'kind=' + d.job.apply_kind + '&limit=3').stop;
     } catch (e) { toast(e.message, 'error'); }
   };
-  page(main, 'plan.title', 'plan.intro', back, filtersBox, box, executionHeading, applyBox);
+  page(main, 'plan.title', 'plan.intro', header, filtersBox, box, executionHeading, applyBox);
   await load();
   const stop = poll(load, 4000, box);
-  return { section, destroy: () => { stop(); if (stopApply) stopApply(); } };
+  return { section, destroy: () => { navigation?.destroy(); stop(); if (stopApply) stopApply(); } };
 }
 
 // --- report, manifest, undo, verify --------------------------------------------------------------
 export async function report(main, state) {
-  const scopeSelect = libraryScope(state, 'history', state.perms.see_all_sources ? 'all' : 'user');
+  const scopeSelect = libraryScope(state, 'history');
   const r = await get('/api/report?scope=' + scopeSelect.value);
   scopeSelect.addEventListener('change', () => { location.hash = '#/report?scope=' + scopeSelect.value; });
   const flowStatus = await analysisState();
-  const rows = r.files.map((x) => h('tr', {}, h('td', {}, t('file.status.' + x.status),
-    h('p', { class: 'hint small' }, t('file.status_help.' + x.status))),
-    h('td', {}, t('file.kind.' + x.media_kind)), h('td', {}, fmt.number(x.n)), h('td', {}, fmt.bytes(x.bytes))));
-  const man = r.manifest.map((x) => h('tr', {}, h('td', {}, t('manifest.action.' + x.action)), h('td', {}, fmt.number(x.n)), h('td', {}, fmt.number(x.undone || 0))));
-  const selected = new URLSearchParams(location.hash.split('?')[1] || '').get('operation');
-  const operations = (r.operations || []).map((op) => h('tr', { id: 'operation-' + op.id,
+  const filters = pageFilters({ status: 'all' });
+  let offset = Math.max(0, Number(filters.get('offset')) || 0);
+  const status = h('select', {}, ['all', 'done', 'undone', 'failed', 'in_progress'].map((value) =>
+    h('option', { value }, t('report.status.' + value))));
+  status.value = filters.get('status');
+  if (!status.value) status.value = 'all';
+  const search = h('input', { type: 'search', value: filters.get('search'), 'aria-label': t('filters.search') });
+  let appliedSearch = search.value.trim();
+  const operations = h('div', { class: 'library-list' });
+  const selected = filters.get('operation');
+  const manifestCount = Number(r.manifest_count ?? (r.manifest || []).reduce((n, row) => n + row.n, 0));
+  const hasManifest = manifestCount > 0;
+  const writable = scopeSelect.value !== 'all' && r.can_write !== false && !r.no_sources;
+  const emptyReason = t('report.manifest_empty');
+  const ownerReason = t('error.library_owner_only');
+  const outsideUndo = state.user.role === 'admin' && r.outside_sources?.count > 0;
+  const movesOutside = !writable && outsideUndo;
+  const available = (control, write = false) => actionAvailability(control, hasManifest && (!write || writable),
+    !hasManifest ? emptyReason : write && !writable ? ownerReason : emptyReason);
+  const csv = available(h('a', { class: 'btn', href: '/api/manifest.csv?scope=' + scopeSelect.value, download: '' }, t('report.manifest_csv')));
+  const operationUndo = (op, outside = false) => {
+    const canWrite = outside ? state.user.role === 'admin' :
+      op.can_write !== false && (op.owner_id ? op.owner_id === state.user.id : writable);
+    const enabled = canWrite && op.can_undo === true;
+    const reason = !canWrite ? ownerReason : op.undo_reason && has('error.' + op.undo_reason)
+      ? t('error.' + op.undo_reason) : t('report.undo_unavailable');
+    return actionAvailability(button('report.undo_operation', (event) => startJob(
+      '/api/undo/' + (op.type === 'metadata' ? 'metadata' : 'moves') + '/plan',
+      { job_id: op.id, ...(outside ? { outside_sources: true } : {}) }, openPlanWhenReady, event.currentTarget)), enabled, reason);
+  };
+  const operationRows = (items, outside = false) => items.map((op) => h('tr', { id: 'operation-' + op.id,
     class: String(op.id) === selected ? 'operation-selected' : '' },
-    h('td', {}, instant(op.date)), h('td', {}, t('report.operation.' + op.type), ' #' + op.id),
+    h('td', {}, instant(op.date)), h('td', {}, t('report.operation.' + op.type), ' #' + op.id,
+      op.path ? h('div', {}, h('code', {}, op.path)) : null),
     h('td', {}, fmt.number(op.count)), h('td', {}, op.user),
-    h('td', {}, fmt.number(op.undone))));
+    h('td', {}, fmt.number(op.undone)), h('td', {}, h('div', { class: 'actions' },
+      listReturnLink(h('a', { class: 'btn small' }, t('review.open')), '#/jobs?status=all&job_id=' + op.id),
+      operationUndo(op, outside)))));
+  const columns = ['logs.col_time', 'report.col_kind', 'report.col_count', 'admin.col_user', 'report.col_undone', ''];
+  const refreshOperations = () => renderOperations().catch((error) => { if (error.name !== 'AbortError') toast(error.message, 'error'); });
+  const pagination = tablePaging(state.user.id, 'history', (next) => { offset = next; filters.save({ offset }); refreshOperations(); });
+  const renderOperations = async () => {
+    const items = (r.operations || []).filter((op) => {
+      const currentStatus = op.status || (op.undone >= op.count ? 'undone' : 'done');
+      return !op.outside_sources && (status.value === 'all' || currentStatus === status.value) && (!appliedSearch ||
+        [op.id, op.user, t('report.operation.' + op.type), op.path].join(' ').toLocaleLowerCase().includes(appliedSearch.toLocaleLowerCase()));
+    });
+    if (!await pagination.check(items.length, items.length)) return;
+    const limit = pagination.query() === 'all' ? items.length : Number(pagination.query());
+    mount(operations, items.length ? table(columns, operationRows(items.slice(offset, offset + limit))) :
+      r.outside_sources?.count > 0 && status.value === 'all' && !appliedSearch ? null :
+        h('p', { class: 'notice empty-state' }, t('report.no_operations')), pagination.render(items.length, offset));
+  };
+  const clear = button('logs.clear', () => { status.value = 'all'; search.value = ''; appliedSearch = ''; changeFilters(); });
+  const updateClear = () => { clear.hidden = status.value === 'all' && !search.value && !appliedSearch; };
+  const changeFilters = () => { offset = 0; filters.save({ status: status.value, search: appliedSearch, offset: '', scroll: '' }); updateClear(); refreshOperations(); };
+  status.addEventListener('change', changeFilters);
+  search.addEventListener('input', updateClear);
+  search.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); appliedSearch = search.value.trim(); changeFilters(); } });
+  updateClear();
+  const counts = r.operation_counts || {};
+  const verification = r.last_verification;
   page(main, 'report.title', 'report.intro',
     stepGuide(4, { ...flowStatus, completed_steps: r.completed_steps }),
-    field('dup.scope', scopeSelect), h('p', { class: 'hint scope-hint' }, t('library.scope_' + scopeSelect.value)),
+    field('library.scope', scopeSelect), h('p', { class: 'hint scope-hint' }, t('report.scope_' + scopeSelect.value)),
     scopeSelect.value === 'user' && r.no_sources ? noSources(state, 'report') : null,
-    h('p', { class: 'summary' }, reviewCounts(r.review_counts)),
     h('h2', {}, t('report.operations')),
-    table(['logs.col_time', 'report.col_kind', 'report.col_count', 'admin.col_user', 'report.col_undone'], operations),
-    h('p', { class: 'hint' }, t('report.global_undo_note')),
-    h('h2', {}, t('report.files')), table(['report.col_status', 'report.col_kind', 'report.col_count', 'report.col_size'], rows),
-    h('p', {}, t('report.missing', { count: r.missing })),
-    h('h2', {}, t('report.manifest')), table(['report.col_action', 'report.col_count', 'report.col_undone'], man),
-    h('div', { class: 'actions' }, h('a', { class: 'btn', href: '/api/manifest.csv', download: '' }, t('report.manifest_csv'))),
-    h('h2', {}, t('report.undo')), h('p', { class: 'hint' }, t('report.undo_db_note')),
     h('div', { class: 'actions' },
-      button('report.undo_moves', (event) => startJob('/api/undo/moves/plan', {}, openPlanWhenReady, event.currentTarget)),
-      button('report.undo_metadata', (event) => startJob('/api/undo/metadata/plan', {}, openPlanWhenReady, event.currentTarget))),
+      csv,
+      actionAvailability(button('report.undo_moves', (event) => startJob('/api/undo/moves/plan',
+        movesOutside ? { outside_sources: true } : {}, openPlanWhenReady, event.currentTarget)),
+        hasManifest && (writable || outsideUndo), !hasManifest ? emptyReason : !writable && !outsideUndo ? ownerReason : emptyReason),
+      available(button('report.undo_metadata', (event) => startJob('/api/undo/metadata/plan', {}, openPlanWhenReady, event.currentTarget)), true)),
+    (r.operations || []).length ? h('p', { class: 'summary' }, t('report.operation_counts', {
+      done: counts.done || 0, undone: counts.undone || 0, failed: counts.failed || 0, in_progress: counts.in_progress || 0 })) : null,
+    (r.operations || []).length ? h('div', { class: 'filters' }, field('review.filter_status', status), field('filters.search', search), clear) : null,
+    operations,
+    state.user.role === 'admin' && r.outside_sources?.count > 0 ? h('section', { class: 'outside-sources library-list' },
+      h('h3', {}, t('report.outside_sources'), ' · ', fmt.number(r.outside_sources.count)),
+      table(columns, operationRows(r.outside_sources.operations || [], true))) : null,
+    r.missing > 0 ? h('p', { class: 'notice warn' }, t('report.missing', { count: r.missing })) : null,
+    h('p', { class: 'hint' }, t('report.undo_db_note')),
     h('h2', {}, t('report.verify')), h('p', { class: 'hint' }, t('report.verify_help')),
-    h('div', { class: 'actions' }, button('report.verify_start', (event) => startJob(
-      '/api/verify', {}, null, event.currentTarget), 'primary')));
+    verification ? h('p', { class: 'verification-summary' }, t('report.last_verification', {
+      date: fmt.date(verification.date), ok: Math.max(0, verification.checked - verification.mismatches), total: verification.checked }), ' · ',
+      h('a', { href: '#/jobs?status=all&job_id=' + encodeURIComponent(verification.id) }, '#' + verification.id)) : null,
+    h('div', { class: 'actions' }, available(button('report.verify_start', (event) => startJob(
+      '/api/verify', { scope: scopeSelect.value }, null, event.currentTarget), 'primary'))));
+  await renderOperations();
+  restoreListScroll();
   const jl = jobList(main, 'kind=verify&limit=3');
-  return { destroy: jl.stop };
+  const stopScroll = trackListScroll();
+  return { destroy: () => { jl.stop(); stopScroll(); } };
 }
 
 // --- jobs -----------------------------------------------------------------------------------------
 export async function jobs(main, state) {
   const query = new URLSearchParams(location.hash.split('?')[1] || '');
+  const jobId = /^\d+$/.test(query.get('job_id') || '') ? query.get('job_id') : '';
+  const navigation = jobId ? detailNavigation(query.get('return')?.startsWith('#/report') ? 'nav.report' : 'nav.jobs', '#/jobs', '#' + jobId) : null;
   const kind = query.get('kind') || '';
   const sel = h('select', {}, ['open', 'all', 'running', 'queued', 'paused', 'completed', 'failed', 'cancelled'].map((s) =>
     h('option', { value: s }, t(['running', 'queued', 'paused'].includes(s) ? 'job.status.' + s : 'job.filter.' + s))));
   const box = h('div', {});
   const pagingBox = h('div', {});
   const update = dataView(box);
-  const filters = filterControls({ status: sel }, () => { offset = 0; return load(); }, { status: kind ? 'all' : 'open' });
-  page(main, 'jobs.title', 'jobs.intro', stepGuide(0, await analysisState()), h('div', { class: 'filters log-filters' },
-    field('jobs.filter', sel), filters.clear), box, pagingBox);
-  let offset = 0;
-  const pagination = tablePaging(state.user.id, 'jobs', (o) => { offset = o; load(); });
+  const filters = filterControls({ status: sel }, () => { offset = 0; pageFilters().save({ offset: '', scroll: '' }); return load(); }, { status: kind ? 'all' : 'open' });
+  page(main, 'jobs.title', 'jobs.intro', stepGuide(0, await analysisState()), navigation?.el,
+    jobId ? null : h('div', { class: 'filters log-filters' }, field('jobs.filter', sel), filters.clear), box, pagingBox);
+  let offset = Math.max(0, Number(pageFilters().get('offset')) || 0);
+  const pagination = tablePaging(state.user.id, 'jobs', (o) => { offset = o; pageFilters().save({ offset }); load(); });
   const load = async (automatic = false) => {
     const q = new URLSearchParams({ offset, limit: pagination.query() });
     if (kind) q.set('kind', kind);
     if (filters.get('status') !== 'all') q.set('status', filters.get('status'));
-    const d = await get('/api/jobs?' + q);
+    const d = jobId ? { items: [await get('/api/jobs/' + jobId)], total: 1 } : await get('/api/jobs?' + q);
     if (!box.isConnected || !await pagination.check(d.total, d.items.length)) return;
     if (automatic && refreshBlocked(main)) return;
-    update(d.items, () => d.items.length ? d.items.map((j) => jobCard(j, load)) : h('p', { class: 'muted' }, t('job.none')));
-    const controls = pagination.render(d.total, offset);
-    if (!controls.isConnected) pagingBox.appendChild(controls);
+    update(d.items, () => d.items.length ? d.items.map((j) => {
+      const card = jobCard(j, load);
+      for (const link of card.querySelectorAll('a[href^="#/plans/"]')) listReturnLink(link, link.getAttribute('href'));
+      return card;
+    }) : h('p', { class: 'muted' }, t('job.none')));
+    if (!jobId) {
+      const controls = pagination.render(d.total, offset);
+      if (!controls.isConnected) pagingBox.appendChild(controls);
+    }
   };
   await load();
-  return { destroy: poll(() => load(true), 1500, main) };
+  restoreListScroll();
+  const stopScroll = trackListScroll();
+  const stop = poll(() => load(true), 1500, main);
+  return { destroy: () => { navigation?.destroy(); stopScroll(); stop(); } };
 }
 
 // --- logs (entries stay in English; only the surrounding UI is translated) -------------------------

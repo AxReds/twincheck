@@ -1,7 +1,7 @@
-import { h, mount, table, instant, dataView, svg } from './dom.js';
+import { h, mount, table, instant, dataView, svg, field } from './dom.js';
 import { t, fmt } from './i18n.js';
 import { get } from './api.js';
-import { poll, kv, refreshBlocked } from './components.js';
+import { poll, kv, refreshBlocked, libraryScope } from './components.js';
 import { icon } from './icons.js';
 import { renderSystem } from './system.js';
 
@@ -22,9 +22,9 @@ export function cameraName(make, model) {
   return make && model.toLocaleLowerCase().startsWith(make.toLocaleLowerCase()) ? model : [make, model].filter(Boolean).join(' ');
 }
 
-function diskUsage(volume) {
+function diskUsage(volume, label = '/data') {
   return [
-    h('p', {}, '/data', ' · ', t('disk.usage', {
+    h('p', { class: 'library-disk-usage' }, label, ' · ', t('disk.usage', {
       used: fmt.bytes(volume.used), free: fmt.bytes(volume.free), total: fmt.bytes(volume.total),
     })),
     volume.reserved > 0 ? h('p', { class: 'hint' }, t('disk.reserved', { size: fmt.bytes(volume.reserved) })) : null,
@@ -94,15 +94,19 @@ function typeChart(rows) {
 }
 
 export async function renderDashboard(main, state, noSources) {
+  const scopeSelect = state.perms.see_all_sources ? libraryScope(state, 'home') : null;
+  const selectedScope = () => scopeSelect?.value === 'all' ? 'all' : 'user';
+  const isAdmin = Boolean(state.perms.manage_users);
   const content = h('div', { class: 'dashboard' });
   const update = dataView(content);
   let refreshedAt = -Infinity;
   let previousReady = null;
   let latestData = null;
-  mount(main, content);
+  let requestId = 0;
+  mount(main, scopeSelect ? h('div', { class: 'filters scope-controls' }, field('library.scope', scopeSelect)) : null, content);
   const draw = (data) => {
     if (!content.isConnected || [...content.querySelectorAll('.dashboard-card')].some((card) => refreshBlocked(card))) return;
-    const columns = innerWidth > 600 ? 2 : 1;
+    const columns = innerWidth > 1100 ? 4 : innerWidth > 600 ? 2 : 1;
     const chartWidth = Math.floor((content.clientWidth - (columns - 1) * 16) / columns - 25);
     update([data, content.clientWidth], () => {
       const status = data.analysis_status;
@@ -110,9 +114,9 @@ export async function renderDashboard(main, state, noSources) {
       const guideOpen = previousReady === ready ? content.querySelector('.how-it-works')?.open : !ready;
       previousReady = ready;
       const scope = data.scope === 'all' ? h('p', { class: 'dashboard-scope' }, t('dashboard.all_libraries')) : null;
-      const scopeQuery = data.scope === 'all' ? '?scope=all' : '';
-      const panel = (key, body, href = null, linkKey = 'dashboard.details', libraryScope = true) => h('section', { class: 'card dashboard-card' },
-        h('h2', {}, t(key)), libraryScope ? scope?.cloneNode(true) : null, body, href ? h('a', { href }, t(linkKey)) : null);
+      const scopeQuery = '?scope=' + selectedScope();
+      const panel = (key, body, href = null, linkKey = 'dashboard.details', scoped = true) => h('section', { class: 'card dashboard-card' },
+        h('h2', {}, t(key)), scoped ? scope?.cloneNode(true) : null, body, href ? h('a', { href }, t(linkKey)) : null);
       const tile = (key, value, detail, color, name, href, linkKey) => h('section', { class: 'dashboard-kpi ' + color },
         icon(name), h('div', { class: 'kpi-number' }, ready ? value : '—'), h('h2', {}, t(key)),
         scope?.cloneNode(true), h('p', {}, ready ? detail : t('dashboard.no_data')),
@@ -131,23 +135,27 @@ export async function renderDashboard(main, state, noSources) {
           libraries.map((library) => h('section', { class: 'library-block' },
             h('h3', {}, library.library_label || (library.label.startsWith(library.owner + ': ') ?
               library.label.slice(library.owner.length + 2) : library.label)),
-            kv([['admin.col_user', library.owner], ['header.source', h('code', {}, library.source_path)],
-              ['header.destination', h('code', {}, library.dest_path)], ['dashboard.free', fmt.bytes(library.dest.free)],
+            kv([['admin.col_user', library.owner], ['header.source', h('code', {}, library.source_path_container || library.source_path)],
+              ['header.destination', library.same_as_source || (library.same_as_source == null && library.source_path === library.dest_path)
+                ? t('admin.src_dest_same') : h('code', {}, library.dest_path_container || library.dest_path)],
+              ['dashboard.free', fmt.bytes(library.dest.free)],
               ['dashboard.same_disk_label', t(library.same_volume === null ? 'common.na' : library.same_volume ? 'common.yes' : 'common.no')],
               ['dashboard.indexed_size', library.indexed_bytes == null ? '—' : fmt.bytes(library.indexed_bytes)]]),
-            diskUsage(library.dest)))),
+            (library.dest.device != null && volume.device != null
+              ? library.dest.device !== volume.device : library.same_volume === false)
+              ? diskUsage(library.dest, library.dest.mount_point || library.dest_path) : null))),
       ] : emptyState('dashboard.no_libraries');
       const jobBody = [
         h('dl', { class: 'dashboard-counters' }, ['running', 'queued', 'paused', 'failed'].map((key) => [
           h('dt', {}, t('job.status.' + key)), h('dd', {}, fmt.number(data.jobs[key] || 0))])),
         h('p', {}, t('dashboard.completed_24h', { count: data.jobs.completed_24h || 0 })),
       ];
-      const system = data.system;
-      const userBody = data.users ? kv([['dashboard.users_total', fmt.number(data.users.total)],
+      const system = isAdmin ? data.system : null;
+      const userBody = isAdmin && data.users ? kv([['dashboard.users_total', fmt.number(data.users.total)],
         ['dashboard.users_active', fmt.number(data.users.active)], ['dashboard.users_disabled', fmt.number(data.users.disabled)],
         ['dashboard.failed_24h', fmt.number(data.users.failed_24h)]]) : null;
       return [
-        status.no_sources ? noSources(state) : !ready ? analysisNotice(status) : null,
+        status.no_sources ? noSources(state, 'home') : !ready ? analysisNotice(status) : null,
         h('div', { class: 'dashboard-four' },
           tile('dashboard.files', fmt.number(data.files.total), t('dashboard.media', data.files), 'blue', 'folder-search', '#/analyze' + scopeQuery, 'nav.scan'),
           tile('dashboard.duplicates', fmt.number(data.duplicates.groups), t('dashboard.freed', { size: fmt.bytes(data.duplicates.recoverable) }),
@@ -155,38 +163,43 @@ export async function renderDashboard(main, state, noSources) {
           tile('dashboard.metadata', fmt.number(data.metadata?.pending), t('dashboard.decisions', { decided: data.metadata?.decided || 0, flagged: data.metadata?.needs_recheck || 0 }),
             'amber', 'file-text', '#/metadata' + scopeQuery, 'dashboard.review_metadata'),
           tile('dashboard.ready', data.preview ? fmt.number(data.preview.count) : '—', data.preview ? t('dashboard.preview_ready') : t('dashboard.no_preview'),
-            'green', 'folder-tree', data.preview ? '#/plans/' + data.preview.id + '?status=planned' : '#/organize', 'dashboard.open_preview')),
-        h('div', { class: data.users ? 'dashboard-four' : 'dashboard-two' }, panel('dashboard.libraries', libraryBody),
-          panel('nav.jobs', jobBody, '#/jobs?status=all', 'dashboard.all_jobs'),
-          data.users && state.perms.manage_users ? panel('admin.users', userBody, '#/admin/users', 'dashboard.details', false) : null,
-          system && state.perms.manage_users ? panel('dashboard.system', kv([['header.host', system.host],
-            ['header.cpu', t('header.cpu_value', { cores: system.cpu.cores, pct: fmt.percent(system.cpu.percent) })],
-            ['header.memory', fmt.bytes(system.memory.used) + ' / ' + fmt.bytes(system.memory.total)],
-            ['header.database', t('db.type.' + system.database.type)], ['header.uptime', fmt.duration(system.uptime.container)],
-            ['dashboard.version', system.version]]), null, 'dashboard.details', false) : null),
-        h('div', { class: 'dashboard-two' }, panel('dashboard.years', ready ? yearChart(data.years, data.undated, chartWidth) : emptyState()),
-          panel('dashboard.types', ready ? typeChart(data.types) : emptyState())),
-        h('div', { class: 'dashboard-two' },
+            'green', 'folder-tree', data.preview ? '#/plans/' + data.preview.id + '?status=planned&scope=' + selectedScope()
+              : '#/organize' + scopeQuery, 'dashboard.open_preview')),
+        h('div', { class: 'dashboard-four dashboard-statistics' },
+          panel('dashboard.years', ready ? yearChart(data.years, data.undated, chartWidth) : emptyState()),
+          panel('dashboard.types', ready ? typeChart(data.types) : emptyState()),
           panel('dashboard.operations', data.operations.length ? table(['dashboard.operation_id', 'report.col_kind', 'report.col_count', 'admin.col_user', 'logs.col_time'],
             data.operations.map((operation) => h('tr', {}, h('td', {}, operation.job_id), h('td', {}, t('report.operation.' + operation.action)),
-              h('td', {}, fmt.number(operation.n)), h('td', {}, operation.user), h('td', {}, instant(operation.date))))) : emptyState('dashboard.no_operations'), '#/report', 'nav.report'),
+              h('td', {}, fmt.number(operation.n)), h('td', {}, operation.user), h('td', {}, instant(operation.date))))) : emptyState('dashboard.no_operations'), '#/report' + scopeQuery, 'nav.report'),
           panel('dashboard.cameras', ready && data.cameras.length ? h('ul', { class: 'camera-list' }, data.cameras.map((camera) =>
             h('li', {}, h('span', {}, cameraName(camera.make, camera.model)), ' · ', fmt.number(camera.n),
               h('progress', { max: Math.max(...data.cameras.map((row) => row.n)), value: camera.n, 'aria-label': cameraName(camera.make, camera.model) })))) : emptyState(ready ? 'dashboard.no_cameras' : 'dashboard.empty'))),
-        system && state.perms.manage_users ? renderSystem(system) : null,
+        h('div', { class: 'dashboard-resources ' + (isAdmin ? 'dashboard-three' : 'dashboard-two') },
+          panel('dashboard.libraries', libraryBody),
+          panel('nav.jobs', jobBody, '#/jobs' + scopeQuery + '&status=all', 'dashboard.all_jobs'),
+          isAdmin ? panel('admin.users', userBody, '#/admin/users', 'dashboard.details', false) : null),
+        system ? renderSystem(system) : null,
         h('details', { class: 'panel how-it-works', open: guideOpen }, h('summary', {}, t('dashboard.how')),
           h('p', { class: 'intro' }, t('home.intro')),
           h('ol', { class: 'flow' }, ['scan', 'duplicates', 'metadata', 'organize', 'report'].map((step) =>
-            h('li', {}, h('a', { href: '#/' + (step === 'scan' ? 'analyze' : step) }, t('nav.' + step)), h('p', {}, t('home.step_' + step)))))),
+            h('li', {}, h('a', { href: '#/' + (step === 'scan' ? 'analyze' : step) + scopeQuery }, t('nav.' + step)), h('p', {}, t('home.step_' + step)))))),
       ];
     });
   };
   const load = async () => {
     if (Date.now() - refreshedAt < 30000) return;
     refreshedAt = Date.now();
-    latestData = await get('/api/dashboard');
+    const currentRequest = ++requestId;
+    const data = await get('/api/dashboard?scope=' + selectedScope());
+    if (currentRequest !== requestId || !content.isConnected) return;
+    latestData = data;
     draw(latestData);
   };
+  scopeSelect?.addEventListener('change', () => {
+    history.replaceState(null, '', '#/home?scope=' + selectedScope());
+    refreshedAt = -Infinity;
+    load();
+  });
   const resize = new ResizeObserver(() => { if (latestData && !document.hidden) draw(latestData); });
   resize.observe(content);
   await load();

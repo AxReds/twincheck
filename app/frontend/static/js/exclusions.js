@@ -1,5 +1,5 @@
 // Managed scan exclusions; matching and validation use the scanner's server semantics.
-import { h, mount, button, table, field, modal, badge } from './dom.js';
+import { h, mount, button, field, modal, badge } from './dom.js';
 import { t } from './i18n.js';
 import { post } from './api.js';
 import { iconButton } from './icons.js';
@@ -13,16 +13,29 @@ const DESCRIPTIONS = {
 export function excludedNames(scan, defaults) {
   const original = scan.exclude.map((pattern) => ({ pattern, description: scan.exclude_descriptions?.[pattern] || '' }));
   let rows = original.map((row) => ({ ...row }));
-  const box = h('div', { class: 'exclusions-list' });
+  const box = h('div', { class: 'exclusions-list settings-rc17-exclusions' });
+  const addPattern = h('input', { type: 'text', maxlength: '100', autocomplete: 'off' });
+  const addDescription = h('input', { type: 'text', maxlength: '300' });
+  const addError = h('p', { class: 'settings-rc17-inline-error crit', role: 'alert', hidden: true });
+  const search = h('input', { type: 'search', 'aria-label': t('filters.search') });
+  const count = h('span', { class: 'muted', role: 'status', 'aria-live': 'polite' });
+  const list = h('div', { class: 'settings-rc17-exclusions-scroll', tabindex: '0',
+    role: 'region', 'aria-label': t('settings.exclude') });
+  addError.id = 'exclude-error-' + Math.random().toString(36).slice(2);
+  addPattern.setAttribute('aria-describedby', addError.id);
+  addPattern.addEventListener('input', () => { addError.hidden = true; addPattern.removeAttribute('aria-invalid'); });
   const patterns = () => rows.map((row) => row.pattern);
   const validate = async (exclude, name = '') => post('/api/admin/settings/exclusions/test', { exclude, name });
-  const edit = async (index = -1) => {
+  const edit = async (index) => {
     const pattern = h('input', { type: 'text', maxlength: '100', value: rows[index]?.pattern || '', autocomplete: 'off' });
     const description = h('input', { type: 'text', maxlength: '300', value: rows[index]?.description || '' });
     const name = h('input', { type: 'text', autocomplete: 'off' });
     const result = h('p', { class: 'notice', role: 'status', 'aria-live': 'polite' }, t('exclusions.test_hint'));
-    let generation = 0;
-    const proposed = () => index < 0 ? [...patterns(), pattern.value] : patterns().map((p, i) => i === index ? pattern.value : p);
+    const error = h('p', { class: 'settings-rc17-inline-error crit', role: 'alert', hidden: true });
+    error.id = 'exclude-edit-error-' + Math.random().toString(36).slice(2);
+    pattern.setAttribute('aria-describedby', error.id);
+    let generation = 0, candidate;
+    const proposed = (value = pattern.value) => patterns().map((p, i) => i === index ? value : p);
     const test = async () => {
       const current = ++generation;
       try {
@@ -34,38 +47,72 @@ export function excludedNames(scan, defaults) {
         if (current === generation && result.isConnected) result.textContent = e.message;
       }
     };
-    pattern.addEventListener('input', test);
+    pattern.addEventListener('input', () => { error.hidden = true; pattern.removeAttribute('aria-invalid'); test(); });
     name.addEventListener('input', test);
     const body = h('div', { class: 'form exclusion-dialog' }, field('exclusions.pattern', pattern),
       h('p', { class: 'hint' }, t('exclusions.pattern_hint')), field('exclusions.description', description),
-      field('exclusions.test_name', name), result);
-    const saved = await modal({ titleKey: index < 0 ? 'exclusions.add' : 'admin.edit', body,
+      field('exclusions.test_name', name), result, error);
+    const saved = await modal({ titleKey: 'admin.edit', body,
       confirmKey: 'common.save', onConfirm: async () => {
-        await validate(proposed());
-        return true;
+        candidate = { pattern: pattern.value, description: description.value };
+        try { await validate(proposed(candidate.pattern)); return true; }
+        catch (e) { error.textContent = e.message; error.hidden = false; pattern.setAttribute('aria-invalid', 'true'); return false; }
       } });
     generation++;
     if (!saved) return;
-    const row = { pattern: pattern.value, description: description.value };
-    if (index < 0) rows.push(row); else rows[index] = row;
-    render();
+    rows[index] = candidate;
+    renderList();
   };
-  const render = () => mount(box,
-    rows.length ? table(['exclusions.pattern', 'exclusions.description', ''], rows.map((row, index) => h('tr', {},
+  const renderList = () => {
+    const term = search.value.trim().toLocaleLowerCase();
+    const shown = rows.map((row, index) => ({ row, index })).filter(({ row }) =>
+      (row.pattern + ' ' + description(row)).toLocaleLowerCase().includes(term));
+    count.textContent = t('settings_rc17.exclusions_count', { count: rows.length });
+    mount(list, shown.length ? h('table', {}, h('tbody', {}, shown.map(({ row, index }) => h('tr', {},
       h('td', {}, h('code', {}, row.pattern), defaults.includes(row.pattern) ? [' ', badge(t('exclusions.default'), 'muted')] : null),
-      h('td', {}, row.description || (DESCRIPTIONS[row.pattern] ? t('exclusions.default.' + DESCRIPTIONS[row.pattern]) : '')),
-      h('td', {}, h('div', { class: 'actions' }, iconButton('admin.edit', 'pencil', row.pattern, () => edit(index)),
+      h('td', { class: 'muted' }, description(row)),
+      h('td', {}, h('div', { class: 'settings-rc17-exclusion-actions' }, iconButton('admin.edit', 'pencil', row.pattern, () => edit(index)),
         iconButton('common.remove', 'trash', row.pattern, async () => {
         if (await modal({ titleKey: 'common.remove', body: h('p', {}, t('exclusions.remove_confirm', { pattern: row.pattern })) })) {
-          rows.splice(index, 1); render();
+          rows.splice(index, 1); renderList();
         }
-      }, true)))))) : h('p', {}, t('exclusions.empty')),
-    h('div', { class: 'actions' }, button('exclusions.add', () => edit()), button('exclusions.restore', async () => {
+      }, true))))))) : h('p', { class: 'muted' }, t(rows.length ? 'common.empty_list' : 'exclusions.empty')));
+  };
+  const description = (row) => row.description || (DESCRIPTIONS[row.pattern] ? t('exclusions.default.' + DESCRIPTIONS[row.pattern]) : '');
+  const add = button('exclusions.add', async () => {
+    const pattern = addPattern.value, description = addDescription.value;
+    add.disabled = true;
+    add.title = t('settings_rc17.validating');
+    add.setAttribute('aria-description', add.title);
+    try {
+      await validate([...patterns(), pattern]);
+      rows.push({ pattern, description });
+      if (addPattern.value === pattern) addPattern.value = '';
+      if (addDescription.value === description) addDescription.value = '';
+      addError.hidden = true;
+      addPattern.removeAttribute('aria-invalid');
+      renderList(); addPattern.focus();
+    } catch (e) {
+      addError.textContent = e.message; addError.hidden = false;
+      addPattern.setAttribute('aria-invalid', 'true'); addPattern.focus();
+    } finally { add.disabled = false; add.title = ''; add.removeAttribute('aria-description'); }
+  });
+  for (const input of [addPattern, addDescription]) input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); if (!add.disabled) add.click(); }
+  });
+  search.addEventListener('input', renderList);
+  const patternField = field('exclusions.pattern', addPattern);
+  patternField.appendChild(addError);
+  mount(box,
+    h('p', { class: 'hint settings-rc17-exclusions-help' }, t('exclusions.next_analysis'), ' ', t('exclusions.internal')),
+    h('div', { class: 'settings-rc17-exclusion-add' }, patternField, field('exclusions.description', addDescription), add),
+    h('div', { class: 'settings-rc17-exclusions-toolbar' }, count, field('filters.search', search)),
+    list, button('exclusions.restore', async () => {
       if (await modal({ titleKey: 'exclusions.restore', body: h('p', {}, t('exclusions.restore_confirm')) })) {
-        rows = defaults.map((pattern) => ({ pattern, description: '' })); render();
+        rows = defaults.map((pattern) => ({ pattern, description: '' })); search.value = ''; renderList();
       }
-    })), h('p', { class: 'hint' }, t('exclusions.next_analysis')), h('p', { class: 'hint' }, t('exclusions.internal')));
-  render();
+    }, 'link settings-rc17-restore'));
+  renderList();
   return {
     el: box,
     async changes() {

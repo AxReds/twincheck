@@ -16,10 +16,13 @@ function gauge(value, maximum, label) {
 
 function bar(label, data = {}) {
   const level = data.used_pct >= 95 ? 'crit' : data.used_pct >= 85 ? 'warn' : '';
+  const usage = data.used == null ? t('common.na') : data.total == null
+    ? fmt.bytes(data.used) + ' · ' + t(data.limit_status === 'unlimited' ? 'system.no_limit' : 'system.limit_unavailable')
+    : fmt.bytes(data.used) + ' / ' + fmt.bytes(data.total);
   return h('div', { class: 'system-bar' }, h('strong', {}, label),
     data.total && data.used != null ? h('progress', { max: data.total, value: data.used, class: level, 'aria-label': label }) : null,
     h('p', {}, data.free == null
-      ? fmt.bytes(data.used) + ' / ' + fmt.bytes(data.total)
+      ? usage
       : t('disk.usage', { used: fmt.bytes(data.used), free: fmt.bytes(data.free), total: fmt.bytes(data.total) })),
     data.reserved > 0 ? h('p', { class: 'hint' }, t('disk.reserved', { size: fmt.bytes(data.reserved) })) : null);
 }
@@ -30,6 +33,8 @@ export function renderSystem(data) {
   const memory = data.memory || {};
   const volumes = data.volumes || {};
   const uptime = data.uptime || {};
+  const sameDisk = volumes.data?.device != null && volumes.data.device === volumes.state?.device;
+  const container = memory.container || {};
   return h('section', { class: 'system-section' }, h('h2', {}, t('dashboard.system')),
     h('div', { class: 'system-cards' },
       card('header.cpu', [
@@ -37,11 +42,12 @@ export function renderSystem(data) {
           gauge(data.cpu?.load?.[index], data.cpu?.cores, t('system.load', { minutes })))),
         h('p', {}, t('system.process_cpu'), ': ', fmt.percent(data.cpu?.process)),
       ]),
-      card('header.memory', [bar(t('header.host'), memory.host || memory),
-        bar(t('system.container'), memory.container || memory)]),
-      card('system.storage', [bar('/data', volumes.data), bar('/state', volumes.state),
-        volumes.data?.device != null && volumes.data.device === volumes.state?.device ?
-          h('p', { class: 'hint' }, t('system.same_disk')) : null]),
+      card('header.memory', [bar(t('header.host'), memory.host || {}),
+        bar(t(container.source === 'process' ? 'system.process_memory' : 'system.container'), container),
+        container.source === 'process' ? h('p', { class: 'hint' }, t('system.container_unavailable')) : null]),
+      card('system.storage', sameDisk
+        ? [bar('/data · /state', volumes.data), h('p', { class: 'hint' }, t('system.same_disk'))]
+        : [bar('/data', volumes.data), bar('/state', volumes.state)]),
       card('header.uptime', kv([
         ['system.server_time', instant(data.server_time)],
         ['system.host_uptime', fmt.duration(uptime.system)], ['system.app_uptime', fmt.duration(uptime.app)],
@@ -49,7 +55,7 @@ export function renderSystem(data) {
       card('header.database', kv([
         ['db.type', database.type ? t('db.type.' + database.type) : t('common.na')],
         ['db.schema_version', database.schema_version || t('common.na')], ['report.col_size', fmt.bytes(database.size)],
-        ['db.connected', t(database.connected ? 'db.connected_status' : 'db.unreachable_status')],
+        ['system.status', t(database.connected ? 'db.connected_status' : 'db.unreachable_status')],
       ])),
       card('header.version', [
         kv([['header.version', data.version], ['system.build_date', data.build_date || t('common.na')],
