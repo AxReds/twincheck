@@ -2,7 +2,7 @@
 import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability, bindFieldValidation, validateFields, fieldError, clearFieldError } from '../dom.js';
 import { t, fmt, has } from '../i18n.js';
 import { get, post } from '../api.js';
-import { jobList, jobCard, jobLabel, verificationBreakdown, verificationScope, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope, inlineNote, pageHeader, passwordChecklist } from '../components.js';
+import { jobList, jobCard, jobLabel, verificationBreakdown, verificationScope, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope, inlineNote, pageHeader, passwordChecklist, helpDetails } from '../components.js';
 import { list as reviewQueue, listReturnLink, detailNavigation, restoreListScroll, trackListScroll } from './review.js';
 import { renderDashboard, analysisNotice as missingAnalysisNotice } from '../dashboard.js';
 import { pickPath } from '../picker.js';
@@ -356,8 +356,8 @@ export async function organize(main, state) {
     stepGuide(3, flowStatus), sources.length ? analysisNotice(flowStatus) : null,
     field('library.scope', scopeSelect), h('p', { class: 'hint scope-hint' }, t('library.scope_' + scope)),
     previewBox,
-    h('ul', { class: 'rules' }, ['org.rule_structure', 'org.rule_no_date', 'org.rule_no_rename', 'org.rule_companions', 'org.rule_mtime', 'org.rule_volumes']
-      .map((k) => h('li', {}, t(k)))),
+    helpDetails('org.how', h('ul', { class: 'rules' }, ['org.rule_structure', 'org.rule_no_date', 'org.rule_no_rename', 'org.rule_companions', 'org.rule_mtime', 'org.rule_volumes']
+      .map((k) => h('li', {}, t(k))))),
     sources.length ? field('scan.source', select) : scope === 'user' ? noSources(state, 'organize') : null,
     h('div', { class: 'actions' }, previewButton),
     h('h2', {}, t('org.jobs')));
@@ -550,8 +550,8 @@ export async function report(main, state) {
         operations: outside.length, files: outside.reduce((count, operation) => count + operation.count, 0) })] : null),
       table(columns, operationRows(r.outside_sources.operations || [], true))) : null,
     r.missing > 0 ? h('p', { class: 'context-message warn' }, t('report.missing', { count: r.missing })) : null,
-    h('p', { class: 'hint' }, t('report.undo_db_note')),
-    h('h2', {}, t('report.verify')), h('p', { class: 'hint' }, t('report.verify_help')),
+    helpDetails('report.how_undo', h('p', { class: 'hint' }, t('report.undo_db_note'))),
+    h('h2', {}, t('report.verify')), helpDetails('report.how_verify', h('p', { class: 'hint' }, t('report.verify_help'))),
     verification ? h('p', { class: 'verification-summary' }, t('progress.last_verification', { date: fmt.date(verification.date) }),
       ' · ', verificationBreakdown(verification), ' · ', h('span', { class: 'verification-scope' }, verificationScope(verification)), ' · ',
       h('a', { href: '#/jobs?status=all&job_id=' + encodeURIComponent(verification.id) }, jobLabel({ ...verification, kind: 'verify' }))) : null,
@@ -577,7 +577,7 @@ export async function jobs(main, state) {
   const update = dataView(box);
   const filters = filterControls({ status: sel }, () => { offset = 0; pageFilters().save({ offset: '', scroll: '' }); return load(); }, { status: kind ? 'all' : 'open' });
   page(main, 'jobs.title', 'jobs.intro', stepGuide(0, await analysisState()), navigation?.el,
-    h('p', { class: 'hint job-numbering' }, t('progress.global_numbers')),
+    helpDetails('jobs.how', h('p', { class: 'hint job-numbering' }, t('progress.global_numbers'))),
     jobId ? null : h('div', { class: 'filters log-filters' }, field('jobs.filter', sel), filters.clear), box, pagingBox);
   let offset = Math.max(0, Number(pageFilters().get('offset')) || 0);
   const pagination = tablePaging(state.user.id, 'jobs', (o) => { offset = o; pageFilters().save({ offset }); load(); });
@@ -627,7 +627,9 @@ export async function logs(main, state) {
   const exportFiltered = h('a', { class: 'btn log-export', download: '' });
   const exportAll = h('a', { class: 'btn log-export-all', href: '/api/logs.csv?scope=all', download: '' });
   const exportNote = h('p', { class: 'hint log-export-note' });
-  const visibilityNote = h('p', { class: 'context-message log-visibility-note', hidden: true });
+  const visibilityNote = inlineNote();
+  visibilityNote.classList.add('log-visibility-note');
+  visibilityNote.hidden = true;
   const filters = filterControls({ event: ev, level: lv, job_id: job, ...(owner ? { owner, only_present: onlyPresent } : {}) },
     () => { selectedEvent = filters.get('event'); selectedOwner = filters.get('owner') || ''; offset = 0; return load(); },
     { only_present: '1' });
@@ -766,7 +768,7 @@ export async function me(main, state) {
   bindFieldValidation(p1, checklist.validate);
   bindFieldValidation(p2, (value) => !value ? t('validation.required') : value !== p1.value ? t('error.password_mismatch') : '');
   page(main, 'me.title', null,
-    state.user.must_change_password ? h('p', { class: 'context-message warn' }, t('me.must_change')) : null,
+    state.user.must_change_password ? inlineNote(t('me.must_change')) : null,
     kv([['me.username', state.user.username], ['me.role', t('role.' + state.user.role)]]),
     h('form', { class: 'form', onsubmit: async (e) => {
       e.preventDefault();

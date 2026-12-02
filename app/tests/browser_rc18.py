@@ -81,7 +81,8 @@ def dashboard_scope_gate(page, base):
     assert page.locator("main .how-it-works[open]").count() == 1
     with page.expect_response(lambda response: "/api/dashboard?scope=all" in response.url):
         scope.select_option("all")
-    page.locator(".dashboard-scope").first.wait_for()
+    page.wait_for_function("""() => [...document.querySelectorAll('.dashboard-scope')].length > 0 &&
+      [...document.querySelectorAll('.dashboard-scope')].every(node => node.textContent === 'All Sources')""")
     assert page.locator("main details[open]").count() == opened
     assert all("scope=all" in href for href in page.locator(".dashboard-kpi a").evaluate_all(
         "links => links.map(link => link.getAttribute('href'))"))
@@ -100,8 +101,9 @@ def dashboard_scope_gate(page, base):
         assert delayed
         with page.expect_response(lambda response: "/api/dashboard?scope=all" in response.url):
             scope.select_option("all")
-        page.locator(".dashboard-scope").first.wait_for()
-        delayed.pop().fulfill(json=user_data)
+            delayed.pop().fulfill(json=user_data)
+        page.wait_for_function("""() => [...document.querySelectorAll('.dashboard-scope')].length > 0 &&
+          [...document.querySelectorAll('.dashboard-scope')].every(node => node.textContent === 'All Sources')""")
         page.wait_for_timeout(100)
         assert scope.input_value() == "all"
         assert page.locator(".dashboard-scope").count() > 0

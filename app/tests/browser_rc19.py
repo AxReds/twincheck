@@ -77,6 +77,21 @@ def field_accessibility(page):
     assert not invalid, (page.url, invalid)
 
 
+def signin_geometry(page):
+    toast = page.locator(".toast.info").filter(has_text="Last sign-in:")
+    toast.wait_for()
+    before = page.locator(".dashboard-kpi").first.bounding_box()["y"]
+    page.locator(".user-btn").click()
+    assert "Last sign-in:" in page.locator(".menu-last-login").inner_text()
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(7100)
+    assert toast.count() == 0
+    assert abs(page.locator(".dashboard-kpi").first.bounding_box()["y"] - before) < 1
+    page.locator(".user-btn").click()
+    assert "Last sign-in:" in page.locator(".menu-last-login").inner_text()
+    page.keyboard.press("Escape")
+
+
 def button_hierarchy(page):
     invalid = page.evaluate("""() => {
       const failures = [];
@@ -371,6 +386,8 @@ def main():
                             field_accessibility(page)
                             button_hierarchy(page)
                             sign_in(page, base, "admin", STRONG)
+                            signin_geometry(page)
+                            scenarios += 1
                             page.evaluate("(theme) => document.documentElement.dataset.theme = theme", theme)
                             home_heights = None
                             for route in routes:

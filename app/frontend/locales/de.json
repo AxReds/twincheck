@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "org.how": "Wie funktioniert das Organisieren?",
+    "report.how_undo": "Wie funktioniert das Rückgängigmachen?",
+    "report.how_verify": "Wie funktioniert die Überprüfung?",
+    "jobs.how": "Wie funktionieren Aufträge?",
     "report.verify_scope_all": "in den Quellordnern aller Benutzer",
     "report.verify_scope_user": "in Ihren Quellordnern",
     "report.verify_no_sources": "Sie haben keine Quellordner",

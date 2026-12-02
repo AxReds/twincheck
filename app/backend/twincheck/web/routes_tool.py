@@ -310,6 +310,8 @@ def _can_write_job(req: Request, job: dict) -> bool:
     params = json.loads(job["params"] or "{}")
     if job["kind"] == "verify" and params.get("scope") == "all" and is_admin(req):
         return True
+    if job["kind"] in ("export", "import", "migrate") and req.user["role"] == "admin":
+        return True
     if params.get("outside_sources"):
         return req.user["role"] == "admin"
     root = params.get("root")

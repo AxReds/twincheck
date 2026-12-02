@@ -74,6 +74,10 @@ export function passwordChecklist(input, { username = () => '', minLength = 12, 
       rules().filter(([, valid]) => !valid).map(([key]) => t(key, { min_length: minLength })).join(' ') };
 }
 
+export function helpDetails(titleKey, ...body) {
+  return h('details', { class: 'panel help-details' }, h('summary', {}, t(titleKey)), ...body);
+}
+
 let dismissCombo = null;
 document.addEventListener('pointerdown', (event) => { if (dismissCombo) dismissCombo(event); });
 

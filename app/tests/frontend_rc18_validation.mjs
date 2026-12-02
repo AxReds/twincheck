@@ -246,8 +246,8 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
       fixture.components.resumePolling();
       fixture.handle = await fixture.transfer.transfer(fixture.main, fixture.state);
     });
-    await page.locator('.transfer-jobs tbody tr').waitFor();
-    assert.equal(await page.locator('.transfer-jobs tbody tr').count(), 1);
+    await page.locator('.transfer-jobs .job-card').waitFor();
+    assert.equal(await page.locator('.transfer-jobs .job-card').count(), 1);
     assert.match(await page.locator('.transfer-jobs').innerText(), /Job #77.*Import/s);
     assert.match(await page.locator('.transfer-jobs').innerText(), /\+2 more in Jobs/);
     assert.equal(await page.locator('.transfer-jobs a[href="#/jobs?kind=transfer&status=all"]').count(), 2);
@@ -332,8 +332,11 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     assert.match(await page.locator('.modal .field-error').innerText(), /already exists/);
     assert.equal(await page.locator('.toast').count(), 0);
     await username().fill('available-user');
-    assert.equal(await username().getAttribute('aria-invalid'), null);
-    await cancel();
+    assert.equal(await username().getAttribute('aria-invalid'), 'true');
+    await username().blur();
+    assert.equal(await username().getAttribute('aria-invalid'), 'true');
+    await submitUser().click();
+    await page.locator('.modal-overlay').waitFor({ state: 'detached' });
   });
 
   await check('P85 password checklist is live but its border changes only on blur', async () => {
@@ -465,6 +468,29 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('.modal-overlay').count(), 0);
     assert.equal(await page.evaluate(() => window.rc18Validation.confirmed), 1);
+  });
+
+  await check('P102 dialog and wizard failures remain beside their buttons without losing typed fields', async () => {
+    await page.evaluate(() => {
+      const { dom, main } = window.rc18Validation;
+      const input = dom.h('input', { value: 'retained' });
+      const wizard = dom.h('div', { class: 'wizard-step' }, dom.field('common.confirm', input),
+        dom.h('div', { class: 'actions' }, dom.button('common.confirm', () => {})));
+      dom.mount(main, wizard);
+      input.focus(); dom.toast('Synthetic wizard failure', 'error');
+    });
+    assert.equal(await page.locator('.wizard-step input').inputValue(), 'retained');
+    assert.equal(await page.locator('.wizard-step .dialog-feedback [role="alert"]').innerText(), 'Synthetic wizard failure');
+    assert.equal(await page.locator('.toast.error').count(), 0);
+    await page.evaluate(() => {
+      const { dom } = window.rc18Validation;
+      dom.modal({ titleKey: 'common.confirm', body: dom.h('p', {}, 'Synthetic action'),
+        onConfirm: () => { throw new Error('Synthetic modal failure'); } });
+    });
+    await page.locator('.modal > .actions .primary').click();
+    assert.equal(await page.locator('.modal .dialog-feedback [role="alert"]').innerText(), 'Synthetic modal failure');
+    assert.equal(await page.locator('.toast.error').count(), 0);
+    await cancel();
   });
 
   await check('P85 server password rejection stays under the password, not in a bottom box or toast', async () => {
@@ -729,6 +755,7 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     assert.equal(await page.locator('.toast.ok .toast-title').innerText(), 'Success');
     assert.equal(await page.locator('.toast .toast-icon').count(), 3);
     assert.equal(await page.locator('.toast .toast-close').count(), 3);
+    assert.equal(await page.locator('.toast .toast-progress').count(), 2);
     assert.notEqual(await page.locator('.toast.ok').evaluate((node) => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
     const position = await page.locator('.toasts').boundingBox();
     assert.ok(position.x > (await page.viewportSize()).width / 2);
@@ -736,6 +763,7 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
 
   await check('P102 success timer lasts seven seconds and pauses on hover; errors and warnings stay until closed', async () => {
     await page.locator('.toast.ok').hover();
+    assert.equal(await page.locator('.toast.ok .toast-progress').evaluate((node) => getComputedStyle(node).animationPlayState), 'paused');
     await page.clock.runFor(10000);
     assert.equal(await page.locator('.toast.ok').count(), 1);
     await page.mouse.move(0, 0);

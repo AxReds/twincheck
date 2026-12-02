@@ -2,7 +2,7 @@
 // Every visible string must come from t(...) or from data (paths, values).
 import { t, fmt } from './i18n.js';
 export { toast } from './notifications.js';
-import { toast } from './notifications.js';
+import { dialogMessage } from './notifications.js';
 
 const listeners = new WeakMap();
 const availabilityGuards = new WeakMap();
@@ -178,6 +178,7 @@ export function fieldError(input, message, { clear = false, focus = false, serve
   if (server) serverErrors.add(input);
   input.dispatchEvent(new Event('tc:validation', { bubbles: true }));
   if (focus) input.focus();
+  return error;
 }
 
 export function bindFieldValidation(input, validate) {
@@ -288,7 +289,7 @@ export function modal({ titleKey, body, confirmKey = 'common.confirm', cancelKey
     const titleId = 'dialog-' + Math.random().toString(36).slice(2);
     const check = requireCheckKey ? h('input', { type: 'checkbox' }) : null;
     const ok = h('button', { type: 'button', class: 'btn ' + (danger ? 'danger solid' : 'primary') }, t(confirmKey));
-    const messages = h('div', { class: 'dialog-message-slot' });
+    const messages = h('div', { class: 'dialog-message-slot dialog-feedback' });
     const inputs = () => [...body.querySelectorAll('input, select, textarea')];
     let pending = false;
     const close = (v) => { overlay.remove(); if (previous?.isConnected) previous.focus(); resolve(v); };
@@ -320,7 +321,7 @@ export function modal({ titleKey, body, confirmKey = 'common.confirm', cancelKey
       pending = true; available();
       try {
         if (!onConfirm || await onConfirm()) close(true);
-      } catch (e) { mount(messages, h('p', { class: 'context-message error', role: 'alert' }, e.message)); }
+      } catch (e) { dialogMessage(overlay.querySelector('.modal'), e.message); }
       finally { pending = false; if (ok.isConnected) available(); }
     });
     const overlay = h('div', { class: 'modal-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },

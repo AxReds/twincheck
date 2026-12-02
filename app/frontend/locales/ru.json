@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "org.how": "Как работает организация?",
+    "report.how_undo": "Как работает отмена?",
+    "report.how_verify": "Как работает проверка?",
+    "jobs.how": "Как работают задания?",
     "report.verify_scope_all": "в исходных папках всех пользователей",
     "report.verify_scope_user": "в ваших исходных папках",
     "report.verify_no_sources": "У вас нет исходных папок",

@@ -108,11 +108,11 @@ Parameters that exist only inside the image and are set by the Dockerfile (`DATA
 
 ## Upgrading to 1.0.1-rc.13
 
-### Candidate rc.18 Refresh and UX Polish
+### Candidate rc.19 Feedback, Keyboard and Picker Polish
 
-Publish/deploy only `1.0.1-rc.18` and `rc`. Stable tags `latest`, `1.0.0` and `1.0`
+Publish/deploy only `1.0.1-rc.19` and `rc`. Stable tags `latest`, `1.0.0` and `1.0`
 are unchanged, and tag `1` is not created. Schema remains **6**, with **no migration**
-from rc.17; no application dependency or container privilege is added.
+from rc.18; no application dependency or container privilege is added.
 
 Every local JS/CSS/SVG asset URL, including imported modules, favicon and login
 assets, contains an opaque release-version token. The HTML shell uses `no-cache`

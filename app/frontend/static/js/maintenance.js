@@ -3,6 +3,7 @@ import { t, fmt } from './i18n.js';
 import { get, post } from './api.js';
 import { jobList, poll, waitForJob, inlineNote } from './components.js';
 import { databaseInventory } from './database-inventory.js';
+import { dialogMessage } from './notifications.js';
 
 const analysisCategories = ['files', 'dup_groups', 'review_items', 'plan_items', 'jobs'];
 const optionalCategories = { manifest: 'history', move_journal: 'history', meta_changes: 'history', run_log: 'diagnostics', security: 'security' };
@@ -87,7 +88,7 @@ export async function maintenancePanel(container) {
           h('a', { class: 'btn secondary', href: '/api/admin/archives/exports/' + encodeURIComponent(response.name), download: response.name }, t('transfer.download'))));
         return true;
       } });
-    } catch (error) { toast(error.message, 'error'); }
+    } catch (error) { dialogMessage(wizard, error.message); }
   };
   const watchJob = (jobId, wizard, onComplete) => {
     ownJobs.add(jobId);
@@ -129,7 +130,7 @@ export async function maintenancePanel(container) {
       } catch (error) {
         pending = false;
         if (error.code === 'wrong_password') fieldError(password, error.message, { clear: true, focus: true });
-        else toast(error.message, 'error');
+        else dialogMessage(wizard, error.message);
         validate();
       }
     }, 'danger solid');
@@ -161,7 +162,7 @@ export async function maintenancePanel(container) {
     owner.value = choices.owner;
     const checks = Object.fromEntries(['history', 'diagnostics', 'security'].map((key) => [key, h('input', { type: 'checkbox', checked: choices[key] })]));
     const warning = h('p', { class: 'context-message error', hidden: !choices.history }, t('reset.history_warning', { count: 0 }));
-    const wizard = h('div', { class: 'reset-wizard dialog-message-slot' });
+    const wizard = h('div', { class: 'reset-wizard dialog-message-slot wizard-step' });
     wizard.onkeydown = (event) => { if (event.key === 'Escape') { event.preventDefault(); cancelReset(); } };
     const options = () => ({ owner: owner.value === '__all__' ? null : owner.value,
       ...Object.fromEntries(Object.entries(checks).map(([key, input]) => [key, input.checked])) });
@@ -177,7 +178,7 @@ export async function maintenancePanel(container) {
         } catch (error) {
           if (request === warningRequest && warning.isConnected) {
             warning.hidden = true;
-            toast(error.message, 'error');
+            dialogMessage(wizard, error.message);
           }
         }
       }
@@ -212,7 +213,7 @@ export async function maintenancePanel(container) {
           wizard.onkeydown = (event) => { if (event.key === 'Escape') { event.preventDefault(); cancelReset(); } };
         };
         showPreview();
-      } catch (error) { toast(error.message, 'error'); active = null; lockOther(); actionAvailability(preview, true, ''); }
+      } catch (error) { dialogMessage(wizard, error.message); active = null; lockOther(); actionAvailability(preview, true, ''); }
     }, 'primary');
     mount(resetBody, h('legend', {}, t('reset.title')), h('p', {}, t('reset.intro')), wizard);
     mount(wizard, h('h3', {}, t('reset.step1')), field('reset.scope', owner),
@@ -249,7 +250,7 @@ export async function maintenancePanel(container) {
           } catch (error) {
             pending = false;
             if (error.code === 'wrong_password') fieldError(password, error.message, { clear: true, focus: true });
-            else toast(error.message, 'error');
+            else dialogMessage(orphanBody, error.message);
             available();
           }
         }, 'danger solid');
@@ -267,7 +268,7 @@ export async function maintenancePanel(container) {
         orphanBody.onkeydown = (event) => { if (event.key === 'Escape') { event.preventDefault(); cancel(); } };
         available();
         password.focus();
-      } catch (error) { active = null; lockOther(); toast(error.message, 'error'); }
+      } catch (error) { active = null; lockOther(); dialogMessage(orphanBody, error.message); }
     };
     const remove = button('orphan.remove', showPreview, 'danger-outline');
     orphanBody.onkeydown = null;

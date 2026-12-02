@@ -2220,21 +2220,24 @@ await test('B40: opening the overlay preserves header navigation and content geo
   await go('#/home');
   const geometry = () => ['.topbar', '.mainnav', 'main'].map((selector) => {
     const rect = document.querySelector(selector).getBoundingClientRect();
-    return [rect.top, rect.left, rect.width, rect.height];
+    return [rect.top + (selector === 'main' ? scrollY : 0), rect.left, rect.width, rect.height];
   });
   const before = geometry();
+  const beforeScroll = scrollY;
   const btn = document.querySelector('.user-btn');
   btn.click(); await sleep();
   assert(JSON.stringify(geometry()) === JSON.stringify(before), 'menu moved or resized header/navigation/content');
+  assert(scrollY === beforeScroll, 'opening menu changed scroll position');
   const panel = document.querySelector('.menu-panel');
   assert(Number(getComputedStyle(panel).zIndex) > 20, 'overlay lacks high z-index');
   btn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
   assert(document.activeElement === panel.querySelector('select'), 'ArrowDown does not enter menu');
-  panel.querySelector('a').focus();
+  panel.querySelector('a').focus({ preventScroll: true });
   document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
   assert(document.activeElement === panel.querySelector('button'), 'End does not focus last action');
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert(panel.hidden && document.activeElement === btn, 'Escape does not close and restore focus');
+  assert(scrollY === beforeScroll, 'closing menu changed scroll position');
   btn.click(); document.querySelector('main .dashboard').click();
   assert(panel.hidden && document.activeElement === btn, 'outside click does not close and restore focus');
   btn.click();
@@ -2245,7 +2248,8 @@ await test('B40: opening the overlay preserves header navigation and content geo
   btn.click(); panel.querySelector('a[href="#/me"]').click(); await sleep(); await sleep();
   assert(panel.hidden && document.activeElement === btn, 'menu navigation does not close and restore focus');
   await go('#/home');
-  assert(JSON.stringify(geometry()) === JSON.stringify(before), 'closed menu left displaced layout');
+  assert(JSON.stringify(geometry()) === JSON.stringify(before),
+    'closed menu left displaced layout: ' + JSON.stringify({ before, after: geometry(), scroll: scrollY }));
 });
 await test('P11: rendered Jobs phrases have no repeated adjacent word in any locale or plural', async () => {
   const { setLanguage } = await import('../frontend/static/js/i18n.js');

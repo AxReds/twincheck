@@ -44,6 +44,40 @@ require Git or add files/dependencies to the production image.
 
 ## Frontend regressions
 
+rc.19 adds `test_rc19.py`: ownership-aware picker listing/selection/assignment,
+specific username rejection, strong unambiguous generated credentials, verification
+scope/owner counts and a real 50-JPEG ffmpeg/ExifTool generator gate (no fake,
+no skip). A 1,001-file high-duplicate case verifies the 500-file folder limit.
+These cases are discovered by the existing CI suite; database cases also run on MariaDB.
+
+`browser_rc19.py` exercises every real route (asserting no accidental Home redirect),
+reserved header-note geometry in both scopes, both themes at wide/narrow widths,
+all-page labels, equal closed Home card heights/footers and independent disclosure
+growth, compact scoped operations, picker ownership/keyboard/empty folders,
+username/checklist/receipt/clipboard workflows, computed row-button sizing,
+sticky/anchor geometry and `scroll=45`, and real Verify live scope/owner refresh:
+
+```sh
+PYTHONPATH=app/tests python -B -m browser_rc19
+```
+
+Retained rc.18 validation additionally checks primary-first Tab/Shift+Tab/Enter/Space,
+unavailable actions, persistent server errors, normal borders/red fill/blue focus,
+text contrast and forced colours. Existing fixture assertions are adapted to the
+new shared header/toast/picker rules without removing scenarios. Keep all retained
+rc.16/rc.17/rc.18 and live gates before publication.
+
+The rc.19 local release gate completed 208 unittest methods with SQLite and the
+same full 208-method suite with authenticated, isolated MariaDB enabled (backend
+loops exercise both engines). No tests were skipped. Browser gates completed
+3,332 counted DOM/native scenarios plus 32 retained live matrix groups:
+1,256 fixture, 196 rc.19, 378 native rc.18, 208 native rc.17, 224 Home/System,
+480 library, 104 settings, 344 progress, 62 maintenance, 64 validation and
+16 restart/account scenarios. Counts include theme/viewport repetitions, not
+individual assertions. The live gate retains maximum one in-flight dashboard
+read, one current-scope refresh per 30 seconds, stopped polling after navigation,
+30 real reloads per matrix case and sub-two-second health/shell responses.
+
 rc.18 retains the previous matrices and adds scoped DB-only navigation snapshots,
 global job labels and one-card selection, current-source verification breakdowns,
 reset/orphan category invariants, readable denied audit events and trusted client IPs.

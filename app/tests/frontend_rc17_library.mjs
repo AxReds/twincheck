@@ -245,7 +245,9 @@ export async function runRc17LibraryRegressions(page) {
       scenarios += 3;
 
       await render(tool.report, '#/report?scope=user');
-      for (const key of ['report.undo_moves', 'report.undo_metadata', 'report.verify_start']) assertDisabled(buttonNamed(key), t('report.manifest_empty'));
+      assertDisabled(buttonNamed('report.undo_moves'), t('report.manifest_empty'));
+      assertDisabled(buttonNamed('report.undo_metadata'), t('report.no_metadata_undo'));
+      assertDisabled(buttonNamed('report.verify_start'), t('report.verify_no_sources'));
       assertDisabled(main.querySelector('a[download]'), t('report.manifest_empty'));
       assert(main.textContent.includes(t('report.no_operations')) && !main.textContent.includes(t('review.live_counts', {})),
         'Empty history shows metadata counters');

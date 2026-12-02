@@ -195,10 +195,12 @@ export async function runRc14Regressions(page) {
   const base = new URL(page.url()).origin;
   const assert = (value, message) => { if (!value) throw new Error(message); };
   const pending = new Set();
+  const peaks = [];
   let maximum = 0, requests = 0;
   const request = (req) => {
     if (new URL(req.url()).pathname === '/api/dashboard') {
       pending.add(req); maximum = Math.max(maximum, pending.size); requests++;
+      if (pending.size > 1) peaks.push([...pending].map((item) => item.url()));
     }
   };
   const finished = (req) => pending.delete(req);
@@ -211,7 +213,7 @@ export async function runRc14Regressions(page) {
     const dup = await page.evaluate(async () => (await fetch('/api/duplicates?scope=all')).json());
     assert(data.duplicates.groups === dup.total && data.duplicates.recoverable === dup.recoverable, 'Home and Duplicates disagree');
     await page.locator('.dashboard-kpi.red a').click();
-    await page.waitForFunction(() => document.querySelector('.filters select')?.value === 'all');
+    await page.waitForFunction(() => document.querySelector('.library-scope')?.value === 'all');
     await page.goto(base + '/#/home');
     await page.locator('.dashboard-kpi').first().waitFor();
     const before = requests;
@@ -227,7 +229,7 @@ export async function runRc14Regressions(page) {
     const stopped = requests;
     await page.waitForTimeout(31000);
     assert(requests === stopped && pending.size === 0, 'Home requests survive navigation');
-    assert(maximum <= 1, 'Dashboard requests pile up');
+    assert(maximum <= 1, 'Dashboard requests pile up: ' + JSON.stringify(peaks.slice(0, 5)));
     await page.goto(base + '/#/admin/database');
     await page.getByRole('tab', { name: 'Maintenance', exact: true }).click();
     await page.locator('.reset-wizard select').waitFor();
@@ -299,7 +301,7 @@ export async function runRc13Regressions(page) {
     });
     await go('#/jobs');
     await page.keyboard.press('Tab');
-    assert(await page.evaluate(() => document.activeElement.matches('a, button, input, select') &&
+    assert(await page.evaluate(() => document.activeElement.matches('a, button, input, select, summary') &&
       document.activeElement.matches(':focus-visible') && getComputedStyle(document.activeElement).outlineStyle === 'solid'),
     'keyboard controls lost visible focus');
     for (let n = 0; n < 8 && !await page.locator('.filters select').first().evaluate((node) => node === document.activeElement); n++)
@@ -314,11 +316,13 @@ export async function runRc13Regressions(page) {
     ];
     for (const [route, endpoint, key, value, reset] of immediate) {
       await go(route);
+      const selector = key === 'scope' ? '.library-scope' : '.filters select';
+      const control = page.locator(selector).first();
       assert(await page.locator('.filter-apply').count() === 0, 'unnecessary Apply on ' + route);
-      await waitQuery(endpoint, key, value, () => page.locator('.filters select').first().selectOption(value));
+      await waitQuery(endpoint, key, value, () => control.selectOption(value));
       await page.reload();
-      await page.locator('.filters select').first().waitFor();
-      assert(await page.locator('.filters select').first().inputValue() === value, 'F5 lost immediate filter on ' + route);
+      await control.waitFor();
+      assert(await control.inputValue() === value, 'F5 lost immediate filter on ' + route);
       if (key === 'scope') {
         assert(await page.locator('.library-scope option').evaluateAll((nodes) =>
           nodes.map((node) => node.value).join(',') === 'user,all'), 'Duplicates exposes obsolete Global scope');
@@ -327,11 +331,11 @@ export async function runRc13Regressions(page) {
         await waitQuery(endpoint, 'search', 'synthetic', () => search.press('Enter'));
       }
       await page.locator('.filters button').filter({ hasText: /Clear/ }).first().click();
-      await page.waitForFunction(({ value, key }) => document.querySelector('main .filters select')?.value === value &&
-        (key !== 'scope' || document.querySelector('.filters input[type="search"]')?.value === ''), { value: reset, key });
-      if (key !== 'scope') await waitQuery(endpoint, key, value, () => page.locator('.filters select').first().selectOption(value));
+      await page.waitForFunction(({ value, key, selector }) => document.querySelector(selector)?.value === value &&
+        (key !== 'scope' || document.querySelector('.filters input[type="search"]')?.value === ''), { value: reset, key, selector });
+      if (key !== 'scope') await waitQuery(endpoint, key, value, () => control.selectOption(value));
       await page.locator('.mainnav a[href="' + route.split('?')[0] + '"]').click();
-      await page.waitForFunction((value) => document.querySelector('main .filters select')?.value === value, reset);
+      await page.waitForFunction(({ value, selector }) => document.querySelector(selector)?.value === value, { value: reset, selector });
       assert(await page.locator('.filters button').filter({ hasText: /Clear/ }).first().isHidden(), 'Top-menu entry did not reset filters or treats shared Scope as a filter');
     }
 
@@ -398,7 +402,10 @@ export async function runRc13Regressions(page) {
     const addPattern = page.locator('.settings-rc17-exclusion-add input').first();
     await addPattern.fill('*');
     await page.locator('.settings-rc17-exclusion-add button').click();
-    await page.getByText('This pattern would exclude every name. Use a more specific pattern.', { exact: true }).first().waitFor();
+    const patternError = page.locator('.settings-rc17-exclusion-add .field-error');
+    await patternError.waitFor();
+    assert(await patternError.innerText() === '⚠ This pattern would exclude every name. Use a more specific pattern.',
+      'invalid-pattern field feedback lost its warning icon or exact explanation');
     assert(await addPattern.getAttribute('aria-invalid') === 'true' && await page.locator('.exclusions-list tbody tr').count() === 7 &&
       await page.locator('.modal').count() === 0, 'invalid pattern was accepted or its inline error opened a dialog');
     await addPattern.fill('Backup');

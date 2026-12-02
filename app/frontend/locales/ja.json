@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "org.how": "整理の仕組み",
+    "report.how_undo": "元に戻す仕組み",
+    "report.how_verify": "検証の仕組み",
+    "jobs.how": "ジョブの仕組み",
     "report.verify_scope_all": "（すべてのユーザーのソースフォルダー内）",
     "report.verify_scope_user": "（自分のソースフォルダー内）",
     "report.verify_no_sources": "ソースフォルダーがありません",

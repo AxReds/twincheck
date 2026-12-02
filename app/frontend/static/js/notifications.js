@@ -17,15 +17,22 @@ export function pageHeader({ titleKey, helpKey, scope, notes = [], actions } = {
       h('div', { class: 'header-note-slot' }, notes)));
 }
 
+export function dialogMessage(container, text, kind = 'error') {
+  let slot = container.querySelector(':scope > .dialog-feedback');
+  if (!slot) { slot = h('div', { class: 'dialog-message-slot dialog-feedback' }); container.appendChild(slot); }
+  const message = h('p', { class: 'context-message ' + kind, role: kind === 'error' ? 'alert' : 'status' }, text);
+  slot.replaceChildren(message);
+  return message;
+}
+
 export function toast(text, kind = 'info', { global = false } = {}) {
   kind = ({ success: 'ok', warning: 'warn' })[kind] || kind;
   if (!['ok', 'info', 'warn', 'error'].includes(kind)) kind = 'info';
-  const dialogSlot = [...document.querySelectorAll('.modal-overlay .dialog-message-slot')].at(-1);
-  if (!global && kind === 'error' && dialogSlot) {
-    const message = h('p', { class: 'context-message error', role: 'alert' }, text);
-    dialogSlot.replaceChildren(message);
-    return message;
-  }
+  const dialog = [...document.querySelectorAll('.modal-overlay .modal')].at(-1);
+  const wizards = [...document.querySelectorAll('.wizard-step')].filter((node) => !node.closest('[hidden]') &&
+    !node.querySelector('.wizard-step') && node.getClientRects().length);
+  const wizard = document.activeElement?.closest('.wizard-step') || (wizards.length === 1 ? wizards[0] : null);
+  if (!global && kind === 'error' && (dialog || wizard)) return dialogMessage(dialog || wizard, text, kind);
   if (!toastBox?.isConnected) {
     toastBox = h('div', { class: 'toasts', 'aria-label': t('toast.info') });
     document.body.appendChild(toastBox);

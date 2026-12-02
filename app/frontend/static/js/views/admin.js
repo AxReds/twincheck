@@ -21,8 +21,10 @@ export function adminNav(state, active) {
 
 function shell(main, state, active, titleKey, ...body) {
   const actions = body[0]?.classList?.contains('settings-rc17-heading-actions') ? body.shift() : null;
+  const notes = body.filter((node) => node?.matches?.('.inline-note, .page-notes'));
   mount(main, adminNav(state, active), pageHeader({ titleKey, actions,
-    notes: location.protocol === 'http:' ? inlineNote(t('admin.http_warning')) : [] }), ...body);
+    notes: [location.protocol === 'http:' ? inlineNote(t('admin.http_warning')) : null, notes] }),
+    ...body.filter((node) => !notes.includes(node)));
 }
 
 function unavailable(control, reasonKey) {
@@ -240,7 +242,7 @@ export async function users(main, state) {
         value.trim().toLowerCase() === 'admin' && !u?.fixed ? t('error.reserved_admin_username') :
           availability?.username === value.trim() && !availability.available ? t('error.username_taken') : '';
     bindFieldValidation(username, usernameError);
-    const checkUsername = async (show = true) => {
+    const checkUsername = async (show = true, submitting = false) => {
       const name = username.value.trim();
       if (u || !name || usernameError(name) && availability?.username !== name) return !usernameError(name);
       const request = ++availabilityRequest;
@@ -248,14 +250,14 @@ export async function users(main, state) {
         const data = await get('/api/admin/users/available?' + new URLSearchParams({ username: name, ...(u ? { exclude_user: u.id } : {}) }));
         if (request !== availabilityRequest || username.value.trim() !== name || !username.isConnected) return false;
         availability = { username: name, ...data };
-        if (!data.available && show) fieldError(username, t('error.' + (data.reason || 'username_taken')));
-        else if (data.available) clearFieldError(username);
+        if (!data.available && show) fieldError(username, t('error.' + (data.reason || 'username_taken')), { server: true });
+        else if (data.available && submitting) clearFieldError(username);
         return data.available;
       } catch (error) { if (show) toast(error.message, 'error'); return false; }
     };
     if (!u) {
       username.addEventListener('blur', () => { if (username.value.trim() && !usernameError(username.value)) checkUsername(); });
-      username.addEventListener('input', () => { availabilityRequest++; if (username.getAttribute('aria-invalid') === 'true') checkUsername(false); });
+      username.addEventListener('input', () => { availabilityRequest++; });
     }
     const checklist = passwordChecklist(password, { username: () => username.value,
       minLength: d.password_min_length || 12, generated: true });
@@ -281,7 +283,7 @@ export async function users(main, state) {
       onConfirm: async () => {
         error.hidden = true;
         if (!validateFields(username, password)) return false;
-        if (!u && !await checkUsername()) { username.focus(); return false; }
+        if (!u && !await checkUsername(true, true)) { username.focus(); return false; }
         const payload = { groups: role.value === 'user' ? [...groups.querySelectorAll('input:checked')].map((input) => input.value) : [],
           sources: src.value() };
         if (!u?.fixed && state.user.role === 'admin') payload.role = role.value;
@@ -290,7 +292,7 @@ export async function users(main, state) {
             await post('/api/admin/users', { ...payload, role: role.value, username: username.value.trim(), password: password.value || undefined });
           return true;
         } catch (e) {
-          if (['invalid_username', 'reserved_admin_username', 'username_taken'].includes(e.code)) fieldError(username, e.message, { focus: true });
+          if (['invalid_username', 'reserved_admin_username', 'username_taken'].includes(e.code)) fieldError(username, e.message, { focus: true, server: true });
           else if (e.code === 'weak_password') fieldError(password, e.message, { focus: true, server: true });
           else if (e.code === 'source_overlap_other_user') await src.validate();
           else { error.textContent = e.message; error.hidden = false; error.focus(); }
@@ -657,14 +659,15 @@ export async function database(main, state) {
     } catch (error) { if (!destroyed && error.name !== 'AbortError') toast(error.message, 'error'); }
   };
   window.addEventListener('po:job-completed', refreshCurrent);
-  mount(connection,
-    d.error && d.error.code === 'needs_migration' ? h('div', { class: 'context-message warn' }, t('db.current_needs_migration', { from: d.error.version, to: d.error.supported }),
+  const databaseNotes = h('div', { class: 'page-notes' },
+    d.error && d.error.code === 'needs_migration' ? inlineNote(t('db.current_needs_migration', { from: d.error.version, to: d.error.supported }),
       h('div', { class: 'actions' }, button('db.migrate', async () => {
         if (!await modal({ titleKey: 'db.migration_title', body: h('p', {}, t('db.migration_backup')), requireCheckKey: 'db.backup_done', confirmKey: 'db.migrate' })) return;
         try { await post('/api/admin/db/migrate-schema', { confirm_backup: true }); toast(t('common.saved'), 'ok'); reload(); } catch (e) { toast(e.message, 'error'); }
-      }, 'primary'))) : null,
-    d.error && d.error.code !== 'needs_migration' ? h('p', { class: 'context-message error' }, t('error.' + d.error.code)) : null,
-    d.recovery_mode ? h('p', { class: 'context-message error', role: 'status' }, t('db.recovery_banner')) : null,
+      }, 'secondary small'))) : null,
+    d.error && d.error.code !== 'needs_migration' ? inlineNote(t('error.' + d.error.code)) : null,
+    d.recovery_mode ? inlineNote(t('db.recovery_banner')) : null);
+  mount(connection,
     h('h3', {}, t('db.in_use')), badge(t(d.status.connected ? 'db.connected_status' : 'db.unreachable_status'), d.status.connected ? 'ok' : 'error'),
     kv([['db.type', cur.type ? t('db.type.' + cur.type) : null], ['picker.location', cur.type === 'sqlite' ? h('code', {}, cur.path) : cur.type ? h('code', {}, `${cur.host}:${cur.port}/${cur.database}`) : null],
       ...(cur.type === 'mariadb' ? [['db.user', cur.user], ['db.password', '******** · ' + t('db.stored_vault')]] : []),
@@ -732,7 +735,7 @@ export async function database(main, state) {
       event.preventDefault(); enabled[next].focus(); selectTab(enabled[next]);
     });
   invalidate();
-  shell(main, state, 'database', 'admin.database', tabs, connection, switching, maintenance);
+  shell(main, state, 'database', 'admin.database', databaseNotes, tabs, connection, switching, maintenance);
   return { destroy: () => { destroyed = true; window.removeEventListener('po:job-completed', refreshCurrent); maintenanceView?.destroy(); } };
 }
 

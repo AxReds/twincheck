@@ -135,7 +135,7 @@ cleanup outside current sources. It never touches library files, retains undo/hi
 records and logs the action. Back up state/database first. Schema remains 6:
 **no migration** from rc.15; existing date decisions and container hardening are unchanged.
 
-## Candidate rc.18: Refresh, Feedback and Verification
+## Candidate rc.19: Consistent Feedback and Keyboard UX
 
 The application shell uses `Cache-Control: no-cache`. Every JS, CSS and external
 SVG URL, including module imports and login assets, carries an opaque version

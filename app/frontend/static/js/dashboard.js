@@ -5,6 +5,18 @@ import { poll, kv, libraryScope, jobLabel, inlineNote, pageHeader } from './comp
 import { icon } from './icons.js';
 import { renderSystem } from './system.js';
 
+let snapshotRead = Promise.resolve();
+function readSnapshot(scope, current) {
+  const start = () => {
+    if (!current()) throw new DOMException('dashboard_view_changed', 'AbortError');
+    return get('/api/dashboard?scope=' + scope, { retainRead: true });
+  };
+  // Finish a bounded DB-only read before the next view starts another snapshot.
+  const next = snapshotRead.then(start, start);
+  snapshotRead = next;
+  return next;
+}
+
 export function analysisNotice(status) {
   const note = inlineNote(
     h('span', {}, h('span', { class: 'warning-icon', 'aria-hidden': 'true' }, '⚠'), ' ', t('dashboard.analysis_needed'),
@@ -234,12 +246,13 @@ export async function renderDashboard(main, state, noSources) {
     const currentRequest = ++requestId;
     const scope = selectedScope();
     const otherScope = scope === 'all' ? 'user' : 'all';
+    const current = () => currentRequest === requestId && content.isConnected;
     if (scopeSelect && !snapshots.has(otherScope)) {
-      const reference = await get('/api/dashboard?scope=' + otherScope);
+      const reference = await readSnapshot(otherScope, current);
       if (currentRequest !== requestId || !content.isConnected) return;
       snapshots.set(otherScope, reference);
     }
-    const data = await get('/api/dashboard?scope=' + scope);
+    const data = await readSnapshot(scope, current);
     if (currentRequest !== requestId || !content.isConnected) return;
     snapshots.set(scope, data);
     latestData = data;
@@ -248,7 +261,7 @@ export async function renderDashboard(main, state, noSources) {
   const reload = () => {
     refreshedAt = -Infinity;
     if (!document.hidden) load().catch((error) => {
-      if (error.name !== 'AbortError' && error.status !== 401) toast(error.message || t('error.network'), 'error');
+      if (content.isConnected && error.name !== 'AbortError' && error.status !== 401) toast(error.message || t('error.network'), 'error');
     });
   };
   scopeSelect?.addEventListener('change', () => {

@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "org.how": "Comment fonctionne l’organisation ?",
+    "report.how_undo": "Comment fonctionne l’annulation ?",
+    "report.how_verify": "Comment fonctionne la vérification ?",
+    "jobs.how": "Comment fonctionnent les tâches ?",
     "report.verify_scope_all": "dans les dossiers sources de tous les utilisateurs",
     "report.verify_scope_user": "dans vos dossiers sources",
     "report.verify_no_sources": "Vous n’avez aucun dossier source",

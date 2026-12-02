@@ -167,6 +167,11 @@ function userMenu() {
   const btn = h('button', { type: 'button', class: 'btn user-btn', 'aria-controls': panel.id, 'aria-expanded': 'false' }, u.username, ' ▾');
   const open = () => { panel.hidden = false; btn.setAttribute('aria-expanded', 'true'); };
   const controls = () => [...panel.querySelectorAll('select, a, button')];
+  const focusItem = (control) => {
+    control.focus({ preventScroll: true });
+    const item = control.getBoundingClientRect(), bounds = panel.getBoundingClientRect();
+    panel.scrollTop += item.top < bounds.top ? item.top - bounds.top : item.bottom > bounds.bottom ? item.bottom - bounds.bottom : 0;
+  };
   btn.addEventListener('click', () => {
     if (panel.hidden) open();
     else closeUserMenu(true);
@@ -175,7 +180,7 @@ function userMenu() {
     if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
     event.preventDefault();
     open();
-    controls().at(event.key === 'ArrowUp' ? -1 : 0).focus();
+    focusItem(controls().at(event.key === 'ArrowUp' ? -1 : 0));
   });
   panel.addEventListener('keydown', (event) => {
     if (event.target.matches('select') || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
@@ -183,7 +188,7 @@ function userMenu() {
     const items = controls(), index = items.indexOf(document.activeElement);
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 :
       (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-    items[next].focus();
+    focusItem(items[next]);
   });
   panel.addEventListener('change', () => closeUserMenu(true), true);
   panel.addEventListener('click', (event) => {

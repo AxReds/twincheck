@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "org.how": "Como funciona a organização?",
+    "report.how_undo": "Como funciona desfazer?",
+    "report.how_verify": "Como funciona a verificação?",
+    "jobs.how": "Como funcionam os trabalhos?",
     "report.verify_scope_all": "nas pastas de origem de todos os usuários",
     "report.verify_scope_user": "nas suas pastas de origem",
     "report.verify_no_sources": "Você não tem pastas de origem",

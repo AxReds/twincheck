@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "org.how": "كيف يعمل التنظيم؟",
+    "report.how_undo": "كيف يعمل التراجع؟",
+    "report.how_verify": "كيف يعمل التحقق؟",
+    "jobs.how": "كيف تعمل المهام؟",
     "report.verify_scope_all": "في مجلدات المصدر لجميع المستخدمين",
     "report.verify_scope_user": "في مجلدات المصدر الخاصة بك",
     "report.verify_no_sources": "ليس لديك مجلدات مصدر",

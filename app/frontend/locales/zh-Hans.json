@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "org.how": "整理如何工作？",
+    "report.how_undo": "撤销如何工作？",
+    "report.how_verify": "验证如何工作？",
+    "jobs.how": "任务如何工作？",
     "report.verify_scope_all": "位于所有用户的源文件夹中",
     "report.verify_scope_user": "位于您的源文件夹中",
     "report.verify_no_sources": "您没有源文件夹",

@@ -150,7 +150,7 @@ No schema migration is added: version 6 remains current. Optional `HOST_LABEL`
 defaults to an empty setting, and the UI falls back to the container hostname.
 No application Internet access, runtime dependency or container privilege is added.
 
-## Asset, Preference and Feedback Rules (rc.18)
+## Asset, Preference and Feedback Rules (rc.19)
 
 The HTML shell always revalidates (`Cache-Control: no-cache`, strong ETag and
 `Vary: Cookie`). The server adds `?v=<SHA-256(VERSION)[:16]>` to every local JS,
@@ -230,6 +230,52 @@ allowlists; new-file modes require an unused file name. Database selection remai
 limited to files directly in `/state`. File modes show selectable purpose-allowed
 files; folder-mode files are always unselectable. All modes preserve traversal,
 symlink-escape, recovery-mode and role checks.
+
+### rc.19 Message and Confirmation Inventory
+
+| Component / page | Previous placement → current placement |
+|---|---|
+| `dom.js`, all forms | Local validation helpers → shared field-error slot, warning text, red fill/blue focus and persistent server feedback; hints stay tied to fields |
+| `notifications.js`, all pages | Toast implementation in `dom.js` → one shared notification stack; 7-second success/info, persistent warning/error, countdown and pause |
+| `app.js`, all authenticated pages | Top sign-in banner → toast plus permanent user-menu details; database availability → header note; route/bootstrap errors → error toast |
+| `dashboard.js`, Home | Analysis/source banners above cards → reserved Scope-row note; chart/library/system data explanations remain in their card; long guide stays collapsible |
+| `views/tool.js`, Analyze | Analysis/source banners → header note; selected-folder/choose-folder help remains beside selection; execution feedback → one job card |
+| `views/tool.js`, Duplicates/Metadata | Stale/results/no-source/not-analysed banners → header note; empty results remain in their list; keeper/completion explanations stay collapsible |
+| `views/tool.js`, Organize/Plans | Analysis/source banners → header note; saved-preview/stale-record state remains in its preview record; long organization rules → disclosure; job feedback → job card |
+| `views/tool.js`, History/Jobs/Logs | Missing/data summaries stay with their records; scope/visibility state → header note; undo/verify/job-number explanations → disclosures; unreadable-file help stays in its row |
+| `views/tool.js`, Change Password/Security Log | Required-change notice → header note; password/server errors stay under fields; export/count/security-trial help stays with its control |
+| `views/admin.js`, Settings/Database | HTTP/recovery/migration banners → header note; timezone, connection-test and same-database results remain next to the relevant field/wizard; key-rotation receipt stays in its confirmation area |
+| `maintenance.js`, Reset/Orphans | Competing-wizard warnings → header note; preview/history/export/confirmation/completion/error messages remain in their wizard/dialog; progress → one shared maintenance job card |
+| `views/transfer.js`, Export/Import/Migration | Preview warnings/errors remain in the wizard, password failures under fields, unexpected wizard errors by its buttons; job table → one shared job card; archive list refreshes on completion |
+| `views/setup.js`, Setup | Token/password/DB errors and summary warnings remain in their wizard step; unexpected errors stay in its feedback slot |
+| `views/login.js`, Login | Credential failures stay under Password; language/theme/help remain in the authentication card |
+| `views/review.js`, Review | Queue-level analysis notices → header note; empty states, media failures, date/recheck/UTC/proposal/ownership explanations remain beside that record/control |
+| `picker.js`, every path choice | Browser banners/selection → labeled picker status and inline field/dialog error slot; ownership reasons stay in status and lock badge tooltip |
+| `exclusions.js`, Settings | Add/edit errors → shared field slot; match results stay in the edit dialog; live count stays with Search |
+| `database-inventory.js`, `system.js` | Count/storage/cgroup explanations remain attached to their table/card, not promoted to notifications |
+
+The old page banner/notice CSS and sign-in banner component are removed.
+Context-specific text is not converted into a toast merely to hide it.
+Closed-card geometry measures both authorized Scope snapshots. Those bounded,
+database-only reads are serialized across Home view lifetimes; an in-flight
+snapshot finishes before the next view starts one, while stale/queued views never
+render. Current Scope still refreshes once per 30 seconds; navigation stops polling.
+
+All shared confirmation dialogs now use primary-first DOM/visual order:
+New/Edit User, Delete User, Reset Password, Temporary Password (Close only),
+New/Edit/Delete Group, exclusion edit/remove/restore/staged save, database
+switch/migration/reconnect, export/import/migration start/resume/purge/archive
+removal, plan/apply and Undo confirmation, proposal/unsaved-edit confirmation,
+key rotation and large-table confirmation. Reset and Orphan inline wizards,
+Setup steps and all picker contexts use the same keyboard rules. Removing an
+unsaved source row remains a staged edit, committed only by the user's Save.
+
+The secondary-button audit covers Duplicates CSV, saved Organize preview Open,
+History manifest CSV and operation Open, Diagnostics filtered/all CSV, Security
+Log filtered/all CSV and archive Download. All now share secondary blue-outline
+intent; action-row labels use matching fonts/heights, including narrow layouts.
+Theme/user-menu triggers, tabs and icon-only edit/remove controls intentionally
+retain their respective navigation/icon treatments.
 
 `GET /api/counters` computes database-only scoped snapshots: undecided duplicate
 groups, distinct metadata files to review, a valid unapplied Organize preview and

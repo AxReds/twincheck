@@ -37,7 +37,7 @@ export async function api(method, url, body, opts = {}) {
   let payload;
   if (body instanceof Blob) { payload = body; headers['Content-Type'] = 'application/octet-stream'; }
   else if (body !== undefined) { payload = JSON.stringify(body); headers['Content-Type'] = 'application/json'; }
-  const controller = method === 'GET' ? new AbortController() : null;
+  const controller = method === 'GET' && !opts.retainRead ? new AbortController() : null;
   if (controller) reads.add(controller);
   let r, text;
   try {

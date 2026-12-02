@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "org.how": "Come funziona l'organizzazione?",
+    "report.how_undo": "Come funziona l'annullamento?",
+    "report.how_verify": "Come funziona la verifica?",
+    "jobs.how": "Come funzionano le attività?",
     "report.verify_scope_all": "nelle cartelle sorgente di tutti gli utenti",
     "report.verify_scope_user": "nelle tue cartelle sorgente",
     "report.verify_no_sources": "Non hai cartelle sorgente",

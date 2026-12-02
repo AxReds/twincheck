@@ -1,16 +1,17 @@
 // Export / import / direct migration between databases (admin only).
-import { h, mount, button, field, table, modal, toast, instant, bindFieldValidation, validateFields, fieldError, clearFieldError } from '../dom.js';
+import { h, mount, button, field, table, modal, toast, instant, bindFieldValidation, validateFields, fieldError, clearFieldError, dataView } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post, del, uploadFile } from '../api.js';
-import { jobList, jobLabel, kv, poll, pageHeader, inlineNote } from '../components.js';
+import { jobList, jobCard, observeJobs, kv, poll, pageHeader, inlineNote } from '../components.js';
 import { adminNav, dbForm } from './admin.js';
 import { pickPath } from '../picker.js';
 
 export async function transfer(main, state) {
   let mode = 'export';
-  const body = h('div', {});
+  const body = h('div', { class: 'wizard-step' });
   const archivesBox = h('div', {});
   const jobsBox = h('div', { class: 'transfer-jobs' });
+  const updateJobs = dataView(jobsBox);
   const tabs = h('div', { class: 'tabs', role: 'tablist' });
 
   const loadArchives = async () => {
@@ -131,11 +132,11 @@ export async function transfer(main, state) {
   // transfer jobs with resume / purge / switch actions
   const tj = async () => {
     const d = await get('/api/jobs?kind=transfer&card=1&limit=1');
-    const items = d.items.filter((j) => ['export', 'import', 'migrate'].includes(j.kind));
-    mount(jobsBox, items.length ? table(['transfer.col_job', 'transfer.col_status', 'transfer.col_progress', ''], items.map((j) => h('tr', {},
-      h('td', {}, jobLabel(j)), h('td', {}, t('job.status.' + j.status)),
-      h('td', {}, j.progress_total ? fmt.percent((100 * j.progress_done) / j.progress_total) : fmt.number(j.progress_done), j.phase ? h('span', { class: 'muted small' }, ' ' + j.phase) : null),
-      h('td', { class: 'actions' },
+    const items = d.items.filter((j) => ['export', 'import', 'migrate'].includes(j.kind)).slice(0, 1);
+    observeJobs(items);
+    updateJobs([items, d.total], () => [items.length ? items.map((j) => {
+      const card = jobCard(j, tj);
+      const extra = h('div', { class: 'actions' },
         ['paused', 'interrupted', 'failed'].includes(j.status) ? button('job.resume', async () => {
           const pass = passField();
           await modal({ titleKey: 'transfer.resume', body: j.kind === 'migrate' ? h('p', {}, t('transfer.resume_text')) : field('transfer.passphrase', pass),
@@ -154,9 +155,12 @@ export async function transfer(main, state) {
           try { const r = await post('/api/admin/db/switch', { from_transfer: j.id, confirm: true, hash_mode: 'sample' }); toast(t('db.switched', { job: r.reconcile_job_id }), 'ok'); } catch (e) { toast(e.message, 'error'); }
         }, 'primary') : null,
         j.result && j.result.report ? h('details', {}, h('summary', {}, t('transfer.report')), table(['transfer.col_table', 'transfer.rows', 'transfer.checksum'],
-          j.result.report.tables.map((r) => h('tr', {}, h('td', {}, r.name), h('td', {}, fmt.number(r.rows_dest) + ' / ' + fmt.number(r.rows_source)), h('td', {}, r.ok ? '✓' : '✗'))))) : null)))) : h('p', { class: 'muted' }, t('transfer.none')),
+          j.result.report.tables.map((r) => h('tr', {}, h('td', {}, r.name), h('td', {}, fmt.number(r.rows_dest) + ' / ' + fmt.number(r.rows_source)), h('td', {}, r.ok ? '✓' : '✗'))))) : null);
+      if (extra.childElementCount) card.appendChild(extra);
+      return card;
+    }) : h('p', { class: 'muted' }, t('transfer.none')),
       h('p', {}, h('a', { href: '#/jobs?kind=transfer&status=all' }, t('progress.all_jobs')),
-        d.total > 1 ? [' · ', h('a', { href: '#/jobs?kind=transfer&status=all' }, t('progress.more_jobs', { count: d.total - 1 }))] : null));
+        d.total > 1 ? [' · ', h('a', { href: '#/jobs?kind=transfer&status=all' }, t('progress.more_jobs', { count: d.total - 1 }))] : null)]);
   };
 
   mount(main, adminNav(state, 'transfer'), pageHeader({ titleKey: 'admin.transfer', helpKey: 'transfer.intro',
@@ -164,7 +168,13 @@ export async function transfer(main, state) {
     tabs, body, h('h2', {}, t('transfer.jobs')), jobsBox, h('h2', {}, t('transfer.archives')), archivesBox);
   await renderMode();
   await loadArchives();
-  return { destroy: poll(tj, 2000) };
+  const completed = (event) => {
+    if (['export', 'import', 'migrate'].includes(event.detail?.job?.kind))
+      loadArchives().catch((error) => toast(error.message, 'error'));
+  };
+  window.addEventListener('po:job-completed', completed);
+  const stop = poll(tj, 2000);
+  return { destroy: () => { stop(); window.removeEventListener('po:job-completed', completed); } };
 }
 
 export { jobList };

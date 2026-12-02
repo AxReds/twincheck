@@ -1,5 +1,5 @@
 // Managed scan exclusions; matching and validation use the scanner's server semantics.
-import { h, mount, button, field, modal, badge } from './dom.js';
+import { h, mount, button, field, modal, badge, fieldError, clearFieldError } from './dom.js';
 import { t } from './i18n.js';
 import { post } from './api.js';
 import { iconButton } from './icons.js';
@@ -16,24 +16,17 @@ export function excludedNames(scan, defaults) {
   const box = h('div', { class: 'exclusions-list settings-rc17-exclusions' });
   const addPattern = h('input', { type: 'text', maxlength: '100', autocomplete: 'off' });
   const addDescription = h('input', { type: 'text', maxlength: '300' });
-  const addError = h('p', { class: 'settings-rc17-inline-error crit', role: 'alert', hidden: true });
   const search = h('input', { type: 'search', 'aria-label': t('filters.search') });
   const count = h('span', { class: 'muted', role: 'status', 'aria-live': 'polite' });
   const list = h('div', { class: 'settings-rc17-exclusions-scroll', tabindex: '0',
     role: 'region', 'aria-label': t('settings.exclude') });
-  addError.id = 'exclude-error-' + Math.random().toString(36).slice(2);
-  addPattern.setAttribute('aria-describedby', addError.id);
-  addPattern.addEventListener('input', () => { addError.hidden = true; addPattern.removeAttribute('aria-invalid'); });
   const patterns = () => rows.map((row) => row.pattern);
   const validate = async (exclude, name = '') => post('/api/admin/settings/exclusions/test', { exclude, name });
   const edit = async (index) => {
-    const pattern = h('input', { type: 'text', maxlength: '100', value: rows[index]?.pattern || '', autocomplete: 'off' });
+    const pattern = h('input', { type: 'text', maxlength: '100', value: rows[index]?.pattern || '', autocomplete: 'off', required: true });
     const description = h('input', { type: 'text', maxlength: '300', value: rows[index]?.description || '' });
     const name = h('input', { type: 'text', autocomplete: 'off' });
     const result = h('p', { class: 'context-message', role: 'status', 'aria-live': 'polite' }, t('exclusions.test_hint'));
-    const error = h('p', { class: 'settings-rc17-inline-error crit', role: 'alert', hidden: true });
-    error.id = 'exclude-edit-error-' + Math.random().toString(36).slice(2);
-    pattern.setAttribute('aria-describedby', error.id);
     let generation = 0, candidate;
     const proposed = (value = pattern.value) => patterns().map((p, i) => i === index ? value : p);
     const test = async () => {
@@ -47,16 +40,19 @@ export function excludedNames(scan, defaults) {
         if (current === generation && result.isConnected) result.textContent = e.message;
       }
     };
-    pattern.addEventListener('input', () => { error.hidden = true; pattern.removeAttribute('aria-invalid'); test(); });
+    pattern.addEventListener('blur', test);
     name.addEventListener('input', test);
     const body = h('div', { class: 'form exclusion-dialog' }, field('exclusions.pattern', pattern),
       h('p', { class: 'hint' }, t('exclusions.pattern_hint')), field('exclusions.description', description),
-      field('exclusions.test_name', name), result, error);
+      field('exclusions.test_name', name), result);
     const saved = await modal({ titleKey: 'admin.edit', body,
       confirmKey: 'common.save', onConfirm: async () => {
         candidate = { pattern: pattern.value, description: description.value };
         try { await validate(proposed(candidate.pattern)); return true; }
-        catch (e) { error.textContent = e.message; error.hidden = false; pattern.setAttribute('aria-invalid', 'true'); return false; }
+        catch (e) {
+          fieldError(pattern, e.message, { focus: true, server: true }).classList.add('settings-rc17-inline-error');
+          return false;
+        }
       } });
     generation++;
     if (!saved) return;
@@ -89,12 +85,10 @@ export function excludedNames(scan, defaults) {
       rows.push({ pattern, description });
       if (addPattern.value === pattern) addPattern.value = '';
       if (addDescription.value === description) addDescription.value = '';
-      addError.hidden = true;
-      addPattern.removeAttribute('aria-invalid');
+      clearFieldError(addPattern);
       renderList(); addPattern.focus();
     } catch (e) {
-      addError.textContent = e.message; addError.hidden = false;
-      addPattern.setAttribute('aria-invalid', 'true'); addPattern.focus();
+      fieldError(addPattern, e.message, { focus: true, server: true }).classList.add('settings-rc17-inline-error');
     } finally { add.disabled = false; add.title = ''; add.removeAttribute('aria-description'); }
   });
   for (const input of [addPattern, addDescription]) input.addEventListener('keydown', (event) => {
@@ -102,7 +96,6 @@ export function excludedNames(scan, defaults) {
   });
   search.addEventListener('input', renderList);
   const patternField = field('exclusions.pattern', addPattern);
-  patternField.appendChild(addError);
   const searchField = field('filters.search', search);
   searchField.appendChild(count);
   mount(box,
