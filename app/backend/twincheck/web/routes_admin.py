@@ -30,6 +30,21 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,40}$")
 ARCHIVE_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}\.tcarc$")
 
 
+def _audit(req: Request, data: dict, event: str, **params) -> None:
+    audit(data, req.user["username"], event, ip=req.client_ip, **params)
+
+
+def _confirm_password(req: Request, body: dict, event: str, *, required: bool = False, **target) -> None:
+    if not required and "password" not in body:
+        return
+    password = body.get("password") or ""
+    if not isinstance(password, str) or not verify_password(password, req.user["password_hash"]):
+        core = common.app()
+        with core.vault.transaction() as data:
+            _audit(req, data, event + "_DENIED", reason="wrong password", **target)
+        fail(403, "wrong_password")
+
+
 def _target_user(req: Request, uid: str) -> dict:
     core = common.app()
     u = core.vault.data["users"].get(uid)
@@ -46,7 +61,52 @@ def users(req: Request):
     require(req, "manage_users")
     core = common.app()
     return JSONResponse({"users": [user_public(u) for u in sorted(core.vault.data["users"].values(), key=lambda x: x["username"])],
+                         "password_min_length": int(core.vault.data["security"].get("password_min_length", 12)),
                          "groups": list(core.vault.data.get("groups", {}).values())})
+
+
+@router.get("/api/admin/users/available")
+def username_available(req: Request):
+    require(req, "manage_users")
+    username = req.query.get("username", "").strip()
+    existing = common.app().user_by_name(username)
+    reason = ("reserved_admin_username" if username.casefold() == "admin" else
+              "invalid_username" if not USERNAME_RE.fullmatch(username) else
+              "username_taken" if existing and existing["id"] != req.query.get("exclude_user") else None)
+    return JSONResponse({"available": reason is None, "reason": reason})
+
+
+@router.post("/api/admin/sources/validate")
+def validate_user_sources(req: Request):
+    require(req, "manage_users")
+    core, body = common.app(), req.json()
+    owner = body.get("owner_id", "")
+    sources = body.get("sources", [])
+    if not isinstance(owner, str):
+        fail(400, "invalid_value", field="owner_id")
+    if not isinstance(sources, list) or any(
+            not isinstance(source, dict) or any(not isinstance(source.get(key, ""), str)
+                                                for key in ("path", "dest", "label", "id")) for source in sources):
+        fail(400, "invalid_value", field="sources")
+    if owner:
+        _target_user(req, owner)
+    data = core.vault.snapshot()
+    try:
+        sources = access.validate_sources(data, owner, sources, str(core.settings.data_dir))
+    except PathError as exc:
+        if exc.code == "source_overlap_other_user":
+            from ..fsutil import overlap, clean_relative
+            for source in body.get("sources") or []:
+                for path in {source.get("path", ""), source.get("dest") or source.get("path", "")}:
+                    for uid, user in data["users"].items():
+                        if uid == owner:
+                            continue
+                        for assigned in user.get("sources", []):
+                            for other in {assigned["path"], assigned.get("dest") or assigned["path"]}:
+                                if overlap(clean_relative(path), other):
+                                    fail(400, exc.code, path=str(core.settings.data_dir / other), owner=user["username"])
+        fail(400, exc.code)
+    return JSONResponse({"sources": sources})
 
 
 @router.post("/api/admin/users")
@@ -86,7 +146,7 @@ def create_user(req: Request):
         data["users"][uid] = {"id": uid, "username": username, "role": role, "password_hash": password_hash, "active": True,
                               "lang": body.get("lang") or None, "groups": groups, "sources": srcs, "session_epoch": 0,
                               "must_change_password": True, "created_at": utcnow()}
-        audit(data, req.user["username"], "USER_CREATED", username=username, role=role)
+        _audit(req, data, "USER_CREATED", username=username, role=role)
     events.console("USER_CREATED", username=username, role=role, actor=req.user["username"])
     return JSONResponse({"id": uid, "generated_password": generated}, 201)
 
@@ -115,24 +175,24 @@ def update_user(req: Request):
         if "role" in body and body["role"] != u["role"]:
             if access.is_builtin(u) or not access.can(req.user, "manage_administrators") or body["role"] not in ("user", "administrator"):
                 fail(403, "forbidden")
-            audit(data, req.user["username"], "USER_ROLE_CHANGED", user_id=uid, username=u["username"],
+            _audit(req, data, "USER_ROLE_CHANGED", user_id=uid, username=u["username"],
                   old_role=u["role"], role=body["role"])
             u["role"] = body["role"]
             u["session_epoch"] = u.get("session_epoch", 0) + 1
         if "groups" in body:
             groups = [g for g in body["groups"] if g in data.get("groups", {})]
             if groups != u["groups"]:
-                audit(data, req.user["username"], "USER_GROUPS_CHANGED", user_id=uid, username=u["username"])
+                _audit(req, data, "USER_GROUPS_CHANGED", user_id=uid, username=u["username"])
             u["groups"] = groups
         if "sources" in body:
             try:
                 u["sources"] = access.validate_sources(data, uid, body["sources"] or [], core.settings.data_dir.as_posix())
             except PathError as exc:
                 raise HTTPError(400, exc.code) from None
-            audit(data, req.user["username"], "SOURCES_UPDATED", username=u["username"])
+            _audit(req, data, "SOURCES_UPDATED", username=u["username"])
         if "lang" in body:
             u["lang"] = body["lang"] or None
-        audit(data, req.user["username"], "USER_UPDATED", username=target["username"])
+        _audit(req, data, "USER_UPDATED", username=target["username"])
     return JSONResponse({"ok": True})
 
 
@@ -146,9 +206,10 @@ def delete_user(req: Request):
         fail(400, "admin_fixed")
     if uid == req.user["id"]:
         fail(400, "cannot_delete_self")
+    _confirm_password(req, req.json(), "USER_DELETE", username=target["username"], user_id=uid)
     with core.vault.transaction() as data:
         data["users"].pop(uid, None)
-        audit(data, req.user["username"], "USER_DELETED", username=target["username"])
+        _audit(req, data, "USER_DELETED", username=target["username"])
     core.sessions.drop_user(uid)
     return JSONResponse({"ok": True, "note": "operational_records_kept"})
 
@@ -161,6 +222,7 @@ def reset_user_password(req: Request):
     target = _target_user(req, uid)
     if access.is_builtin(target) and not access.is_builtin(req.user):
         fail(403, "forbidden")
+    _confirm_password(req, req.json(), "PASSWORD_RESET", username=target["username"], user_id=uid)
     pw = generate_password()
     password_hash = hash_password(pw)
     with core.vault.transaction() as data:
@@ -170,7 +232,7 @@ def reset_user_password(req: Request):
         u["session_epoch"] = u.get("session_epoch", 0) + 1
         data["auth_epoch"] = data.get("auth_epoch", 0) + 1
         auth_epoch = data["auth_epoch"]
-        audit(data, req.user["username"], "PASSWORD_RESET", user_id=uid, username=u["username"])
+        _audit(req, data, "PASSWORD_RESET", user_id=uid, username=u["username"])
     core.limiter.sync_epoch(auth_epoch)
     core.sessions.drop_user(uid)
     events.console("PASSWORD_RESET", username=target["username"], actor=req.user["username"])
@@ -190,7 +252,7 @@ def create_group(req: Request):
         if any(g["name"].lower() == name.lower() for g in data.get("groups", {}).values()):
             fail(409, "name_taken")
         data.setdefault("groups", {})[gid] = {"id": gid, "name": name, "active": True, "created_at": utcnow()}
-        audit(data, req.user["username"], "GROUP_CREATED", name=name)
+        _audit(req, data, "GROUP_CREATED", name=name)
     return JSONResponse({"id": gid}, 201)
 
 
@@ -214,11 +276,11 @@ def update_group(req: Request):
                     continue
                 if u["id"] in body["members"] and gid not in u.get("groups", []):
                     u.setdefault("groups", []).append(gid)
-                    audit(data, req.user["username"], "USER_GROUPS_CHANGED", user_id=u["id"], username=u["username"])
+                    _audit(req, data, "USER_GROUPS_CHANGED", user_id=u["id"], username=u["username"])
                 elif u["id"] not in body["members"] and gid in u.get("groups", []):
                     u["groups"].remove(gid)
-                    audit(data, req.user["username"], "USER_GROUPS_CHANGED", user_id=u["id"], username=u["username"])
-        audit(data, req.user["username"], "GROUP_UPDATED", name=g["name"])
+                    _audit(req, data, "USER_GROUPS_CHANGED", user_id=u["id"], username=u["username"])
+        _audit(req, data, "GROUP_UPDATED", name=g["name"])
     return JSONResponse({"ok": True})
 
 
@@ -226,6 +288,7 @@ def update_group(req: Request):
 def delete_group(req: Request):
     require(req, "manage_users")
     core = common.app()
+    _confirm_password(req, req.json(), "GROUP_DELETE")
     gid = req.path_params["gid"]
     with core.vault.transaction() as data:
         g = data.get("groups", {}).pop(gid, None)
@@ -234,8 +297,8 @@ def delete_group(req: Request):
         for u in data["users"].values():
             if gid in u.get("groups", []):
                 u["groups"].remove(gid)
-                audit(data, req.user["username"], "USER_GROUPS_CHANGED", user_id=u["id"], username=u["username"])
-        audit(data, req.user["username"], "GROUP_DELETED", name=g["name"])
+                _audit(req, data, "USER_GROUPS_CHANGED", user_id=u["id"], username=u["username"])
+        _audit(req, data, "GROUP_DELETED", name=g["name"])
     return JSONResponse({"ok": True})
 
 
@@ -325,10 +388,10 @@ def set_settings(req: Request):
         s = data["settings"]
         if "show_version_on_login" in body and body["show_version_on_login"] != s.get("show_version_on_login", True):
             s["show_version_on_login"] = body["show_version_on_login"]
-            audit(data, req.user["username"], "SETTING_CHANGED", setting="show_version_on_login")
+            _audit(req, data, "SETTING_CHANGED", setting="show_version_on_login")
         if "library_timezone" in body and body["library_timezone"] != core.library_timezone:
             s["library_timezone"] = body["library_timezone"]
-            audit(data, req.user["username"], "SETTING_CHANGED", setting="library_timezone")
+            _audit(req, data, "SETTING_CHANGED", setting="library_timezone")
         elif "library_timezone" in body:
             s["library_timezone"] = body["library_timezone"]
         org = body.get("organize")
@@ -355,7 +418,7 @@ def set_settings(req: Request):
             if not i18n.messages(body["default_lang"], core.settings.locales_dir, core.settings.state_locales_dir):
                 fail(400, "unknown_language")
             s["default_lang"] = body["default_lang"]
-        audit(data, req.user["username"], "SETTINGS_UPDATED", section="tool")
+        _audit(req, data, "SETTINGS_UPDATED", section="tool")
     if "library_timezone" in body and core.db_ready:
         dbm.log(core.db, "SETTING_CHANGED", actor=req.user["id"], setting="library_timezone")
     if "show_version_on_login" in body and core.db_ready:
@@ -376,7 +439,7 @@ def set_security(req: Request):
                     data["security"][k] = max(lo, min(hi, int(body[k])))
                 except (TypeError, ValueError):
                     fail(400, "invalid_value", field=k)
-        audit(data, req.user["username"], "SETTINGS_UPDATED", section="security")
+        _audit(req, data, "SETTINGS_UPDATED", section="security")
     return JSONResponse({"ok": True})
 
 
@@ -529,6 +592,7 @@ def test_connection(req: Request):
 def save_connection(req: Request):
     require(req, "switch_database")
     core, body = common.app(), req.json()
+    _confirm_password(req, body, "DB_CONNECTION_UPDATE")
     params = _params(req, body)
     tested = req.session.get("connection_test") or {}
     if not body.get("confirm") or tested.get("params") != params or tested.get("token") != body.get("test_token"):
@@ -547,7 +611,7 @@ def save_connection(req: Request):
         with core.vault.transaction() as data:
             data["database"] = params
             data["database_epoch"] = data.get("database_epoch", 0) + 1
-            audit(data, req.user["username"], "DB_CONNECTION_UPDATED", db_type=db.kind)
+            _audit(req, data, "DB_CONNECTION_UPDATED", db_type=db.kind)
         req.session.pop("connection_test", None)
         core.jobs.start()
     except BaseException as exc:
@@ -586,8 +650,6 @@ def orphan_preview(req: Request):
         with core.lock, core.jobs._lock:
             return JSONResponse(maintenance.orphan_preview(core))
     except DBError as exc:
-        core.maintenance = None
-        core.jobs.unblock()
         fail(409, exc.code, **exc.params)
 
 
@@ -596,6 +658,7 @@ def orphan_confirm(req: Request):
     require(req, "reset_analysis")
     core, body = common.app(), req.json()
     need_db()
+    _confirm_password(req, body, "ORPHAN_ANALYSIS_REMOVAL")
     if body.get("confirm") is not True:
         fail(400, "confirmation_required")
     with core.lock, core.jobs._lock:
@@ -605,6 +668,7 @@ def orphan_confirm(req: Request):
             preview = maintenance.orphan_preview(core)
             if preview["fingerprint"] != body.get("fingerprint"):
                 fail(409, "reset_stale")
+            preview["ip"] = req.client_ip
             core.maintenance = "remove_orphan_analysis"
             core.jobs.blocked = True
             jid = core.jobs.submit("remove_orphan_analysis", req.user["id"], preview, force=True)
@@ -623,17 +687,22 @@ def reset_confirm(req: Request):
     require(req, "reset_analysis")
     core, body = common.app(), req.json()
     need_db()
+    opts = maintenance.options(core, body)
+    target = core.user(opts["owner"]) if opts["owner"] else None
+    _confirm_password(req, body, "ANALYSIS_RESET", required=True,
+                      target_username=target["username"] if target else "all users",
+                      target_user_id=opts["owner"])
     if body.get("confirm") != "RESET":
         fail(400, "confirmation_required")
-    if not verify_password(body.get("password") or "", req.user["password_hash"]):
-        fail(403, "wrong_password")
     with core.lock, core.jobs._lock:
         if core.maintenance:
             fail(503, "maintenance")
         try:
-            current = maintenance.preview(core, maintenance.options(core, body))
+            current = maintenance.preview(core, opts)
             if current["fingerprint"] != body.get("fingerprint"):
                 fail(409, "reset_stale")
+            current["ip"] = req.client_ip
+            current.pop("target_username", None)
             core.maintenance = "reset_analysis"
             core.jobs.blocked = True
             jid = core.jobs.submit("reset_analysis", req.user["id"], current, force=True)
@@ -653,6 +722,7 @@ def db_switch(req: Request):
     require(req, "switch_database")
     core = common.app()
     body = req.json()
+    _confirm_password(req, body, "DB_SWITCH")
     if not body.get("confirm"):
         fail(400, "confirmation_required")
     new_params = _params(req, body)
@@ -705,7 +775,7 @@ def db_switch(req: Request):
                 data["database"] = new_params
                 data["database_id"] = get_meta(new_db, "db_id")
                 data["database_epoch"] = data.get("database_epoch", 0) + 1
-                audit(data, req.user["username"], "DB_SWITCHED", old_db=old_label, new_db=new_db.label)
+                _audit(req, data, "DB_SWITCHED", old_db=old_label, new_db=new_db.label)
         except Exception:
             # rollback: back to the previous database, nothing lost
             new_lock.release()
@@ -744,6 +814,7 @@ def db_migrate_schema(req: Request):
     """Upgrade the configured database after explicit confirmation (backup first!)."""
     require(req, "switch_database")
     core = common.app()
+    _confirm_password(req, req.json(), "DB_MIGRATION")
     if not req.json().get("confirm_backup"):
         fail(400, "confirmation_required")
     if core.db_ready:
@@ -758,10 +829,10 @@ def db_migrate_schema(req: Request):
         fail(400, (core.db_error or {}).get("code", "unreachable"))
     if from_version is not None and from_version < CURRENT_VERSION:
         with core.vault.transaction() as data:
-            audit(data, req.user["username"], "DB_MIGRATED", from_version=from_version, to_version=CURRENT_VERSION)
+            _audit(req, data, "DB_MIGRATED", from_version=from_version, to_version=CURRENT_VERSION)
             for entry in core.db.query("SELECT event, params FROM run_log WHERE id>? "
                                        "AND event IN ('DECISIONS_FLAGGED_FOR_RECHECK','REVIEW_SKIPS_RETURNED_TO_PENDING')", (last_log,)):
-                audit(data, req.user["username"], entry["event"], **json.loads(entry["params"]))
+                _audit(req, data, entry["event"], **json.loads(entry["params"]))
     core.jobs.start()
     return JSONResponse({"ok": True})
 
@@ -784,13 +855,15 @@ def reassign(req: Request):
     db = need_db()
     core = common.app()
     body = req.json()
+    _confirm_password(req, body, "OWNER_REASSIGN")
     old, new = body.get("from_owner"), body.get("to_user")
     if new not in core.vault.data["users"] or old in core.vault.data["users"]:
         fail(400, "invalid_owner")
     with db.transaction():
         for t in DATA_TABLES:
             db.execute(f"UPDATE {t} SET owner_id=? WHERE owner_id=?", (new, old))
-    core.audit(req.user["username"], "OWNER_REASSIGNED", old_owner=old, username=core.vault.data["users"][new]["username"])
+    core.audit(req.user["username"], "OWNER_REASSIGNED", old_owner="unassigned owner",
+               old_owner_id=old, username=core.vault.data["users"][new]["username"], ip=req.client_ip)
     return JSONResponse({"ok": True})
 
 
@@ -808,6 +881,7 @@ def key_prepare(req: Request):
 def key_commit(req: Request):
     require(req, "rotate_key")
     core = common.app()
+    _confirm_password(req, req.json(), "KEY_ROTATION")
     pend = core.pending_rotation
     given = (req.json().get("new_key") or "").strip()
     if not pend or pend["by"] != req.user["id"] or not secrets.compare_digest(given, pend["key"]):
@@ -817,10 +891,10 @@ def key_commit(req: Request):
         core.vault.rotate(new_key)
         core.key = new_key
     except (KeyError_, Exception) as exc:
-        core.audit(req.user["username"], "KEY_ROTATION_FAILED", reason=type(exc).__name__)
+        core.audit(req.user["username"], "KEY_ROTATION_FAILED", reason=type(exc).__name__, ip=req.client_ip)
         fail(500, "key_rotation_failed")
     core.pending_rotation = None
-    core.audit(req.user["username"], "KEY_ROTATED")
+    core.audit(req.user["username"], "KEY_ROTATED", ip=req.client_ip)
     return JSONResponse({"ok": True})
 
 
@@ -904,6 +978,7 @@ def transfer_start(req: Request):
     core = common.app()
     db = need_db()
     body = req.json()
+    _confirm_password(req, body, "TRANSFER_START")
     if not body.get("confirm"):
         fail(400, "confirmation_required")
     mode = body.get("mode")
@@ -917,7 +992,7 @@ def transfer_start(req: Request):
             jid = core.jobs.submit("export", req.user["id"], {"name": name, "actor": actor_id}, {"passphrase": passphrase}, force=True)
             core.maintenance = f"job:{jid}"
             dbm.log(db, "EXPORT_STARTED", actor=actor, db_id=get_meta(db, "db_id"))
-            core.audit(actor, "EXPORT_STARTED", db_id=get_meta(db, "db_id"))
+            core.audit(actor, "EXPORT_STARTED", db_id=get_meta(db, "db_id"), ip=req.client_ip)
             core.jobs.start_now(jid)
             return JSONResponse({"job_id": jid, "name": name}, 202)
         p = _dest_params(core, body)
@@ -928,7 +1003,7 @@ def transfer_start(req: Request):
             path = _archive_path(core, body)
             jid = core.jobs.submit("import", req.user["id"], {"archive": path, "token": token, "actor": actor_id, "dest": core.make_db(p).label},
                                    {"passphrase": passphrase})
-            core.audit(actor, "IMPORT_STARTED", name=os.path.basename(path), db_type=p["type"])
+            core.audit(actor, "IMPORT_STARTED", name=os.path.basename(path), db_type=p["type"], ip=req.client_ip)
             with core.vault.transaction() as data:
                 data["pending_transfers"][str(jid)] = p
             return JSONResponse({"job_id": jid}, 202)
@@ -939,7 +1014,7 @@ def transfer_start(req: Request):
             core.maintenance = f"job:{jid}"
             with core.vault.transaction() as data:
                 data["pending_transfers"][str(jid)] = p
-            core.audit(actor, "MIGRATE_STARTED", src_db=get_meta(db, "db_id"), db_type=p["type"])
+            core.audit(actor, "MIGRATE_STARTED", src_db=get_meta(db, "db_id"), db_type=p["type"], ip=req.client_ip)
             core.jobs.start_now(jid)
             return JSONResponse({"job_id": jid}, 202)
     except DBError as exc:
@@ -979,6 +1054,7 @@ def transfer_purge(req: Request):
     require(req, "transfer_database")
     core = common.app()
     db = need_db()
+    _confirm_password(req, req.json(), "DESTINATION_PURGE")
     if not req.json().get("confirm"):
         fail(400, "confirmation_required")
     j = db.query_one("SELECT * FROM jobs WHERE id=?", (req.path_params["id"],))
@@ -995,7 +1071,7 @@ def transfer_purge(req: Request):
         fail(400, exc.code)
     finally:
         dest.close()
-    core.audit(req.user["username"], "DESTINATION_PURGED")
+    core.audit(req.user["username"], "DESTINATION_PURGED", ip=req.client_ip)
     return JSONResponse({"ok": True})
 
 

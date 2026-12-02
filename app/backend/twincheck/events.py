@@ -39,8 +39,20 @@ EVENTS: dict[str, str] = {
     "PASSWORD_RESET_CLI": "Password of {username} reset from the container console",
     "USER_CREATED": "User {username} created with role {role} by {actor}",
     "USER_UPDATED": "User {username} updated by {actor}",
-    "ANALYSIS_RESET": "Analysis data reset by {actor}; scope {scope}; options {options}; deleted counts {counts}",
-    "ORPHAN_ANALYSIS_REMOVED": "Orphan analysis data removed by {actor}; deleted counts {counts}",
+    "ANALYSIS_RESET": "Analysis data of {target_username} reset by {actor}: {reset_summary}. {retained_summary}",
+    "ANALYSIS_RESET_DENIED": "Reset of analysis data of {target_username} denied for {actor} from {ip}: {reason}",
+    "ORPHAN_ANALYSIS_REMOVED": "Orphan analysis data removed by {actor}: {reset_summary}. History, Diagnostics and Security Log kept.",
+    "ORPHAN_ANALYSIS_REMOVAL_DENIED": "Removal of orphan analysis data denied for {actor} from {ip}: {reason}",
+    "DB_SWITCH_DENIED": "Database switch denied for {actor} from {ip}: {reason}",
+    "DB_CONNECTION_UPDATE_DENIED": "Database connection update denied for {actor} from {ip}: {reason}",
+    "DB_MIGRATION_DENIED": "Database migration denied for {actor} from {ip}: {reason}",
+    "USER_DELETE_DENIED": "Removal of {username} denied for {actor} from {ip}: {reason}",
+    "PASSWORD_RESET_DENIED": "Password reset of {username} denied for {actor} from {ip}: {reason}",
+    "GROUP_DELETE_DENIED": "Group removal denied for {actor} from {ip}: {reason}",
+    "OWNER_REASSIGN_DENIED": "Owner reassignment denied for {actor} from {ip}: {reason}",
+    "KEY_ROTATION_DENIED": "Master key rotation denied for {actor} from {ip}: {reason}",
+    "TRANSFER_START_DENIED": "Database transfer denied for {actor} from {ip}: {reason}",
+    "DESTINATION_PURGE_DENIED": "Destination purge denied for {actor} from {ip}: {reason}",
     "DB_CONNECTION_UPDATED": "Database connection updated by {actor}; type {db_type}; no data copied",
     "USER_DELETED": "User {username} deleted by {actor}",
     "GROUP_CREATED": "Group {name} created by {actor}",
@@ -132,6 +144,25 @@ def render(event: str, params: dict[str, Any] | None = None) -> str:
         values[key + "_suffix"] = "" if values.get(key) in (1, "1") else "s"
     if "phase" in values:
         values["phase_label"] = str(values["phase"]).replace("_", " ")
+    if event in ("ANALYSIS_RESET", "ORPHAN_ANALYSIS_REMOVED"):
+        counts = values.get("counts") or {}
+        nouns = (("files", "file"), ("dup_groups", "duplicate group"), ("jobs", "job"),
+                 ("plan_items", "plan item"), ("review_items", "review item"))
+        summary = []
+        for key, noun in nouns:
+            count = counts.get(key, counts.get("duplicate_groups") if key == "dup_groups" else None)
+            if count is not None:
+                summary.append(f"{count} {noun}{'' if count == 1 else 's'}")
+        values["reset_summary"] = ", ".join(summary)
+        opts = values.get("options") or {}
+        retained = [label for key, label in (("history", "History"), ("diagnostics", "Diagnostics"),
+                                             ("security", "Security Log")) if not opts.get(key)]
+        if retained:
+            labels = ", ".join(retained[:-1]) + " and " + retained[-1] if len(retained) > 1 else retained[0]
+            values["retained_summary"] = labels + " kept."
+        else:
+            values["retained_summary"] = "Optional history and logs cleared."
+        values.setdefault("target_username", "all users" if values.get("scope") in (None, "all") else "selected user")
     try:
         return template.format(**values)
     except (KeyError, IndexError):

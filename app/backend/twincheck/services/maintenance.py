@@ -24,14 +24,27 @@ def orphan_preview(core, ignore_job: int | None = None) -> dict:
     digest.update(json.dumps(groups, sort_keys=True, default=str).encode())
     counts = {"files": len(ids), "duplicate_groups": inventory["duplicate_groups"]["outside_sources"],
               "review_items": 0, "plan_items": 0}
+    # Undo previews can intentionally outlive their index row. They belong to
+    # retained History, not to removable analysis data.
+    history_preview = ("plan_items.kind IN ('undo_move','meta_restore') AND EXISTS "
+                       "(SELECT id FROM manifest WHERE manifest.owner_id=plan_items.owner_id "
+                       "AND (manifest.new_path=plan_items.src OR manifest.orig_path=plan_items.src))")
+    current_files, current_args = access.library_filter(core, path_column="files.cur_path", owner_column="files.owner_id")
+    plans = db.query("SELECT plan_items.* FROM plan_items WHERE NOT EXISTS "
+                     f"(SELECT id FROM files WHERE files.id=plan_items.file_id AND {current_files}) "
+                     f"AND NOT ({history_preview}) ORDER BY plan_items.id", current_args)
+    kept = int(db.scalar(f"SELECT COUNT(*) FROM plan_items WHERE {history_preview}") or 0)
+    counts["plan_items"] = len(plans)
+    digest.update(json.dumps(plans, sort_keys=True, default=str).encode())
     for start in range(0, len(ids), 200):
         batch = ids[start:start + 200]
         placeholders = ",".join("?" for _ in batch)
-        for table in ("review_items", "plan_items"):
+        for table in ("review_items",):
             related = db.query(f"SELECT * FROM {table} WHERE file_id IN ({placeholders}) ORDER BY id", batch)
             counts[table] += len(related)
             digest.update(json.dumps(related, sort_keys=True, default=str).encode())
     return {"counts": counts, "fingerprint": digest.hexdigest(), "file_ids": ids,
+            "plan_ids": [row["id"] for row in plans], "kept_history_previews": kept,
             "group_ids": inventory["outside_group_ids"], "inventory": inventory}
 
 
@@ -46,6 +59,9 @@ def remove_orphan_analysis(ctx):
             current = orphan_preview(core, ctx.id)
             if current["fingerprint"] != ctx.params["fingerprint"]:
                 raise DBError("reset_stale")
+            for start in range(0, len(current["plan_ids"]), 200):
+                ids = current["plan_ids"][start:start + 200]
+                db.execute("DELETE FROM plan_items WHERE id IN (" + ",".join("?" for _ in ids) + ")", ids)
             for start in range(0, len(current["file_ids"]), 200):
                 ids = current["file_ids"][start:start + 200]
                 placeholders = ",".join("?" for _ in ids)
@@ -65,16 +81,17 @@ def remove_orphan_analysis(ctx):
                     db.execute("DELETE FROM dup_groups WHERE id=?", (group["id"],))
                 for table in ("manifest", "meta_changes", "move_journal"):
                     db.execute(f"UPDATE {table} SET file_id=NULL WHERE file_id IN ({placeholders})", ids)
+                db.execute(f"UPDATE plan_items SET file_id=NULL WHERE file_id IN ({placeholders})", ids)
                 for column in ("dup_of", "primary_file_id"):
                     db.execute(f"UPDATE files SET {column}=NULL WHERE {column} IN ({placeholders})", ids)
-                for table in ("review_items", "plan_items"):
+                for table in ("review_items",):
                     db.execute(f"DELETE FROM {table} WHERE file_id IN ({placeholders})", ids)
                 db.execute(f"DELETE FROM files WHERE id IN ({placeholders})", ids)
             for group_id in current["group_ids"]:
                 db.execute("UPDATE files SET dup_group_id=NULL,dup_of=NULL WHERE dup_group_id=?", (group_id,))
                 db.execute("DELETE FROM dup_groups WHERE id=?", (group_id,))
             with core.vault.transaction() as data:
-                audit(data, actor["username"], "ORPHAN_ANALYSIS_REMOVED", counts=current["counts"])
+                audit(data, actor["username"], "ORPHAN_ANALYSIS_REMOVED", counts=current["counts"], ip=ctx.params.get("ip", ""))
         return {"counts": current["counts"]}
     finally:
         with core.lock:
@@ -114,6 +131,9 @@ def selectors(opts: dict) -> dict:
                            "(SELECT id FROM files WHERE owner_id=? AND size=dup_groups.size AND sha256=dup_groups.sha256))",
                            (owner, owner)) if owner else (where, args))}
     out.update({table: (where, args) for table in ("files", "review_items", "plan_items", "jobs")})
+    if owner:
+        out["plan_items"] = ("owner_id=? OR file_id IN (SELECT id FROM files WHERE owner_id=?) "
+                             "OR plan_job_id IN (SELECT id FROM jobs WHERE owner_id=?)", (owner, owner, owner))
     if opts["history"]:
         out.update({table: (where, args) for table in ("manifest", "meta_changes", "move_journal")})
     if opts["diagnostics"]:
@@ -144,7 +164,18 @@ def preview(core, opts: dict) -> dict:
     if opts["security"]:
         digest.update(json.dumps([row for row in data.get("audit", []) if audit_matches(row, opts["owner"], data["users"])],
                                  sort_keys=True).encode())
-    return {"options": opts, "counts": counts, "fingerprint": digest.hexdigest(),
+    all_selectors = selectors({**opts, "history": True, "diagnostics": True})
+    kept_counts = {table: int(core.db.scalar(f"SELECT COUNT(*) FROM {table} WHERE {all_selectors[table][0]}",
+                                            all_selectors[table][1]) or 0)
+                   for table in ("manifest", "move_journal", "meta_changes", "run_log")}
+    kept_counts["security"] = sum(audit_matches(row, opts["owner"], data["users"]) for row in data.get("audit", []))
+    history_where = "owner_id=? AND " if opts["owner"] else ""
+    history_moves = int(core.db.scalar("SELECT COUNT(*) FROM manifest WHERE " + history_where +
+                                      "action IN ('move','dup_move') AND undone_at IS NULL",
+                                      (opts["owner"],) if opts["owner"] else ()) or 0)
+    return {"options": opts, "counts": counts, "kept_counts": kept_counts, "history_moves": history_moves,
+            "target_username": data["users"][opts["owner"]]["username"] if opts["owner"] else None,
+            "fingerprint": digest.hexdigest(),
             "inventory": access.library_inventory(core, opts["owner"])}
 
 
@@ -176,7 +207,15 @@ def reset_analysis(ctx):
             # Retained undo records are path-based; remove obsolete index references.
             for table in ("manifest", "meta_changes", "move_journal"):
                 if table not in selected:
-                    db.execute(f"UPDATE {table} SET file_id=NULL WHERE {where}", args)
+                    db.execute(f"UPDATE {table} SET file_id=NULL WHERE ({where}) OR "
+                               f"file_id IN (SELECT id FROM files WHERE {where})", (*args, *args))
+            # Select preview records before their files/jobs disappear; otherwise
+            # cross-owner previews become dangling records during the reset.
+            condition, params = selected["plan_items"]
+            db.execute(f"DELETE FROM plan_items WHERE {condition}", params)
+            for column in ("dup_of", "primary_file_id"):
+                db.execute(f"UPDATE files SET {column}=NULL WHERE {column} IN "
+                           f"(SELECT id FROM (SELECT id FROM files WHERE {where}) reset_files)", args)
             db.execute("UPDATE files SET dup_group_id=NULL,dup_of=NULL WHERE dup_group_id IN "
                        "(SELECT id FROM dup_groups WHERE " + selected["dup_groups"][0] + ")", selected["dup_groups"][1])
             if ctx.params["counts"]["files"]:
@@ -206,7 +245,8 @@ def reset_analysis(ctx):
                     data["audit"] = [row for row in data.get("audit", [])
                                      if not audit_matches(row, owner, data["users"])]
                 audit(data, actor["username"], "ANALYSIS_RESET", scope=owner or "all",
-                      options=opts, counts=ctx.params["counts"])
+                      target_username=data["users"].get(owner, {}).get("username", "selected user") if owner else "all users",
+                      options=opts, counts=ctx.params["counts"], ip=ctx.params.get("ip", ""))
         return {"counts": ctx.params["counts"]}
     finally:
         if claimed:
