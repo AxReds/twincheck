@@ -13,6 +13,59 @@ and [`backend/README.md`](backend/README.md) (all environment variables read by 
 | `tools/check_locales.py` | translation checker (also used by CI) |
 | `tools/make_pseudo_locale.py` | generates a long pseudo-language to test layouts |
 
+## Synthetic Library for Pause/Resume Tests
+
+The image includes `make_test_library`, implemented by
+`python3 -B -m twincheck.tools.make_test_library`. It uses the bundled ffmpeg and
+real ExifTool, needs no packages, Internet, vault access or root, and creates only
+synthetic JPEGs. Use a new folder that has never been assigned to a real library.
+
+On the Raspberry Pi in **Portainer → Containers → twincheck → Console**:
+
+1. Select `/bin/sh`, leave the User override blank so the container's configured
+   non-root user is retained, and press **Connect**. Do not select root.
+2. Run `id -u`; it must not print `0`.
+3. Run:
+
+   ```sh
+   make_test_library --out /data/rc19-pause-8000 --count 8000 --duplicates 10 --seed 1
+   ```
+
+The equivalent host command (uses the container's own configured user, without
+`--user root`) is:
+
+```sh
+docker exec -it twincheck make_test_library --out /data/rc19-pause-8000 --count 8000 --duplicates 10 --seed 1
+```
+
+Replace `twincheck` only if you changed the container name. The module equivalent is:
+
+```sh
+docker exec -it twincheck python3 -B -m twincheck.tools.make_test_library --out /data/rc19-pause-8000 --count 8000 --duplicates 10 --seed 1
+```
+
+The parent must already exist inside `/data`; `/data` itself, outside paths,
+symlinks and existing nonempty destinations are refused. Existing files are never
+overwritten or removed. Interrupted output is left in place; retry with a new
+folder. The same seed/count/percentage reproduces relative paths and JPEG bytes
+in a different new folder; rerunning against a populated folder safely refuses.
+Defaults are `--duplicates 10` (percent) and `--seed 1`. Folders hold at most 500
+files. Progress and the final unique/duplicate counts are printed. Colours,
+dimensions, EXIF dates and camera models vary; a same-name/different-content pair
+is included when at least two unique originals are requested. Exact duplicates
+are written only after EXIF completion so they are byte-identical.
+
+After generation, sign in as **admin**, use Settings → Users → pippo → Edit →
+Add Source Folder to assign `/data/rc19-pause-8000`, then Save. Log out and sign in
+as **pippo**, open Analyze, choose that source and start Analyze Library. Pause
+while running, record phase/progress/job number, then Resume and check completion
+without duplicate records. For restart testing, pause another run, restart only
+the test container, sign in again as pippo and resume the same paused job; a
+deliberately paused job must not start itself on restart. Do not test this on
+production files. The normal CI suite generates and decodes 50 real JPEGs, checks
+EXIF, exact duplicate counts, deterministic bytes and refusal safety; a separate
+1,001-file case checks the folder limit.
+
 ## Where data lives
 
 | Data | Where | Protection |

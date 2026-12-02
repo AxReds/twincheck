@@ -1,15 +1,85 @@
 """rc.19 ownership-aware picker and generated account credentials."""
 import tempfile
 import unittest
+import hashlib
+import io
+from collections import Counter
+from pathlib import Path
+import subprocess
 
 from helpers import make_user, write
 from test_database import backends
 from test_rc10 import instance
 from test_rc14 import library, wait_job
 from twincheck.passwords import check_strength, generate_password
+from twincheck.exif import ExifTool
+from twincheck.fsutil import PathError
+from twincheck.tools.make_test_library import generate_library
 
 
 class Rc19(unittest.TestCase):
+    def test_test_library_50_real_jpegs_dates_models_duplicates_and_seed_reproducibility(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output = io.StringIO()
+            one = root / "first"
+            summary = generate_library(one, 50, seed=1, data_root=root, output=output)
+            self.assertEqual((summary["files"], summary["originals"], summary["duplicates"]), (50, 45, 5))
+            files = sorted(one.rglob("*.jpg"))
+            self.assertEqual(len(files), 50)
+            hashes = {path.relative_to(one): hashlib.sha256(path.read_bytes()).hexdigest() for path in files}
+            self.assertEqual(50 - len(set(hashes.values())), 5)
+            self.assertNotEqual(hashes[Path("part-0000/same-name.jpg")], hashes[Path("same-name/same-name.jpg")])
+            self.assertTrue(all(1500 <= path.stat().st_size <= 16000 for path in files))
+            decoded = subprocess.run(
+                ["ffmpeg", "-v", "error", "-threads", "1", "-filter_threads", "1",
+                 "-pattern_type", "glob", "-i", str(one / "*" / "*.jpg"), "-f", "null", "-"],
+                capture_output=True, timeout=60)
+            self.assertEqual(decoded.returncode, 0, decoded.stderr.decode())
+            metadata = ExifTool().read([str(path) for path in files])
+            self.assertEqual(len(metadata), 50)
+            self.assertGreater(len({row["ExifIFD:DateTimeOriginal"] for row in metadata.values()}), 1)
+            self.assertGreater(len({row["IFD0:Model"] for row in metadata.values()}), 1)
+            two = root / "second"
+            generate_library(two, 50, seed=1, data_root=root, output=output)
+            self.assertEqual(hashes, {path.relative_to(two): hashlib.sha256(path.read_bytes()).hexdigest()
+                                      for path in two.rglob("*.jpg")})
+            with self.assertRaisesRegex(ValueError, "not empty"):
+                generate_library(one, 50, seed=2, data_root=root, output=output)
+            self.assertEqual(hashes, {path.relative_to(one): hashlib.sha256(path.read_bytes()).hexdigest()
+                                      for path in one.rglob("*.jpg")})
+            self.assertIn("Originals: 45/45", output.getvalue())
+            self.assertIn("50 JPEGs, 45 unique originals, 5 exact duplicates", output.getvalue())
+
+    def test_test_library_refuses_root_outside_symlinks_nonempty_and_invalid_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            root.mkdir()
+            outside = Path(tmp) / "outside"
+            outside.mkdir()
+            (root / "link").symlink_to(outside, target_is_directory=True)
+            nonempty = root / "nonempty"
+            nonempty.mkdir()
+            (nonempty / ".sentinel").write_bytes(b"must remain unchanged")
+            for path in (root, outside / "new", root / "link" / "new", nonempty):
+                with self.subTest(path=path), self.assertRaises((ValueError, PathError)):
+                    generate_library(path, 50, data_root=root, output=io.StringIO())
+            for count, duplicates in ((0, 10), (50, -1), (50, 101)):
+                with self.subTest(count=count, duplicates=duplicates), self.assertRaises(ValueError):
+                    generate_library(root / "invalid", count, duplicates, data_root=root, output=io.StringIO())
+            self.assertFalse((root / "invalid").exists())
+            self.assertEqual((nonempty / ".sentinel").read_bytes(), b"must remain unchanged")
+            self.assertEqual(list(outside.iterdir()), [])
+
+    def test_test_library_never_exceeds_500_files_per_subfolder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            summary = generate_library(root / "large", 1001, duplicates=99, data_root=root, output=io.StringIO())
+            files = list((root / "large").rglob("*.jpg"))
+            self.assertEqual(len(files), 1001)
+            self.assertLessEqual(max(Counter(path.parent for path in files).values()), 500)
+            self.assertEqual(1001 - len({hashlib.sha256(path.read_bytes()).digest() for path in files}), summary["duplicates"])
+
     def test_verification_declares_exact_scope_and_owner_counts_without_storing_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             for params in backends(tmp):

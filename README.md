@@ -29,6 +29,8 @@ overwritten, every write is previewed and needs your click, and everything can b
   `.aae`, Live Photo) moved together, same names get a numeric suffix, mtimes preserved.
 * **Resumable jobs** with real-time progress, checkpoints, journalled moves, automatic recovery
   after a crash or `docker kill`.
+  The optional offline `make_test_library` container command creates an isolated synthetic
+  library for Pause/Resume testing; see the [Portainer procedure](app/README.md#synthetic-library-for-pauseresume-tests).
 * **Two database options**: built-in SQLite or external MariaDB; switching, export/import and direct
   migration (SQLite ↔ MariaDB, across versions) with verification.
 * **Security**: encrypted vault for all access data (AES-256-GCM), scrypt password hashes, non-root

@@ -10,6 +10,7 @@ non-root from the very first process, on a read-only root filesystem, without an
 | `requirements.txt` | Pinned pure-Python dependencies (uvicorn, h11, click, PyMySQL). |
 | `bin/twincheck-entrypoint` | Entry point: `exec`s Python (no shell left running, no `su`, no `chown`). |
 | `bin/generate-key`, `bin/reset-admin-password` | Console commands (`docker compose run --rm app generate-key`, `docker compose exec app reset-admin-password`). |
+| `bin/make_test_library` | Optional non-root, offline synthetic JPEG generator for Pause/Resume tests; refuses nonempty output folders and paths outside `/data`. |
 | `bin/twincheck-healthcheck` | Healthcheck: `wget` on `http://127.0.0.1:80/healthz` inside the container. |
 | `portainer-stack.yml` | Same service as `docker-compose.yml`, but using the published image instead of building it: for Portainer or any Docker host without the source code. |
 | `docker-compose.test.yml` | Throw-away MariaDB for the test-suite only. |
@@ -250,6 +251,27 @@ It never opens or changes `/data`, and keeps vault/accounts/settings/preferences
 Optional History & Undo clearing removes undo records permanently, not the files.
 See [the procedure and recovery options](../app/README.md#reset-analysis-data-admin-only).
 No environment parameter, dependency, outbound call or container hardening change is added.
+
+### Synthetic Pause/Resume Library
+
+Portainer → Containers → twincheck → Console → `/bin/sh` → Connect, retaining the
+configured non-root user (no User override):
+
+```sh
+make_test_library --out /data/rc19-pause-8000 --count 8000 --duplicates 10 --seed 1
+```
+
+Equivalent host command, using the container's configured user:
+
+```sh
+docker exec -it twincheck make_test_library --out /data/rc19-pause-8000 --count 8000 --duplicates 10 --seed 1
+```
+
+Use a new folder; an existing nonempty folder, `/data` itself, symlinks and paths
+outside `/data` are refused. No existing library file is touched. ffmpeg and
+ExifTool are already bundled. The Python entry is
+`python3 -B -m twincheck.tools.make_test_library`. See the complete
+[assignment and Pause/Resume/restart procedure](../app/README.md#synthetic-library-for-pauseresume-tests).
 
 Stop the container and back up `/state` and the operational MariaDB database if used.
 Deploy the exact candidate image `ghcr.io/axreds/twincheck:1.0.1-rc.13` (or the moving `rc`
