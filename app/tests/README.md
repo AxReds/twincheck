@@ -44,6 +44,30 @@ require Git or add files/dependencies to the production image.
 
 ## Frontend regressions
 
+rc.18 retains the previous matrices and adds scoped DB-only navigation snapshots,
+global job labels and one-card selection, current-source verification breakdowns,
+reset/orphan category invariants, readable denied audit events and trusted client IPs.
+`test_rc18_assets.py`, `test_rc18_progress.py` and `test_rc18_reset.py` run their
+database cases on SQLite and MariaDB when configured. No migration is introduced.
+
+The native real-server gate listens for `securitypolicyviolation` on every routed
+page, including details, in both themes and at 1600/1280/900/375 px for admin/pippo.
+It checks ordinary cached upgrades, theme/contrast, button reasons, Scope races,
+disclosure retention, live Home completion and global labels. The focused DOM
+gates cover blur/submit timing, setup/export/import errors, notifications, source
+overlap, metadata proposal confirmation and the maintenance/export wizard.
+
+```sh
+PYTHONPATH=app/tests python -B -m browser_rc18
+node app/tests/frontend_rc18_progress.mjs
+node app/tests/frontend_rc18_reset.mjs
+node app/tests/frontend_rc18_validation.mjs
+```
+
+Set `PLAYWRIGHT_ENTRY` as documented below for the Node runners. All instances,
+accounts, files, servers and databases are synthetic/task-owned; no owner library
+or operational database is inspected. Keep the retained rc.16/rc.17 and live gates.
+
 rc.17 preserves the existing scenarios and adds supervisor/owner rejection for
 every tool-writing endpoint, every base-user administrative API denial,
 cross-role source overlap, built-in identity, serialized file writers, complete

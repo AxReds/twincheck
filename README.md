@@ -44,7 +44,7 @@ See the [TwinCheck roadmap](docs/ROADMAP.md) for planned improvements.
 [Vote on roadmap issues](https://github.com/AxReds/twincheck/issues?q=is:open+label:roadmap+sort:reactions-+1-desc)
 with a 👍, or propose new ideas in [Discussions](https://github.com/AxReds/twincheck/discussions/categories/ideas).
 
-## Ownership, Scope and Recovery (rc.17)
+## Ownership, Scope and Recovery (rc.18)
 
 The built-in account is created as **admin** at first start. Its username is
 read-only, reserved case-insensitively, and cannot be renamed, removed or
@@ -52,17 +52,19 @@ deactivated. Existing installations keep their account names. The console
 password-reset command always targets the built-in account; reset other users'
 passwords from Settings → Users.
 
-Administrators supervise every library and can export **All Libraries**, but
+Administrators supervise every library and can export **All Sources**, but
 only the owner can analyze, review, write metadata or move files in an assigned
 source. Administrative access does not grant file-changing rights over another
 user's library. Source and destination assignments cannot overlap across users,
 including administrators. Ownership transfer is not part of 1.0.1.
 
 Home, Duplicates, Metadata, Organize and History & Undo share one **Scope**
-selection: **My Sources** (initial default) or **All Libraries**. It is remembered
+selection: **My Sources** or **All Sources** (the initial administrator default). It is remembered
 per account across pages and browser sessions. Base users never see this control.
-The step bar always describes the signed-in account's own workflow, independently
-of Scope. The unfinished cross-user global analysis is unavailable.
+The step bar is replaced by scoped navigation badges: undecided duplicate groups,
+metadata files to review, a ready Organize preview and running jobs. Zero badges
+stay hidden, and no badges are shown before the first analysis. The unfinished
+cross-user global analysis is unavailable.
 
 Settings → Database has **Current Database**, **Switch Database**, and **Maintenance**.
 Current Database checks reachability, response time, a rolled-back write, integrity,
@@ -114,6 +116,41 @@ Maintenance → Remove orphan analysis data previews and confirms database-recor
 cleanup outside current sources. It never touches library files, retains undo/history
 records and logs the action. Back up state/database first. Schema remains 6:
 **no migration** from rc.15; existing date decisions and container hardening are unchanged.
+
+## Candidate rc.18: Refresh, Feedback and Verification
+
+The application shell uses `Cache-Control: no-cache`. Every JS, CSS and external
+SVG URL, including module imports and login assets, carries an opaque version
+derived from the release version. Only correctly versioned assets have a one-year
+immutable cache; plain or obsolete-version URLs revalidate. Upgrading does not
+require a hard refresh, even when the version label is hidden.
+
+The strict offline CSP is unchanged. Cross-Origin-Opener-Policy is sent only on
+HTTPS, including HTTPS reported by a directly trusted reverse proxy; plain HTTP
+LAN access does not receive this header.
+
+Job numbers are shared across all users, so an account's numbers need not be
+consecutive. Tool pages show one running job, otherwise their last finished job,
+and link to their filtered history in Jobs. Navigation counters, Home, verification
+and database maintenance results refresh when jobs finish, without F5. Counter
+polling stops while the browser tab is hidden.
+
+Field errors appear below the relevant control, validate on blur rather than while
+typing, and focus the first invalid field on submit. A wrong password is cleared.
+General notifications appear as accessible, dismissible colour cards, with at most
+three visible; success lasts six seconds, while warnings and errors remain.
+The last explicit theme choice on the login page is saved to the account at sign-in;
+logout keeps the current browser theme. Scope, language, table sizes, filters and
+hint preferences are stored per account in the encrypted vault.
+
+Verify checks the current assigned source folders against the index and manifest,
+not unrelated orphan index rows. Its result and the live Last Verification line
+separate **OK**, **Moved (Manifest)**, **Missing** and **Changed** files.
+Reset confirmation repeats whose analysis records will be removed; no library
+file is touched. Export First stays in the wizard and exports all users.
+Security Log uses readable account names and client IPs, including explicit
+`*_DENIED` events for incorrect password confirmations. See the
+[maintenance procedure](app/README.md#reset-analysis-data-admin-only) before testing.
 
 ## Requirements
 

@@ -107,6 +107,46 @@ Parameters that exist only inside the image and are set by the Dockerfile (`DATA
 
 ## Upgrading to 1.0.1-rc.13
 
+### Candidate rc.18 Refresh and UX Polish
+
+Publish/deploy only `1.0.1-rc.18` and `rc`. Stable tags `latest`, `1.0.0` and `1.0`
+are unchanged, and tag `1` is not created. Schema remains **6**, with **no migration**
+from rc.17; no application dependency or container privilege is added.
+
+Every local JS/CSS/SVG asset URL, including imported modules, favicon and login
+assets, contains an opaque release-version token. The HTML shell uses `no-cache`
+and a strong ETag; only matching versioned assets have a one-year immutable cache.
+Unversioned and obsolete-version assets revalidate. An ordinary upgrade/reload
+therefore picks up the new UI without a hard refresh. Hiding the login version
+does not disable cache busting.
+
+Plain HTTP LAN responses omit `Cross-Origin-Opener-Policy`, avoiding browsers'
+insecure-origin warnings. HTTPS responses use `same-origin`. With TLS terminated
+at a reverse proxy, list only that proxy's direct address/CIDR in `TRUSTED_PROXIES`
+and have it overwrite `X-Forwarded-Proto` with the single value `https`.
+Untrusted or multi-value forwarding is ignored. Trusted `X-Forwarded-For` supplies
+audit/rate-limiting client IPs, never the `ALLOWED_NETWORKS` decision.
+The strict offline CSP is unchanged; inline styles/scripts and eval are not enabled.
+
+Administrators start in **All Sources**, with their subsequent Scope saved per
+account. Navigation badges replace the step bar and refresh through job progress.
+Job numbers are global across users. Each tool's job section shows one current/last
+job and links to filtered Jobs history. Verify and Last Verification show
+OK / Moved (Manifest) / Missing / Changed for current sources and their manifest
+destinations, excluding unrelated orphan rows.
+
+The last explicit login theme choice is saved to the profile at sign-in; logout
+keeps that theme. Preferences are stored in the encrypted vault. Field errors are
+shown below controls after blur/submit, not while typing or in toasts; general
+notifications use accessible bottom-right cards (maximum three, success six seconds,
+warnings/errors until closed). Password failures clear their field and are audited
+with readable names and the trusted client IP, including `ANALYSIS_RESET_DENIED`
+and the corresponding `*_DENIED` events for other password-confirmed operations.
+Maintenance refreshes its index partitions after jobs finish, retains wizard choices
+on Back, offers Cancel throughout and exports all users without leaving the wizard.
+Back up state/database before a reset; no library file is touched. See the
+[reset procedure](../app/README.md#reset-analysis-data-admin-only).
+
 ### Hotfix rc.15
 
 Deploy `ghcr.io/axreds/twincheck:1.0.1-rc.15` after publication, or `rc`.

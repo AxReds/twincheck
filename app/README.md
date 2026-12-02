@@ -56,7 +56,7 @@ Base-user pipeline results and all stored historical results are filtered throug
 assigned source/destination paths, not only `owner_id`. The same check is applied while reading
 duplicates, metadata, reviews, plans, logs, exports, previews, report data and cache entries.
 
-## Supervisor Ownership and Scope (rc.17)
+## Supervisor Ownership and Scope (rc.18)
 
 First setup creates the built-in `admin` account with a locked username; that
 case-insensitive name is reserved for it. Existing built-in names are preserved.
@@ -70,10 +70,10 @@ controls cannot change another owner's files (HTTP 403). Background execution
 revalidates assignments too. Sources/destinations cannot overlap between any
 roles. Same-owner file writers are serialized with a visible waiting reason.
 
-The shared per-account Scope is My Sources by default or All Libraries for
+The shared per-account Scope is All Sources by default or My Sources for
 administrators; base users never get the control or all-library APIs. It persists
-across the five library pages and browser sessions. Workflow steps remain private
-and ignore Scope. The incomplete global-analysis API is unavailable.
+across library pages and browser sessions. Scoped navigation counters replace the
+step bar. The incomplete global-analysis API is unavailable.
 
 Current Database and reset/orphan previews report whole-index, inside-source and
 outside-source partitions for files and duplicate groups. The identity
@@ -96,6 +96,59 @@ library-relative; the additional columns contain full container paths.
 No schema migration is added: version 6 remains current. Optional `HOST_LABEL`
 defaults to an empty setting, and the UI falls back to the container hostname.
 No application Internet access, runtime dependency or container privilege is added.
+
+## Asset, Preference and Feedback Rules (rc.18)
+
+The HTML shell always revalidates (`Cache-Control: no-cache`, strong ETag and
+`Vary: Cookie`). The server adds `?v=<SHA-256(VERSION)[:16]>` to every local JS,
+CSS and SVG reference, including transitive ES-module imports, favicon and login
+assets. The opaque token changes on every version change without exposing a hidden
+login version. A matching versioned asset uses
+`public, max-age=31536000, immutable`; unversioned/obsolete assets use `no-cache`.
+Reconciliation applies style changes through CSSOM, never `style` attributes.
+CSP remains `script-src 'self'; style-src 'self'`, without eval or inline allowances.
+COOP is HTTPS-only, with forwarding accepted only from `TRUSTED_PROXIES`.
+
+The encrypted vault's per-user `preferences` map stores Scope, table sizes, applied
+filters and dismissed hints. `/api/me/preferences` accepts only validated preference
+keys/values; accounts cannot edit one another's preferences. Browser storage is a
+mirror, not the only copy. An explicit pre-login theme choice is applied immediately
+and persisted by login; without a new choice the account's stored theme is restored.
+Logout preserves the current theme on the login screen.
+
+Field validation is shared across setup, login, users, review, archive and maintenance
+flows. Blur validates a non-empty field; empty blur is quiet. Typing can only remove
+an existing error once valid, never introduce one. Submit validates all controls and
+focuses the first error. Errors have a red border, icon/text and `aria-describedby`;
+wrong-password responses clear that password field. Typed confirmations require an
+exact, case-sensitive token and explain why Confirm is disabled.
+
+General notifications use filled bottom-right cards with icon, bold title and Close.
+At most three are stacked, oldest first out. Success lasts six seconds, paused while
+hovered or focused; warnings/errors remain until closed. Status announcements are
+polite, errors assertive, and reduced-motion preferences disable animations.
+Buttons use primary, secondary, danger or icon intent; danger is outlined except
+for the final destructive confirmation, and disabled controls explain their reason.
+
+`GET /api/counters` computes database-only scoped snapshots: undecided duplicate
+groups, distinct metadata files to review, a valid unapplied Organize preview and
+running jobs. Zero is hidden, values above 999 render as `999+` with the full accessible
+sentence, and badges stay absent before analysis. During analysis the previous
+snapshot is retained. Navigation, scope/actions, job completion, visible 60-second
+polling and regaining focus refresh counters; hidden tabs do not poll.
+The existing progress channel also refreshes Home, Last Verification and maintenance
+partitions. Scope changes discard stale responses and retain Home disclosures.
+
+Job IDs are the global database sequence, not a per-user count. Cards and details
+use `Job #N · Kind`, with the reset target's readable username where applicable.
+Only Jobs holds full history; other job sections select one running job or the latest
+finished job and provide a filtered All Jobs link and remaining count.
+
+Verify includes current assigned sources and their manifest-resolved destinations,
+excluding unrelated orphan index rows. Each checked file contributes exactly once:
+OK (matches indexed content), Moved (matching manifest destination), Missing (no file)
+or Changed (content differs). `checked = ok + moved + missing + changed` and
+`mismatches = missing + changed`; the same breakdown appears live in History.
 
 ## Times and CSV
 
@@ -160,7 +213,7 @@ The list returns both filtered `total` and accessible `all_total`, using the sam
 
 Review items, Logs, Duplicates and Jobs accept `limit=10|50|100|all` and `offset`.
 The UI defaults to 50 and remembers a separate choice for each user id and table in
-browser local storage (there is no generic server-side preferences table).
+the encrypted vault, with browser local storage as a mirror (no SQL preferences table).
 Choosing All for more than 1,000 rows requires confirmation before the full request,
 including on a later visit. Other paginated endpoints retain their existing bounds.
 
@@ -241,13 +294,17 @@ Before using this destructive **database-record** operation, stop the container 
 up the state folder (including the encrypted vault and SQLite files) and the operational
 MariaDB database if used. Preserve the master key separately. Restart, then:
 
-1. In **Settings → Database → Maintenance → Reset analysis data**, select **All users**
-   or one user. Test one user's scope first. Optional History & Undo, Diagnostics and
+1. In **Settings → Database → Maintenance → Reset Analysis Data**, explicitly select
+   a user or **All Users**; the initial selection is empty. Test one user's scope first.
+   Optional History & Undo, Diagnostics and
    Security Log checkboxes are OFF by default.
-2. **Preview reset** shows exact counts, what is kept and **Download export first**,
-   linking to Export & Migration. Download an encrypted export before confirmation.
+2. **Preview Reset** shows exact counts, what is kept and **Download Export First**.
+   Export opens in a modal and returns to the same wizard step, preserving choices;
+   it covers all users. Download an encrypted export before confirmation.
    If any record changes, the preview must be recreated.
-3. Type `RESET` and enter the fixed admin account's current password. The reset runs
+3. Confirm repeats the target's username and exact deleted categories. Type `RESET`
+   and enter the fixed admin account's current password. Back keeps choices; every
+   wizard step has Cancel. The reset runs
    exclusively as a background job with progress. Running or queued jobs anywhere
    refuse preview/confirmation; other job submissions are blocked until it finishes.
    Reset jobs cannot be resumed through generic job controls: use the wizard again.
@@ -275,6 +332,19 @@ old operations; files stay where they are. Diagnostics clears selected operation
 Security Log clears selected users' audit entries (or all entries for All users).
 An `ANALYSIS_RESET` Security Log event always records actor, time, scope, options and deleted
 counts; after an all-user Security Log clear it is the first retained event.
+Messages resolve readable account names, never internal IDs or Python dictionaries.
+HTTP audit entries include the client IP, respecting `TRUSTED_PROXIES`; console events
+have no HTTP client. Incorrect password confirmations generate `ANALYSIS_RESET_DENIED`
+and the corresponding `*_DENIED` event for other guarded operations, recording actor,
+target, IP and reason without storing the password. Self-service password changes
+also record `PASSWORD_CHANGE_DENIED`. Legacy reset audit messages are re-rendered safely
+when viewed/exported, without rewriting the retained audit records.
+
+All target previews are removed before their job/index references. Historical undo
+previews retained with History are counted separately as **Kept with History**, not
+as orphan saved previews. Reset cannot increase another orphan category. The regression
+fixture retains 83 orphan previews when 35 historical undo previews are kept; this is
+synthetic evidence, not an inspection of an owner's operational database.
 
 To recover records, use the encrypted export with **Export & Migration → Import** into
 an empty database and switch back after verification, or restore the stopped instance's

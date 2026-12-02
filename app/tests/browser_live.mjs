@@ -93,7 +93,7 @@ export async function runRc15Regressions(page, role = 'admin') {
 
   for (const code of ['en', 'it', 'es', 'fr', 'de', 'pt-BR', 'zh-Hans', 'ja', 'ru', 'ar']) {
     await page.evaluate(async (code) => {
-      const { setLanguage } = await import('/static/js/i18n.js');
+      const { setLanguage } = await import('/static/js/i18n.js' + new URL(document.querySelector('script[src]').src).search);
       await setLanguage(code);
     }, code);
     await page.waitForFunction((code) => document.documentElement.lang === code && document.querySelector('.dashboard-chart'), code);
@@ -111,7 +111,7 @@ export async function runRc15Regressions(page, role = 'admin') {
     await page.keyboard.press('Escape');
   }
   await page.evaluate(async () => {
-    const { setLanguage } = await import('/static/js/i18n.js'); await setLanguage('en');
+    const { setLanguage } = await import('/static/js/i18n.js' + new URL(document.querySelector('script[src]').src).search); await setLanguage('en');
   });
   await page.waitForFunction(() => document.documentElement.lang === 'en' && document.querySelector('.dashboard-kpi'));
   const cards = await page.locator('.dashboard-card').evaluateAll((nodes) => nodes.map((node) => ({
@@ -237,7 +237,17 @@ export async function runRc14Regressions(page) {
     await page.locator('.reset-wizard > .table-wrap tbody').waitFor();
     assert(await page.locator('.reset-wizard > .table-wrap thead th').allTextContents().then((labels) =>
       labels.join('|') === 'Category|Will Be Deleted|Kept'), 'reset preview must distinguish deleted and kept records');
-    assert(await page.locator('.reset-wizard a').getAttribute('href') === '#/admin/transfer', 'reset export link missing');
+    const previewText = await page.locator('.reset-wizard > .table-wrap tbody').innerText();
+    await page.getByRole('button', { name: 'Download Export First', exact: true }).click();
+    await page.locator('.modal-overlay').waitFor();
+    const exportHelp = await page.evaluate(async () => {
+      const { t } = await import('/static/js/i18n.js' + new URL(document.querySelector('script[src]').src).search);
+      return t('reset.export_all_users');
+    });
+    assert((await page.locator('.modal-body').innerText()).includes(exportHelp), 'export does not explain its all-user scope');
+    await page.locator('.modal').getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert(await page.locator('.reset-wizard > .table-wrap tbody').innerText() === previewText,
+      'return from Export First lost the reset preview or choices');
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     const run = page.locator('.reset-wizard .danger');
     assert(await run.isDisabled(), 'reset is enabled without typed confirmation/password');
@@ -283,7 +293,7 @@ export async function runRc13Regressions(page) {
   };
   try {
     await page.evaluate(async () => {
-      const { get, post } = await import('/static/js/api.js');
+      const { get, post } = await import('/static/js/api.js' + new URL(document.querySelector('script[src]').src).search);
       const { groups } = await get('/api/admin/users');
       if (!groups.length) await post('/api/admin/groups', { name: 'Native Regression Group' });
     });
