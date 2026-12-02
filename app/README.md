@@ -197,6 +197,19 @@ excluding unrelated orphan index rows. Each checked file contributes exactly onc
 OK (matches indexed content), Moved (matching manifest destination), Missing (no file)
 or Changed (content differs). `checked = ok + moved + missing + changed` and
 `mismatches = missing + changed`; the same breakdown appears live in History.
+Verification results/checkpoints additionally retain Scope and counts by stable owner
+ID, never account names. The API resolves display names when reading results.
+Result summaries and job cards explicitly show the checked file count and actual
+Scope, including per-user counts for All Sources. My Sources without assigned
+folders has an explained disabled Verify action; direct API submission is rejected.
+Verification does not require existing move/metadata manifests.
+
+History totals appear once above filters. Section headings add their own operation/
+file counts only when both current and outside-source sections are present.
+CSV/Open and other secondary links use the shared button intent and row sizing.
+One sticky shell container holds the top bar followed by tabs; a ResizeObserver
+sets the scroll-padding height through CSP-safe CSSOM, including wrapped mobile tabs.
+Review sticky controls use the same measured offset.
 
 ## Times and CSV
 

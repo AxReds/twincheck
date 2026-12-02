@@ -55,8 +55,20 @@ function stopMetrics() { if (state.stopMetrics) { state.stopMetrics(); state.sto
 
 let shell = null;
 let routeGeneration = 0;
+let chromeObserver = null;
+
+function pinChrome(header, nav = null) {
+  chromeObserver?.disconnect();
+  const chrome = h('div', { class: 'app-chrome' }, header, nav);
+  const measure = () => document.documentElement.style.setProperty('--chrome-height', chrome.getBoundingClientRect().height + 'px');
+  chromeObserver = new ResizeObserver(measure);
+  queueMicrotask(() => { if (chrome.isConnected) { measure(); chromeObserver.observe(chrome); } });
+  return chrome;
+}
 
 function clearSession() {
+  chromeObserver?.disconnect();
+  document.documentElement.style.removeProperty('--chrome-height');
   cancelReads();
   stopPolling();
   stopMetrics();
@@ -102,7 +114,7 @@ async function renderShell() {
     } }, icon(name), h('span', { class: 'nav-label' }, t(key)))));
   shell = { header, nav, main, metrics, updateMetrics: dataView(metrics) };
   const security = state.boot.security_banner;
-  mount(root, header, state.boot.recovery_mode ? null : nav, main);
+  mount(root, pinChrome(header, state.boot.recovery_mode ? null : nav), main);
   if (security && !security.dismissed && (security.last || security.failed)) {
     const message = h('div', {},
       security.last ? h('p', {}, t('security.last_login', { date: fmt.date(security.last.ts), ip: security.last.ip })) : null,
@@ -133,7 +145,7 @@ async function renderPasswordRequired() {
     h('div', { class: 'header-actions' }, themeToggle(), logoutButton));
   shell = { header, nav: null, main, metrics: null, passwordRequired: true };
   history.replaceState(null, '', '#/me');
-  mount(root, header, main);
+  mount(root, pinChrome(header), main);
   state.view = await tool.me(main, state);
 }
 

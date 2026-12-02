@@ -77,6 +77,98 @@ def field_accessibility(page):
     assert not invalid, (page.url, invalid)
 
 
+def button_hierarchy(page):
+    invalid = page.evaluate("""() => {
+      const failures = [];
+      for (const row of document.querySelectorAll('main .actions')) {
+        const controls = [...row.children].filter(node => node.matches('.btn') && node.getClientRects().length);
+        if (controls.length < 2) continue;
+        const styles = controls.map(node => ({text:node.textContent,
+          height:node.getBoundingClientRect().height, size:getComputedStyle(node).fontSize}));
+        if (Math.max(...styles.map(style=>style.height)) - Math.min(...styles.map(style=>style.height)) > 1 ||
+          new Set(styles.map(style=>style.size)).size > 1) failures.push(styles);
+      }
+      for (const control of document.querySelectorAll('main a.btn')) {
+        if (!control.matches('.primary, .secondary, .danger, .icon')) failures.push(control.outerHTML);
+      }
+      return failures;
+    }""")
+    assert not invalid, (page.url, invalid)
+
+
+def sticky_geometry(page):
+    page.evaluate("""() => {
+      const spacer = document.createElement('div');
+      spacer.id = 'rc19-sticky-spacer'; spacer.style.blockSize = '1800px';
+      document.querySelector('main').appendChild(spacer);
+      window.scrollTo(0, 320);
+    }""")
+    page.wait_for_timeout(60)
+    positions = page.evaluate("""() => {
+      const chrome = document.querySelector('.app-chrome').getBoundingClientRect();
+      const header = document.querySelector('.topbar').getBoundingClientRect();
+      const nav = document.querySelector('.mainnav').getBoundingClientRect();
+      let transforms = [], node = document.querySelector('.app-chrome');
+      while (node) { if (getComputedStyle(node).transform !== 'none') transforms.push(node.tagName); node=node.parentElement; }
+      const hit = document.elementFromPoint(innerWidth/2, chrome.bottom+2);
+      return {scroll:scrollY, chrome:chrome.top, header:header.top, headerHeight:header.height,
+        nav:nav.top, bottom:chrome.bottom, padding:parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop),
+        transforms, hitChrome:!!hit?.closest('.app-chrome')};
+    }""")
+    assert positions["scroll"] >= 300, positions
+    assert abs(positions["chrome"]) < 1 and abs(positions["header"]) < 1, positions
+    assert abs(positions["nav"] - positions["headerHeight"]) < 1, positions
+    assert abs(positions["padding"] - positions["bottom"]) < 1, positions
+    assert not positions["transforms"] and not positions["hitChrome"], positions
+    anchor = page.evaluate("""() => {
+      const target = document.querySelector('main .card, main .job-card, main .table-wrap, main .form') ||
+        document.querySelector('main .page-header');
+      target.scrollIntoView({block:'start'});
+      return {top:target.getBoundingClientRect().top,
+        bottom:document.querySelector('.app-chrome').getBoundingClientRect().bottom};
+    }""")
+    assert anchor["top"] >= anchor["bottom"] - 1, anchor
+    page.evaluate("document.getElementById('rc19-sticky-spacer').remove(); window.scrollTo(0,0)")
+
+
+def history_gate(page, base):
+    page.goto(base + "/#/report?scope=all")
+    ready(page)
+    assert page.locator(".operation-units").inner_text() == "2 operations · 3 files"
+    assert "1 operation · 2 files" in page.locator(".outside-sources > h3").inner_text()
+    assert page.locator('a[download]').get_attribute("class").split().count("secondary") == 1
+    button_hierarchy(page)
+    with page.expect_response(lambda response: response.url.endswith("/api/verify") and response.request.method == "POST") as response:
+        page.get_by_role("button", name="Verify", exact=True).click()
+    job = response.value.json()["job_id"]
+    page.wait_for_function("(id) => document.querySelector('.verification-summary')?.textContent.includes('Job #' + id)", arg=job)
+    summary = page.locator(".verification-summary")
+    assert "in the source folders of all users (pippo: 3)" in summary.inner_text()
+    assert "3 files" in summary.inner_text()
+    page.locator(".job-card .verification-scope").wait_for()
+    assert "3 files in the source folders of all users (pippo: 3)" in page.locator(".job-card .verification-scope").inner_text()
+    page.locator(".library-scope").select_option("user")
+    page.wait_for_function("() => document.querySelector('.library-scope')?.value === 'user' && document.querySelector('.header-note-slot')?.textContent.includes('No source')")
+    verify = page.get_by_role("button", name="Verify", exact=True)
+    assert verify.is_disabled() and verify.get_attribute("title") == "You have no source folders"
+    assert verify.get_attribute("aria-description") == "You have no source folders"
+    assert page.locator(".outside-sources > h3").inner_text() == "Outside Current Source Folders"
+    assert page.locator(".operation-units").inner_text() == "1 operation · 2 files"
+    assert page.locator("main").inner_text().count("1 operation · 2 files") == 1
+    size = page.viewport_size
+    page.set_viewport_size({"width": size["width"], "height": 400})
+    page.goto(base + "/#/report?scope=all&scroll=45")
+    ready(page)
+    assert page.evaluate("scrollY") == 45
+    positions = page.evaluate("""() => ({
+      header:document.querySelector('.topbar').getBoundingClientRect().top,
+      nav:document.querySelector('.mainnav').getBoundingClientRect().top,
+      height:document.querySelector('.topbar').getBoundingClientRect().height})""")
+    assert abs(positions["header"]) < 1 and abs(positions["nav"] - positions["height"]) < 1, positions
+    page.set_viewport_size(size)
+    return 7
+
+
 def users_picker_gate(page, base, suffix):
     page.goto(base + "/#/admin/users")
     page.get_by_role("button", name="New User", exact=True).click()
@@ -246,6 +338,13 @@ def main():
         inst.core.db.execute("INSERT INTO manifest (owner_id,job_id,action,orig_path,new_path) VALUES (?,?,?,?,?)",
                              (uid, job, "dup_move", str(inst.data / "pippo" / "past.jpg"),
                               str(inst.data / "pippo" / "Duplicates" / "past.jpg")))
+        admin_id = inst.admin().get("/api/bootstrap").json()["user"]["id"]
+        outside = inst.core.db.insert("INSERT INTO jobs (kind,owner_id,status) VALUES (?,?,?)",
+                                     ("dedupe_apply", admin_id, "completed"))
+        for index in range(2):
+            inst.core.db.execute("INSERT INTO manifest (owner_id,job_id,action,orig_path,new_path) VALUES (?,?,?,?,?)",
+                                 (admin_id, outside, "dup_move", str(inst.data / "removed" / f"past-{index}.jpg"),
+                                  str(inst.data / "removed" / "Duplicates" / f"past-{index}.jpg")))
         routes = ["home", "analyze", "duplicates", "metadata", "organize", "report",
                   "jobs", "logs", "me", "security-activity", "admin/users",
                   "admin/groups", "admin/settings", "admin/database",
@@ -270,6 +369,7 @@ def main():
                             page.goto(base + "/")
                             page.locator('input[autocomplete="username"]').wait_for()
                             field_accessibility(page)
+                            button_hierarchy(page)
                             sign_in(page, base, "admin", STRONG)
                             page.evaluate("(theme) => document.documentElement.dataset.theme = theme", theme)
                             home_heights = None
@@ -296,10 +396,12 @@ def main():
                                         if scope == "user":
                                             assert page.locator(".recent-operations li").count() == 0
                                         else:
-                                            assert page.locator(".recent-operations li").count() == 1
+                                            assert page.locator(".recent-operations li").count() == 2
                                     if route in layout_routes:
                                         header_note_geometry(page)
+                                    sticky_geometry(page)
                                     scenarios += 1
+                            scenarios += history_gate(page, base)
                             scenarios += users_picker_gate(page, base, theme + "-" + str(width))
                             print(json.dumps({"rc19_messages": True, "theme": theme,
                                               "width": width, "passed": True}), flush=True)

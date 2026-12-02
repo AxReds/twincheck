@@ -342,6 +342,8 @@ export function jobCard(job, onChange) {
     h('div', { class: 'job-meta' }, job.kind === 'verify' && job.status === 'completed' && job.result
       ? verificationBreakdown(job.result) : pipelineResult || scanResult || [(phaseText ? phaseText + ' · ' : ''), count].join(''),
       job.updated_at ? [' · ', instant(job.updated_at)] : ''),
+    job.kind === 'verify' ? h('p', { class: 'verification-scope' },
+      verificationScope(job.result || job.params || {})) : null,
     job.status === 'interrupted' && !['scan', 'verify', 'reconcile'].includes(job.kind) ? h('p', { class: 'context-message warn' }, t('job.needs_confirmation')) : null,
     job.error ? h('p', { class: 'context-message error' }, h('code', {}, job.error)) : null,
     actions.length ? h('div', { class: 'actions' }, actions) : null);
@@ -355,6 +357,14 @@ export function jobLabel(job) {
 export function verificationBreakdown(result) {
   return t('progress.verify_breakdown', { ok: result.ok ?? Math.max(0, (result.checked || 0) - (result.mismatches || 0)),
     moved: result.moved || 0, missing: result.missing || 0, changed: result.changed ?? result.mismatches ?? 0 });
+}
+
+export function verificationScope(result) {
+  const all = result.scope === 'all';
+  return (result.checked == null ? '' : t('progress.operation_units.files', { count: result.checked }) + ' ') +
+    t(all ? 'report.verify_scope_all' : 'report.verify_scope_user') +
+    (all && result.owner_counts?.length ? ' (' + result.owner_counts.map((owner) =>
+      owner.user + ': ' + fmt.number(owner.count)).join(', ') + ')' : '');
 }
 
 const jobStates = new Map();

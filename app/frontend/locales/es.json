@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "report.verify_scope_all": "en las carpetas de origen de todos los usuarios",
+    "report.verify_scope_user": "en tus carpetas de origen",
+    "report.verify_no_sources": "No tienes carpetas de origen",
+    "report.no_metadata_undo": "No hay cambios de metadatos que deshacer.",
     "common.copy": "Copiar",
     "admin.password_generated": "Se generará una contraseña segura",
     "admin.password_copied": "Contraseña copiada",

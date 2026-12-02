@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "report.verify_scope_all": "в исходных папках всех пользователей",
+    "report.verify_scope_user": "в ваших исходных папках",
+    "report.verify_no_sources": "У вас нет исходных папок",
+    "report.no_metadata_undo": "Нет изменений метаданных для отмены.",
     "common.copy": "Копировать",
     "admin.password_generated": "Будет создан надёжный пароль",
     "admin.password_copied": "Пароль скопирован",

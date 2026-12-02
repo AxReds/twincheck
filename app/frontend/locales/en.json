@@ -10,6 +10,10 @@
     "source": true
   },
   "messages": {
+    "report.verify_scope_all": "in the source folders of all users",
+    "report.verify_scope_user": "in your source folders",
+    "report.verify_no_sources": "You have no source folders",
+    "report.no_metadata_undo": "There are no metadata changes to undo.",
     "common.copy": "Copy",
     "admin.password_generated": "A strong password will be generated",
     "admin.password_copied": "Password copied",

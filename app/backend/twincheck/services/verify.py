@@ -43,6 +43,15 @@ def verify(ctx: JobContext) -> dict:
         "((m.file_id IS NOT NULL AND n.file_id=m.file_id) OR n.orig_path=m.new_path OR n.new_path=m.new_path)) "
         f"AND NOT EXISTS (SELECT id FROM files WHERE {where} AND (cur_path=m.new_path OR id=m.file_id))")
     manifest_args = (*origin_args, *target_args, *args)
+    stats["scope"] = "all" if all_libraries else "user"
+    if "owners" not in stats:
+        stats["owners"] = {}
+        for row in db.query(f"SELECT owner_id,COUNT(*) AS n FROM files WHERE {where} AND id<=? GROUP BY owner_id",
+                            (*args, last)):
+            stats["owners"][row["owner_id"]] = int(row["n"])
+        for row in db.query(f"SELECT m.owner_id,COUNT(*) AS n FROM manifest m WHERE {manifest_where} AND m.id<=? GROUP BY m.owner_id",
+                            (*manifest_args, ctx.checkpoint.get("last_manifest_id", 0))):
+            stats["owners"][row["owner_id"]] = stats["owners"].get(row["owner_id"], 0) + int(row["n"])
     total = int(db.scalar(f"SELECT COUNT(*) FROM files WHERE {where}", args) or 0)
     total += int(db.scalar(f"SELECT COUNT(*) FROM manifest m WHERE {manifest_where}", manifest_args) or 0)
 
@@ -59,11 +68,12 @@ def verify(ctx: JobContext) -> dict:
             return "unreadable"
         return None
 
-    def record(reason, moved=False):
+    def record(reason, file_owner, moved=False):
         category = "missing" if reason == "missing" else "changed" if reason else "moved" if moved else "ok"
         stats[category] += 1
         stats["mismatches"] += int(bool(reason))
         stats["checked"] += 1
+        stats["owners"][file_owner] = stats["owners"].get(file_owner, 0) + 1
         ctx.progress(done=stats["checked"], total=total, phase="verify")
 
     while True:
@@ -87,7 +97,7 @@ def verify(ctx: JobContext) -> dict:
             if reason:
                 ctx.log("VERIFY_MISMATCH", level="WARNING", path=f["cur_path"], reason=reason)
                 _review(db, f["owner_id"], f["id"], "verify_mismatch", {"reason": reason}, ctx.id)
-            record(reason, moved=moved)
+            record(reason, f["owner_id"], moved=moved)
         ctx.save_checkpoint(last_id=last, stats=stats)
     manifest_last = ctx.checkpoint.get("last_manifest_id", 0)
     while True:
@@ -104,7 +114,7 @@ def verify(ctx: JobContext) -> dict:
             if reason:
                 ctx.log("VERIFY_MISMATCH", level="WARNING", path=path, reason=reason)
                 _review(db, manifest["owner_id"], None, "verify_mismatch", {"path": path, "reason": reason}, ctx.id)
-            record(reason, moved=manifest["action"] != "metadata")
+            record(reason, manifest["owner_id"], moved=manifest["action"] != "metadata")
         ctx.save_checkpoint(last_id=last, last_manifest_id=manifest_last, stats=stats)
     if not stats["mismatches"]:
         ctx.log("VERIFY_OK", count=stats["checked"])

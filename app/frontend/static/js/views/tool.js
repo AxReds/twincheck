@@ -2,7 +2,7 @@
 import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability, bindFieldValidation, validateFields, fieldError, clearFieldError } from '../dom.js';
 import { t, fmt, has } from '../i18n.js';
 import { get, post } from '../api.js';
-import { jobList, jobCard, jobLabel, verificationBreakdown, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope, inlineNote, pageHeader, passwordChecklist } from '../components.js';
+import { jobList, jobCard, jobLabel, verificationBreakdown, verificationScope, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope, inlineNote, pageHeader, passwordChecklist } from '../components.js';
 import { list as reviewQueue, listReturnLink, detailNavigation, restoreListScroll, trackListScroll } from './review.js';
 import { renderDashboard, analysisNotice as missingAnalysisNotice } from '../dashboard.js';
 import { pickPath } from '../picker.js';
@@ -120,9 +120,11 @@ export async function scan(main, state) {
   updateSelection();
   const flowStatus = await analysisState(selectedSource()?.id || '');
   const allLibraries = allScope ? await get('/api/dashboard?scope=all') : null;
+  const firstAnalysis = inlineNote(t('progress.analyze_needed'));
+  firstAnalysis.classList.add('analysis-needed');
   page(main, 'scan.title', 'scan.intro',
     stepGuide(1, flowStatus), flowStatus.exists ? analysisNotice(flowStatus, true) :
-      sources.length ? missingAnalysisNotice(flowStatus) : null,
+      sources.length ? firstAnalysis : null,
     allLibraries ? h('section', { class: 'card' }, h('strong', {}, t('dashboard.all_libraries')), h('p', {},
       t('dashboard.files'), ': ', fmt.number(allLibraries.files.total), ' · ', t('dashboard.media', allLibraries.files)),
       table(['dashboard.library', 'admin.col_user', 'dashboard.indexed_size'], allLibraries.libraries.map((library) =>
@@ -490,7 +492,7 @@ export async function report(main, state) {
       op.path ? h('div', {}, h('code', {}, op.path)) : null),
     h('td', {}, fmt.number(op.count)), h('td', {}, op.user),
     h('td', {}, fmt.number(op.undone)), h('td', {}, h('div', { class: 'actions' },
-      listReturnLink(h('a', { class: 'btn small' }, t('review.open')), '#/jobs?status=all&job_id=' + op.id),
+      listReturnLink(h('a', { class: 'btn secondary' }, t('review.open')), '#/jobs?status=all&job_id=' + op.id),
       operationUndo(op, outside)))));
   const columns = ['logs.col_time', 'report.col_kind', 'report.col_count', 'admin.col_user', 'report.col_undone', ''];
   const refreshOperations = () => renderOperations().catch((error) => { if (error.name !== 'AbortError') toast(error.message, 'error'); });
@@ -516,6 +518,15 @@ export async function report(main, state) {
   updateClear();
   const counts = r.operation_counts || {};
   const verification = r.last_verification;
+  const inside = (r.operations || []).filter((operation) => !operation.outside_sources);
+  const outside = r.outside_sources?.operations || [];
+  const multipleSections = inside.length > 0 && outside.length > 0;
+  const metadataUndo = button('report.undo_metadata', (event) => startJob('/api/undo/metadata/plan', {}, openPlanWhenReady, event.currentTarget));
+  const hasMetadata = (r.manifest || []).some((row) => row.action === 'metadata' && row.n > (row.undone || 0));
+  actionAvailability(metadataUndo, writable && hasMetadata, !hasMetadata ? t('report.no_metadata_undo') : ownerReason);
+  const verify = button('report.verify_start', (event) => startJob('/api/verify', { scope: scopeSelect.value }, null, event.currentTarget), 'primary');
+  actionAvailability(verify, scopeSelect.value === 'all' ? !r.no_sources : Boolean(state.user.sources?.length),
+    t(scopeSelect.value === 'all' ? 'scan.no_sources' : 'report.verify_no_sources'));
   page(main, 'report.title', 'report.intro',
     stepGuide(4, { ...flowStatus, completed_steps: r.completed_steps }),
     field('library.scope', scopeSelect), h('p', { class: 'hint scope-hint' }, t('report.scope_' + scopeSelect.value)),
@@ -526,25 +537,25 @@ export async function report(main, state) {
       actionAvailability(button('report.undo_moves', (event) => startJob('/api/undo/moves/plan',
         movesOutside ? { outside_sources: true } : {}, openPlanWhenReady, event.currentTarget)),
         hasManifest && (writable || outsideUndo), !hasManifest ? emptyReason : !writable && !outsideUndo ? ownerReason : emptyReason),
-      available(button('report.undo_metadata', (event) => startJob('/api/undo/metadata/plan', {}, openPlanWhenReady, event.currentTarget)), true)),
+      metadataUndo),
     (r.operations || []).length ? h('p', { class: 'summary' }, t('report.operation_counts', {
-      done: counts.done || 0, undone: counts.undone || 0, failed: counts.failed || 0, in_progress: counts.in_progress || 0 })) : null,
-    (r.operations || []).length ? h('p', { class: 'operation-units' }, t('progress.operation_units', {
-      operations: r.operations.length, files: r.operations.reduce((count, operation) => count + operation.count, 0) })) : null,
+      done: counts.done || 0, undone: counts.undone || 0, failed: counts.failed || 0, in_progress: counts.in_progress || 0 }),
+      ' · ', h('span', { class: 'operation-units' }, t('progress.operation_units', {
+        operations: r.operations.length, files: r.operations.reduce((count, operation) => count + operation.count, 0) }))) : null,
     (r.operations || []).length ? h('div', { class: 'filters' }, field('review.filter_status', status), field('filters.search', search), clear) : null,
-    operations,
+    multipleSections ? h('h3', {}, t('db.inventory_current'), ' · ', t('progress.operation_units', {
+      operations: inside.length, files: inside.reduce((count, operation) => count + operation.count, 0) })) : null, operations,
     state.user.role === 'admin' && r.outside_sources?.count > 0 ? h('section', { class: 'outside-sources library-list' },
-      h('h3', {}, t('report.outside_sources'), ' · ', t('progress.operation_units', {
-        operations: (r.outside_sources.operations || []).length, files: r.outside_sources.count })),
+      h('h3', {}, t('report.outside_sources'), multipleSections ? [' · ', t('progress.operation_units', {
+        operations: outside.length, files: outside.reduce((count, operation) => count + operation.count, 0) })] : null),
       table(columns, operationRows(r.outside_sources.operations || [], true))) : null,
     r.missing > 0 ? h('p', { class: 'context-message warn' }, t('report.missing', { count: r.missing })) : null,
     h('p', { class: 'hint' }, t('report.undo_db_note')),
     h('h2', {}, t('report.verify')), h('p', { class: 'hint' }, t('report.verify_help')),
     verification ? h('p', { class: 'verification-summary' }, t('progress.last_verification', { date: fmt.date(verification.date) }),
-      ' · ', verificationBreakdown(verification), ' · ',
+      ' · ', verificationBreakdown(verification), ' · ', h('span', { class: 'verification-scope' }, verificationScope(verification)), ' · ',
       h('a', { href: '#/jobs?status=all&job_id=' + encodeURIComponent(verification.id) }, jobLabel({ ...verification, kind: 'verify' }))) : null,
-    h('div', { class: 'actions' }, available(button('report.verify_start', (event) => startJob(
-      '/api/verify', { scope: scopeSelect.value }, null, event.currentTarget), 'primary'))));
+    h('div', { class: 'actions' }, verify));
   await renderOperations();
   restoreListScroll();
   const jl = jobList(main, 'kind=verify&scope=' + scopeSelect.value +

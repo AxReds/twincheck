@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "report.verify_scope_all": "nelle cartelle sorgente di tutti gli utenti",
+    "report.verify_scope_user": "nelle tue cartelle sorgente",
+    "report.verify_no_sources": "Non hai cartelle sorgente",
+    "report.no_metadata_undo": "Non ci sono modifiche ai metadati da annullare.",
     "common.copy": "Copia",
     "admin.password_generated": "Verrà generata una password sicura",
     "admin.password_copied": "Password copiata",

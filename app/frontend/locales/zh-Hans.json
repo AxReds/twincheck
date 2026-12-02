@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "report.verify_scope_all": "位于所有用户的源文件夹中",
+    "report.verify_scope_user": "位于您的源文件夹中",
+    "report.verify_no_sources": "您没有源文件夹",
+    "report.no_metadata_undo": "没有可撤销的元数据更改。",
     "common.copy": "复制",
     "admin.password_generated": "将生成一个强密码",
     "admin.password_copied": "密码已复制",

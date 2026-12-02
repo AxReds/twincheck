@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "report.verify_scope_all": "in den Quellordnern aller Benutzer",
+    "report.verify_scope_user": "in Ihren Quellordnern",
+    "report.verify_no_sources": "Sie haben keine Quellordner",
+    "report.no_metadata_undo": "Es gibt keine Metadatenänderungen zum Rückgängigmachen.",
     "common.copy": "Kopieren",
     "admin.password_generated": "Ein sicheres Passwort wird erstellt",
     "admin.password_copied": "Passwort kopiert",

@@ -5,10 +5,40 @@ import unittest
 from helpers import make_user, write
 from test_database import backends
 from test_rc10 import instance
+from test_rc14 import library, wait_job
 from twincheck.passwords import check_strength, generate_password
 
 
 class Rc19(unittest.TestCase):
+    def test_verification_declares_exact_scope_and_owner_counts_without_storing_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for params in backends(tmp):
+                with self.subTest(backend=params["type"]), instance(params) as inst:
+                    admin = inst.admin()
+                    pippo, user, _ = library(inst, admin, "pippo", 4519)
+                    other, _, _ = library(inst, admin, "other", 4619)
+                    before = inst.core.db.scalar("SELECT COUNT(*) FROM jobs")
+                    denied = admin.post("/api/verify", {"scope": "user"})
+                    self.assertEqual(denied.status, 400)
+                    self.assertEqual(denied.json()["error"], "source_not_assigned")
+                    self.assertEqual(inst.core.db.scalar("SELECT COUNT(*) FROM jobs"), before)
+                    self.assertEqual(user.post("/api/verify", {"scope": "all"}).status, 403)
+                    for client, scope, expected in ((admin, "all", {"pippo": 2, "other": 2}),
+                                                     (user, "user", {"pippo": 2})):
+                        job_id = client.post("/api/verify", {"scope": scope}).json()["job_id"]
+                        self.assertEqual(wait_job(inst.core, job_id)["status"], "completed")
+                        job = client.get(f"/api/jobs/{job_id}").json()
+                        self.assertEqual(job["result"]["scope"], scope)
+                        self.assertEqual({row["user"]: row["count"] for row in job["result"]["owner_counts"]}, expected)
+                        self.assertEqual(sum(row["count"] for row in job["result"]["owner_counts"]), job["result"]["checked"])
+                        self.assertEqual(job["result"]["checked"], job["result"]["ok"] + job["result"]["moved"] +
+                                         job["result"]["missing"] + job["result"]["changed"])
+                        self.assertEqual(client.get("/api/report?scope=" + scope).json()["last_verification"]["scope"], scope)
+                        stored = inst.core.db.scalar("SELECT result FROM jobs WHERE id=?", (job_id,))
+                        self.assertNotIn('"pippo"', stored)
+                        self.assertNotIn('"other"', stored)
+                        self.assertTrue(job["can_write"])
+
     def test_picker_reports_and_enforces_all_three_ownership_conflicts(self):
         with tempfile.TemporaryDirectory() as tmp:
             for params in backends(tmp):

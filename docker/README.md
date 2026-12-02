@@ -164,6 +164,12 @@ The Temporary Password receipt offers Copy and Close only; it cannot be dismisse
 with Escape or outside clicks. On plain HTTP LAN origins without clipboard access,
 Copy selects the labeled monospace text and instructs Ctrl+C. Generated passwords
 avoid `0/O` and `1/l/I`; an empty optional password shows neutral generation guidance.
+Verify reports the actual Scope and checked file count in the result and job card,
+with per-user counts for All Sources. My Sources without assigned folders cannot
+start verification and gives an accessible reason. No schema migration is required.
+History totals are not repeated for a single section. Secondary CSV/Open actions
+share the blue-outline row sizing. One sticky container keeps the top bar and tabs
+ordered; scroll-padding follows their measured height in both themes and on mobile.
 
 ### Hotfix rc.15
 

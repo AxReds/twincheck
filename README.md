@@ -173,6 +173,13 @@ hint preferences are stored per account in the encrypted vault.
 Verify checks the current assigned source folders against the index and manifest,
 not unrelated orphan index rows. Its result and the live Last Verification line
 separate **OK**, **Moved (Manifest)**, **Missing** and **Changed** files.
+The result and job card explicitly name the verified Scope and file count; All Sources
+also lists per-user counts. My Sources cannot run Verify without assigned folders
+and explains why. History shows whole-page totals once above filters, with per-section
+counts only when both current-source and outside-source sections are present.
+The top bar and main tabs share one sticky container; restored scroll and anchor
+targets account for its measured height. Secondary actions, including CSV and Open,
+use the same blue-outline sizing as adjacent preview actions.
 Reset confirmation repeats whose analysis records will be removed; no library
 file is touched. Export First stays in the wizard and exports all users.
 Security Log uses readable account names and client IPs, including explicit

@@ -27,7 +27,7 @@ export function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue;
-    if (k === 'class') el.className = tag === 'button' ? buttonClass(v) : v;
+    if (k === 'class') el.className = tag === 'button' || String(v).split(/\s+/).includes('btn') ? buttonClass(v) : v;
     else if (k.startsWith('on') && typeof v === 'function') {
       const event = k.slice(2).toLowerCase();
       el.addEventListener(event, v);

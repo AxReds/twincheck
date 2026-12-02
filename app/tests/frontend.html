@@ -807,7 +807,8 @@ await test('U16: 24-hour inputs, Use copies proposal, sticky controls precede fi
   const rect = (innerWidth <= 1000 ? document.querySelector('.review-actions') : controls).getBoundingClientRect();
   assert(document.documentElement.scrollWidth <= innerWidth, 'review controls introduce horizontal page overflow');
   assert(innerWidth <= 1000 ? Math.abs(rect.bottom - innerHeight) < 2 :
-    Math.abs(rect.top - 5 * parseFloat(getComputedStyle(document.documentElement).fontSize)) < 2,
+    Math.abs(rect.top - document.querySelector('.app-chrome').getBoundingClientRect().bottom -
+      parseFloat(getComputedStyle(document.documentElement).fontSize)) < 2,
     'actions leave their required viewport edge while scrolling');
   window.scrollTo(0, 0);
   assert([...document.querySelectorAll('.review-side input')].every((el) =>

@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "report.verify_scope_all": "dans les dossiers sources de tous les utilisateurs",
+    "report.verify_scope_user": "dans vos dossiers sources",
+    "report.verify_no_sources": "Vous n’avez aucun dossier source",
+    "report.no_metadata_undo": "Aucune modification de métadonnées à annuler.",
     "common.copy": "Copier",
     "admin.password_generated": "Un mot de passe robuste sera généré",
     "admin.password_copied": "Mot de passe copié",

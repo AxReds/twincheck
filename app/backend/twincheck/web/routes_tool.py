@@ -274,6 +274,17 @@ def browse(req: Request):
 
 
 # --- jobs -------------------------------------------------------------------------------
+def _verification_public(result: dict, scope: str = "user") -> dict:
+    out = {key: value for key, value in result.items() if key != "owners"}
+    out.setdefault("scope", scope)
+    owners = []
+    for uid, count in result.get("owners", {}).items():
+        account = common.app().user(uid)
+        owners.append({"id": uid, "user": account["username"] if account else uid, "count": count})
+    out["owner_counts"] = sorted(owners, key=lambda row: row["user"].casefold())
+    return out
+
+
 def _job_public(req: Request, j: dict) -> dict:
     out = {k: j[k] for k in ("id", "kind", "owner_id", "status", "progress_done", "progress_total", "phase", "message", "error",
                              "created_at", "started_at", "updated_at", "finished_at", "parent_job_id")}
@@ -284,6 +295,8 @@ def _job_public(req: Request, j: dict) -> dict:
         target = common.app().user((params.get("options") or {}).get("owner"))
         out["params"]["target_username"] = target["username"] if target else None
     out["result"] = json.loads(j["result"]) if j.get("result") else None
+    if j["kind"] == "verify" and out["result"] is not None:
+        out["result"] = _verification_public(out["result"], params.get("scope", "user"))
     u = common.app().user(j["owner_id"]) if j["owner_id"] else None
     out["owner"] = u["username"] if u else None
     out["apply_kind"] = APPLY_KIND.get(j["kind"])
@@ -295,6 +308,8 @@ def _can_write_job(req: Request, job: dict) -> bool:
     if job["owner_id"] != req.user["id"]:
         return False
     params = json.loads(job["params"] or "{}")
+    if job["kind"] == "verify" and params.get("scope") == "all" and is_admin(req):
+        return True
     if params.get("outside_sources"):
         return req.user["role"] == "admin"
     root = params.get("root")
@@ -835,6 +850,8 @@ def start_verify(req: Request):
         require(req, "see_all_sources")
     elif scope != "user":
         fail(400, "invalid_value", field="scope")
+    elif not req.user.get("sources"):
+        fail(400, "source_not_assigned")
     return _submit(req, "verify", {"scope": scope})
 
 
@@ -1468,10 +1485,11 @@ def report(req: Request):
             recoverable += g["size"] * (len(members) - 1)
     missing = sum(1 for f in files if not f["present"])
     ordered, operation_counts = _report_operations(req, owner, manifest_rows, current_manifest)
-    verification = db.query_one("SELECT id,finished_at,result FROM jobs WHERE kind='verify' AND status='completed'" +
+    verification = db.query_one("SELECT id,finished_at,result,params FROM jobs WHERE kind='verify' AND status='completed'" +
                                 (" AND owner_id=?" if owner else "") + " ORDER BY id DESC LIMIT 1", (owner,) if owner else ())
     last_verification = ({"id": verification["id"], "date": verification["finished_at"],
-                          **json.loads(verification["result"] or "{}")} if verification else None)
+                          **_verification_public(json.loads(verification["result"] or "{}"),
+                                                 json.loads(verification["params"] or "{}").get("scope", "user"))} if verification else None)
     return JSONResponse({"files": by_status, "manifest": manifest, "review": review, "missing": int(missing or 0),
                          "manifest_count": len(manifest_rows), "operation_counts": operation_counts,
                          "last_verification": last_verification,

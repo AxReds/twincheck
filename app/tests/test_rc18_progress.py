@@ -150,7 +150,11 @@ class Rc18Progress(unittest.TestCase):
                         job = wait_job(inst.core, verify)
                         self.assertEqual(job["status"], "completed", job.get("error"))
                         result = json.loads(db.scalar("SELECT result FROM jobs WHERE id=?", (verify,)))
-                        self.assertEqual(result, {"checked": 4, "mismatches": 2, "ok": 1, "moved": 1, "missing": 1, "changed": 1})
+                        self.assertEqual(result, {"checked": 4, "mismatches": 2, "ok": 1, "moved": 1, "missing": 1, "changed": 1,
+                                                  "scope": scope, "owners": {uid: 4}})
+                        public = client.get(f"/api/jobs/{verify}").json()["result"]
+                        self.assertEqual(public["scope"], scope)
+                        self.assertEqual(public["owner_counts"], [{"id": uid, "user": "pippo", "count": 4}])
                         self.assertEqual(client.get("/api/report?scope=" + scope).json()["last_verification"]["moved"], 1)
                         db.execute("UPDATE files SET cur_path=?,cur_path_hash=? WHERE id=?",
                                    (str(original), hashlib.sha256(str(original).encode()).hexdigest(), files[3]["id"]))

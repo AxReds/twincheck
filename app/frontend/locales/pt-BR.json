@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "report.verify_scope_all": "nas pastas de origem de todos os usuários",
+    "report.verify_scope_user": "nas suas pastas de origem",
+    "report.verify_no_sources": "Você não tem pastas de origem",
+    "report.no_metadata_undo": "Não há alterações de metadados para desfazer.",
     "common.copy": "Copiar",
     "admin.password_generated": "Uma senha forte será gerada",
     "admin.password_copied": "Senha copiada",

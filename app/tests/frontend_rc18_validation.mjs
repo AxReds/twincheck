@@ -775,6 +775,7 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
           'admin.username_spaces', 'admin.username_character', 'admin.username_short', 'admin.username_long',
           'picker.show_files', 'picker.modified', 'picker.used_by', 'picker.up', 'picker.at_root', 'picker.selected_current',
           'picker.data_root', 'picker.blocked_same', 'picker.blocked_inside', 'picker.blocked_contains',
+          'report.verify_scope_all', 'report.verify_scope_user', 'report.verify_no_sources', 'report.no_metadata_undo',
           'review.list', 'review.back_to_list', 'review.decision_label', 'review.organizing_help', 'review.writing_help',
           'review.clear_unsaved_title', 'review.clear_unsaved'].map((key) => i18n.t(key, { character: '!', path: '/data/pippo', owner: 'pippo' })).concat(
           i18n.t('validation.confirm_token', { token: 'RESET' }), i18n.t('admin.source_overlap', { path: '/data/pippo', owner: 'pippo' }));

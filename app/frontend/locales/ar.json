@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "report.verify_scope_all": "في مجلدات المصدر لجميع المستخدمين",
+    "report.verify_scope_user": "في مجلدات المصدر الخاصة بك",
+    "report.verify_no_sources": "ليس لديك مجلدات مصدر",
+    "report.no_metadata_undo": "لا توجد تغييرات بيانات وصفية للتراجع عنها.",
     "common.copy": "نسخ",
     "admin.password_generated": "سيتم إنشاء كلمة مرور قوية",
     "admin.password_copied": "تم نسخ كلمة المرور",
