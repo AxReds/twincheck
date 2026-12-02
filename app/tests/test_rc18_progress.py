@@ -12,6 +12,26 @@ from test_rc14 import library, wait_job
 
 
 class Rc18Progress(unittest.TestCase):
+    def test_transfer_card_is_running_first_and_links_a_complete_owner_filtered_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for params in backends(tmp):
+                with self.subTest(backend=params["type"]), instance(params) as inst:
+                    admin = inst.admin()
+                    uid, user = make_user(admin, "transfer-user", [])
+                    other, _ = make_user(admin, "other-transfer-user", [])
+                    db = inst.core.db
+                    active = db.insert("INSERT INTO jobs (kind,owner_id,status) VALUES (?,?,?)", ("import", uid, "running"))
+                    db.execute("INSERT INTO jobs (kind,owner_id,status) VALUES (?,?,?)", ("export", uid, "completed"))
+                    db.execute("INSERT INTO jobs (kind,owner_id,status) VALUES (?,?,?)", ("verify", uid, "running"))
+                    foreign = db.insert("INSERT INTO jobs (kind,owner_id,status) VALUES (?,?,?)", ("migrate", other, "running"))
+                    current = user.get("/api/jobs?kind=transfer&card=1&limit=1").json()
+                    self.assertEqual(current["total"], 2)
+                    self.assertEqual([row["id"] for row in current["items"]], [active])
+                    history = user.get("/api/jobs?kind=transfer&limit=all").json()
+                    self.assertEqual(len(history["items"]), 2)
+                    self.assertNotIn(foreign, [row["id"] for row in history["items"]])
+                    self.assertEqual(admin.get("/api/jobs?kind=transfer&limit=all").json()["total"], 3)
+
     def test_counters_are_current_scoped_db_only_and_distinct_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             for params in backends(tmp):

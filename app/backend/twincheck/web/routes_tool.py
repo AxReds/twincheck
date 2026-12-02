@@ -291,6 +291,8 @@ def jobs(req: Request):
         args.append(st)
     if req.query.get("kind") == "maintenance":
         where.append("kind IN ('reset_analysis','remove_orphan_analysis')")
+    elif req.query.get("kind") == "transfer":
+        where.append("kind IN ('export','import','migrate')")
     elif req.query.get("kind"):
         where.append("kind=?")
         args.append(req.query["kind"])

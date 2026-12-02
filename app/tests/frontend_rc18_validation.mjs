@@ -37,6 +37,8 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     const admin = await import('../frontend/static/js/views/admin.js');
     const review = await import('../frontend/static/js/views/review.js');
     const login = await import('../frontend/static/js/views/login.js');
+    const setup = await import('../frontend/static/js/views/setup.js');
+    const transfer = await import('../frontend/static/js/views/transfer.js');
     const components = await import('../frontend/static/js/components.js');
     const users = [
       { id: 'admin-fixture', username: 'admin', role: 'admin', active: true, fixed: true, groups: [], sources: [] },
@@ -44,7 +46,7 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
         sources: [{ id: 'pippo-source', path: 'pippo', dest: '', label: '' }] },
     ];
     const harness = window.rc18Validation = {
-      dom, i18n, theme: themeModule, admin, review, login, components, users, requests: [],
+      dom, i18n, theme: themeModule, admin, review, login, setup, transfer, components, users, requests: [],
       rejectLogin: true, failSource: false, failPassword: false, accountTheme: theme,
       databaseInventory: { files: { total: 168, inside_sources: 59, outside_sources: 109 },
         duplicate_groups: { total: 42, inside_sources: 5, outside_sources: 37 } },
@@ -99,6 +101,17 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
       ] });
       if (url.pathname === '/api/picker/validate') return response({ path: body.path, absolute_path: '/data/' + body.path });
       if (url.pathname === '/api/me/theme') return response({ ok: true });
+      if (url.pathname === '/api/setup/check-token') return body.token === 'synthetic-token'
+        ? response({ ok: true }) : response({ error: 'bad_setup_token' }, 403);
+      if (url.pathname === '/api/setup/test-db') return response({ reachable: true, compatible: true, structure: 'absent', type: 'sqlite' });
+      if (url.pathname === '/api/setup/complete') return response({ error: 'weak_password', params: { reasons: ['too_simple'] } }, 400);
+      if (url.pathname === '/api/admin/archives') return response({ exports: [], imports: [{ name: 'synthetic.tcarc', bytes: 10, modified: 0 }] });
+      if (url.pathname === '/api/admin/transfer/preview') return body.mode === 'import'
+        ? response({ error: 'bad_passphrase_or_tampered' }, 400)
+        : response({ source: { rows: 0, tables: [] } });
+      if (url.pathname === '/api/jobs') return response({ total: 3, items: [
+        { id: 77, kind: 'import', status: 'running', progress_done: 1, progress_total: 10 },
+      ] });
       if (url.pathname === '/api/login') {
         if (harness.rejectLogin) return response({ error: 'invalid_credentials' }, 401);
         harness.loginTheme = body.theme;
@@ -131,6 +144,108 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
   const password = () => page.locator('.settings-rc17-user-dialog input[type="password"]');
   const submitUser = () => page.locator('.modal > .actions').getByRole('button', { name: 'Create', exact: true });
 
+  await check('P102 setup token, database and password failures stay under their field', async () => {
+    await page.evaluate(() => {
+      const fixture = window.rc18Validation;
+      fixture.setup.renderSetup(fixture.main, fixture.state);
+    });
+    const token = page.locator('main input[type="password"]');
+    await token.fill('wrong');
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await page.locator('main .field-error').waitFor();
+    assert.equal(await token.inputValue(), '');
+    assert.equal(await token.evaluate((input) => document.activeElement === input), true);
+    assert.equal(await page.locator('.toast.error').count(), 0);
+    await token.fill('synthetic-token');
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    const filename = page.locator('main input[type="text"]');
+    await filename.fill('../bad.sqlite3');
+    assert.equal(await filename.getAttribute('aria-invalid'), null);
+    await filename.blur();
+    assert.equal(await filename.getAttribute('aria-invalid'), 'true');
+    await filename.fill('fresh.sqlite3');
+    await page.getByRole('button', { name: 'Test Connection', exact: true }).click();
+    const next = page.getByRole('button', { name: 'Next', exact: true });
+    await page.locator('main button.primary:not(:disabled)').waitFor();
+    assert.equal(await next.isEnabled(), true);
+    await page.locator('main input[type="text"]').fill('changed.sqlite3');
+    assert.equal(await next.isDisabled(), true);
+    assert.ok(await next.getAttribute('title'));
+    await page.getByRole('button', { name: 'Test Connection', exact: true }).click();
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    const passwords = page.locator('main input[type="password"]');
+    await passwords.nth(0).fill('short');
+    await passwords.nth(1).fill('short');
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    assert.equal(await passwords.nth(0).getAttribute('aria-invalid'), 'true');
+    await passwords.nth(0).fill('Synthetic-Long-Password-9');
+    await passwords.nth(1).fill('Synthetic-Long-Password-9');
+    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    const finish = await page.evaluate(() => window.rc18Validation.i18n.t('setup.finish'));
+    await page.getByRole('button', { name: finish, exact: true }).click();
+    await page.locator('main input[aria-invalid="true"]').waitFor();
+    assert.equal(await page.locator('.toast.error').count(), 0);
+  });
+  await check('P102 export validates both passphrases before preview and invalidates edited previews', async () => {
+    await page.evaluate(async () => {
+      const fixture = window.rc18Validation;
+      fixture.handle = await fixture.transfer.transfer(fixture.main, fixture.state);
+    });
+    const passwords = page.locator('main input[type="password"]');
+    const previewText = await page.evaluate(() => window.rc18Validation.i18n.t('transfer.preview_btn'));
+    const preview = page.getByRole('button', { name: previewText, exact: true });
+    const requestCount = () => page.evaluate(() => window.rc18Validation.requests.filter((r) => r.path === '/api/admin/transfer/preview').length);
+    const before = await requestCount();
+    await passwords.nth(0).fill('short'); await passwords.nth(1).fill('short');
+    await preview.click();
+    assert.equal(await requestCount(), before);
+    assert.equal(await passwords.nth(0).getAttribute('aria-invalid'), 'true');
+    await passwords.nth(0).fill('Synthetic-Archive-Passphrase-9');
+    await passwords.nth(1).fill('different');
+    await preview.click();
+    assert.equal(await requestCount(), before);
+    assert.equal(await passwords.nth(1).getAttribute('aria-invalid'), 'true');
+    await passwords.nth(1).fill('Synthetic-Archive-Passphrase-9');
+    await preview.click();
+    await page.locator('main .preview').waitFor();
+    await passwords.nth(0).fill('Synthetic-Archive-Passphrase-10');
+    assert.equal(await page.locator('main .preview').count(), 0);
+    assert.equal(await page.locator('.toast.error').count(), 0);
+  });
+  await check('P102 import reports empty uploads and wrong archive passwords as field errors', async () => {
+    const importText = await page.evaluate(() => window.rc18Validation.i18n.t('transfer.mode.import'));
+    await page.getByRole('tab', { name: importText, exact: true }).click();
+    const uploadText = await page.evaluate(() => window.rc18Validation.i18n.t('transfer.upload_btn'));
+    await page.getByRole('button', { name: uploadText, exact: true }).click();
+    assert.equal(await page.locator('input[type="file"]').getAttribute('aria-invalid'), 'true');
+    const password = page.locator('main input[type="password"]').first();
+    await password.fill('wrong-archive-password');
+    const previewText = await page.evaluate(() => window.rc18Validation.i18n.t('transfer.preview_btn'));
+    await page.getByRole('button', { name: previewText, exact: true }).click();
+    await page.locator('main input[type="password"][aria-invalid="true"]').waitFor();
+    assert.equal(await password.inputValue(), '');
+    assert.equal(await password.evaluate((input) => document.activeElement === input), true);
+    assert.equal(await page.locator('.toast.error').count(), 0);
+  });
+  await check('P96/P97 transfer shows one globally numbered job and a filtered full-history link', async () => {
+    await page.evaluate(async () => {
+      const fixture = window.rc18Validation;
+      fixture.handle?.destroy();
+      fixture.components.resumePolling();
+      fixture.handle = await fixture.transfer.transfer(fixture.main, fixture.state);
+    });
+    await page.locator('.transfer-jobs tbody tr').waitFor();
+    assert.equal(await page.locator('.transfer-jobs tbody tr').count(), 1);
+    assert.match(await page.locator('.transfer-jobs').innerText(), /Job #77.*Import/s);
+    assert.match(await page.locator('.transfer-jobs').innerText(), /\+2 more in Jobs/);
+    assert.equal(await page.locator('.transfer-jobs a[href="#/jobs?kind=transfer&status=all"]').count(), 2);
+    assert.equal(await page.evaluate(() => window.rc18Validation.requests.some((r) =>
+      r.path === '/api/jobs' && r.query.kind === 'transfer' && r.query.card === '1')), true);
+    await page.evaluate(() => {
+      window.rc18Validation.handle.destroy();
+      window.rc18Validation.components.stopPolling();
+    });
+  });
   await check('B63/B61 CSSOM reconciliation clears styles and preserves runtime collapsibles', async () => {
     assert.deepEqual(await page.evaluate(() => {
       const { dom, main } = window.rc18Validation;
