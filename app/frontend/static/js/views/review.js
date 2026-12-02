@@ -355,7 +355,6 @@ export async function item(main, state, [id]) {
       const date = dateOverride || organizingDate.value || dateChoice.value;
       const res = await post('/api/review/' + id, { action, fields, date: date ? date.replace(' ', 'T') : undefined,
         proposal: dateOverride ? proposalOverride : selectedProposal, scope: scope.value });
-      window.dispatchEvent(new CustomEvent('po:data-changed'));
       toast(t(action === 'skip' ? 'review.postponed' : 'review.saved', { count: res.updated }), 'ok');
       if (next) location.hash = nextLink(res.next_id);
       else {
@@ -390,7 +389,7 @@ export async function item(main, state, [id]) {
       action('common.save', 'review.effect.save', () => decide('save')),
       action('review.leave_next', 'review.effect.leave', () => decide('keep', true)),
       r.status === 'decided' && !r.applied ? action('review.reopen', 'review.effect.reopen', async () => {
-        try { await post(`/api/review/${id}/reopen`); window.dispatchEvent(new CustomEvent('po:data-changed')); navigation.destroy(); media?.stop(); media?.destroy(); state.view = await item(main, state, [id]); }
+        try { await post(`/api/review/${id}/reopen`); navigation.destroy(); media?.stop(); media?.destroy(); state.view = await item(main, state, [id]); }
         catch (e) { toast(e.message, 'error'); }
       }) : null));
   const media = f ? mediaView(Number(id), f) : null;

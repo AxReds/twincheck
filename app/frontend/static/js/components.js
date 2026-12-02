@@ -161,11 +161,12 @@ export function analysisSummary(population) {
   const counters = { ...population, flagged: population.needs_recheck || 0 };
   const unreadable = population.analysis_unreadable !== undefined
     ? ' ' + t('meta.unreadable_scope', { analysis: population.analysis_unreadable, current: population.unreadable }) : '';
+  const description = t('meta.latest_population', counters) + ' ' + t('meta.current_population', population) + ' ' +
+    t('meta.compact_summary.flagged', { count: counters.flagged }) + ' ' + t('meta.flagged_help') + unreadable;
   return h('div', { class: 'analysis-population' },
     h('p', { class: 'summary' }, t('progress.metadata_summary', { ...counters,
       current: counters.current ?? counters.analysed ?? 0, review_files: counters.review_files ?? counters.pending ?? 0 }), ' ',
-      h('span', { tabindex: '0', role: 'note', title: t('meta.latest_population', counters) + ' ' + t('meta.current_population', population) + ' ' + t('meta.flagged_help') + unreadable,
-        'aria-label': t('meta.latest_population', counters) + ' ' + t('meta.current_population', population) + ' ' + t('meta.flagged_help') + unreadable }, 'ⓘ')),
+      h('span', { tabindex: '0', role: 'note', title: description, 'aria-label': description }, 'ⓘ')),
     population.unreadable > 0 ? h('p', { class: 'hint unreadable-help' }, t('progress.unreadable_help')) : null);
 }
 

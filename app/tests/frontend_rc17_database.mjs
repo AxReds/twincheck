@@ -200,15 +200,20 @@ export async function runRc17DatabaseRegressions() {
       const input = dialog.querySelector('input');
       const confirm = byText(dialog, 'button', t('picker.create_file'));
       assert(input && confirm.disabled && dialog.textContent.includes('.sqlite3'), 'Create context missing');
-      const enter = (value) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); };
+      const enter = (value) => {
+        input.value = value; input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('blur'));
+      };
       enter('first');
-      assert(confirm.disabled && dialog.querySelector('[role="alert"]').textContent === t('picker.name_exists'), 'Existing name not caught inline');
+      assert(confirm.disabled && input.getAttribute('aria-invalid') === 'true' &&
+        dialog.querySelector('.field-error').textContent.includes(t('picker.name_exists')) &&
+        dialog.querySelector('.field-error-icon'), 'Existing name not caught inline');
       for (const value of ['../escape', 'bad.txt', '.hidden', 'bad\\name']) {
         enter(value); assert(confirm.disabled && dialog.querySelector('[role="alert"]').textContent, 'Invalid name accepted: ' + value);
       }
       enter('fresh');
       rejectValidation = true; confirm.click();
-      await wait(() => dialog.querySelector('[role="alert"]').textContent === t('picker.name_exists'));
+      await wait(() => dialog.querySelector('.field-error')?.textContent.includes(t('picker.name_exists')));
       assert(dialog.isConnected && confirm.disabled && !document.querySelector('.toast.error')?.textContent.includes(t('picker.name_exists')), 'Server collision went behind dialog or stayed selectable');
       rejectValidation = false; enter('fresh-again'); confirm.click();
       assert((await selection).absolute_path === '/state/fresh-again.sqlite3', 'Default suffix was not appended');
@@ -265,6 +270,9 @@ export async function runRc17DatabaseRegressions() {
       options.querySelector('input').click(); assert(warning.hidden, 'History warning did not clear');
     });
     await check('P51 P52 reset category preview separates deleted and kept and locks orphan wizard', async () => {
+      const scope = main.querySelector('.reset-wizard select');
+      assert(scope.value === '', 'Reset must require an explicit user choice');
+      scope.value = '__all__'; scope.dispatchEvent(new Event('change'));
       await click(main, t('reset.preview'));
       const wizard = main.querySelector('.reset-wizard');
       assertInventory(wizard);
@@ -294,10 +302,10 @@ export async function runRc17DatabaseRegressions() {
       }
       await click(main.querySelector('.reset-wizard'), t('common.back'));
     });
-    await check('P52 P53 orphan dialog locks reset and includes zero duplicate groups with safety note', async () => {
+    await check('P52 P53 inline orphan wizard locks reset and includes zero duplicate groups with safety note', async () => {
       await click(main.querySelector('.orphan-maintenance'), t('orphan.remove'));
-      await wait(() => document.querySelector('.modal-overlay'));
-      const overlay = document.querySelector('.modal-overlay');
+      await wait(() => main.querySelector('.orphan-maintenance input[type="password"]'));
+      const overlay = main.querySelector('.orphan-maintenance');
       assertInventory(overlay);
       const row = [...overlay.querySelectorAll('tbody tr')].find((row) => row.firstChild.textContent === t('reset.count.dup_groups'));
       assert(row && row.lastChild.textContent === '0', 'Zero duplicate group category missing');
@@ -315,7 +323,8 @@ export async function runRc17DatabaseRegressions() {
           assert(dialog.querySelector('.primary').disabled, 'Unselected picker can confirm');
           if (purpose === 'database_new') {
             const input = dialog.querySelector('input'); input.value = 'first'; input.dispatchEvent(new Event('input'));
-            assert(dialog.querySelector('[role="alert"]').textContent === t('picker.name_exists'), 'Untranslated collision help');
+            input.dispatchEvent(new Event('blur'));
+            assert(dialog.querySelector('.field-error')?.textContent.includes(t('picker.name_exists')), 'Untranslated collision help');
           }
           await cancelPicker(dialog, selection);
         });

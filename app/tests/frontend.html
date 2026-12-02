@@ -103,7 +103,7 @@ window.fetch = async (url, opts = {}) => {
     });
   }
   if (path === '/api/login') {
-    if (rejectLogin) return new Response(JSON.stringify({ error: 'invalid_credentials' }), { status: 401 });
+    if (rejectLogin) return new Response(JSON.stringify({ error: 'bad_credentials' }), { status: 401 });
     authenticated = true;
     if (interactive) {
       const username = JSON.parse(opts.body).username;
@@ -112,6 +112,11 @@ window.fetch = async (url, opts = {}) => {
         localStorage.setItem('fixture_user', username);
       }
       localStorage.removeItem('fixture_signed_out');
+    }
+    const body = JSON.parse(opts.body);
+    if (body.theme) {
+      user.theme = body.theme;
+      if (interactive) localStorage.setItem('fixture_theme', user.theme);
     }
     return new Response('{}');
   }
@@ -134,6 +139,13 @@ window.fetch = async (url, opts = {}) => {
     version: '1.0.1-rc.12', build_date: '2026-11-28' };
   else if (path === '/api/sysinfo') data = metrics;
   else if (path === '/api/analysis/status') data = analysisStatus;
+  else if (path === '/api/counters') data = {
+    scope: requestedScope || (user.role === 'user' ? 'user' : 'all'),
+    analysed: analysisStatus.exists, analyzing: Boolean(analysisStatus.active_job),
+    duplicates: duplicateGroups.length, metadata: populationFixture().pending,
+    organize: Boolean(savedPreviewFixture), jobs: metrics.jobs_running,
+  };
+  else if (path === '/api/progress') data = { cursor: 'synthetic-progress', jobs: [] };
   else if (path === '/api/dashboard') data = {
     scope: user.role === 'user' ? 'user' : requestedScope === 'user' ? 'user' : 'all', analysis_status: analysisStatus,
     files: { total: 54, photos: 50, videos: 4 }, duplicates: { groups: duplicateGroups.length, recoverable: 12 },
@@ -150,6 +162,14 @@ window.fetch = async (url, opts = {}) => {
     user.theme = JSON.parse(opts.body).theme;
     if (interactive) localStorage.setItem('fixture_theme', user.theme);
     data = { ok: true, theme: user.theme };
+  }
+  else if (path === '/api/me/preferences') {
+    user.preferences ||= {};
+    if (opts.method === 'POST') {
+      const {key, value} = JSON.parse(opts.body);
+      user.preferences[key] = value;
+      data = {ok: true, key, value};
+    } else data = {preferences: user.preferences};
   }
   else if (path === '/api/me/security-banner/dismiss') data = { ok: true };
   else if (path === '/api/report') data = { files: [], review: [], duplicates: {}, manifest: [],
@@ -538,6 +558,10 @@ await test('B6: choosing an organizing date discards stale date edits only', asy
   const choice = document.querySelector('main select');
   choice.value = '2020-01-02T03:04:05';
   choice.dispatchEvent(new Event('change'));
+  await sleep();
+  assert(document.querySelector('.modal'), 'clearing unsaved date edits did not ask for confirmation');
+  [...document.querySelectorAll('.modal button')].find((el) => el.textContent === t('common.continue')).click();
+  await sleep();
   document.querySelector('input[aria-label="' + t('field.title') + '"]').dispatchEvent(new Event('input'));
   [...document.querySelectorAll('main button')].find((el) => el.textContent === t('review.save_next')).click();
   await sleep();
@@ -576,7 +600,7 @@ await test('B7: completed library job shows real counts and filtered unreadable 
 });
 await test('B8: admin can discover Administration and edit own source assignments', async () => {
   browsePath = 'admin-library';
-  for (const hash of ['#/analyze', '#/organize']) {
+  for (const hash of ['#/analyze?scope=user', '#/organize?scope=user']) {
     await go(hash);
     const link = document.querySelector('main a[href="#/admin/users?edit=' + app.state.user.id + '"]');
     assert(link, hash + ' has no actionable source-assignment link');
@@ -608,7 +632,7 @@ await test('B8: admin can discover Administration and edit own source assignment
   await setLanguage('it');
   await sleep();
   assert(!document.querySelector('a[href^="#/admin"]'), 'base user sees an Administration link');
-  for (const hash of ['#/analyze', '#/organize']) {
+  for (const hash of ['#/analyze?scope=user', '#/organize?scope=user']) {
     await go(hash);
     assert([...document.querySelectorAll('main .notice')].some((el) => el.textContent === t('scan.no_sources')),
       'base user empty state is not clear');
@@ -680,8 +704,8 @@ await test('B9: duplicate groups explain shared dates, unknown dates and keeper 
 });
 await test('U10/U11/U38: metadata has one readable summary, explained populations and immediate review', async () => {
   await go('#/metadata');
-  assert(document.querySelector('main .summary').textContent.includes(t('meta.compact_summary', {
-    analysed: 54, unreadable: 0, reliable: 4, review_files: 50, flagged: 0, pending: 50, decided: 0 })),
+  assert(document.querySelector('main .summary').textContent.includes(t('progress.metadata_summary', {
+    current: 54, review_files: 50, decided: 0 })),
     'metadata result is not human-readable');
   assert(document.querySelector('.analysis-population [role="note"]').title.includes('54'), 'population detail is not explained in the tooltip');
   assert(document.querySelector('.start-review').getAttribute('href').startsWith('#/metadata/review/1?return=') &&
@@ -709,14 +733,15 @@ await test('B20/B21/B25: one results notice, no stale job cards or contradictory
     }
   } finally { analysisStatus = saved; await go('#/home'); }
 });
-await test('U13: Analyze redirect, accessible titles and guide-first layout', async () => {
+await test('U13/P84: Analyze redirect, accessible titles and description-first layout without a step bar', async () => {
   await go('#/scan');
   assert(location.hash === '#/analyze', 'legacy Scan route does not redirect');
   for (const section of ['analyze', 'duplicates', 'metadata', 'organize', 'report', 'jobs']) {
     await go('#/' + section);
     assert(document.querySelector('main h1.sr-only'), 'accessible hidden heading is missing');
     const children = [...document.querySelector('main').children];
-    assert(children[1].classList.contains('step-guide') && children[2].classList.contains('intro'), 'guide and description are not first');
+    assert(!document.querySelector('.step-guide') && children[1].classList.contains('intro'),
+      'obsolete step bar remains or the page description is not first');
   }
   await go('#/analyze');
   assert(![...document.querySelectorAll('main .notice a')].some((el) => el.textContent === t('analysis.update')),
@@ -733,8 +758,8 @@ await test('U14/B24: Review is inside Metadata, with one entry and complete stat
   assert(options.join(',') === 'all,pending,decided', 'review status filter must show All / To review / Decided');
   assert(document.querySelector('.automatic-fills a').getAttribute('aria-disabled') === 'true' &&
     !document.querySelector('.automatic-fills a').hasAttribute('href'), 'zero-fill automatic preview remains actionable');
-  assert(document.querySelector('.analysis-population .summary').textContent.includes(t('meta.compact_summary', {
-    analysed: 54, unreadable: 0, reliable: 4, review_files: 50, flagged: 0, pending: 50, decided: 0 })),
+  assert(document.querySelector('.analysis-population .summary').textContent.includes(t('progress.metadata_summary', {
+    current: 54, review_files: 50, decided: 0 })),
     'live review summary is inconsistent');
   await go('#/review/1');
   assert(location.hash === '#/metadata/review/1', 'review item legacy route does not redirect');
@@ -751,7 +776,8 @@ await test('U15: sub-pages have contextual back links and explain empty plans', 
     assert(!document.querySelector('main table'), 'unexplained empty table shown');
   }
   await go('#/metadata/review/1');
-  assert(document.querySelector('main .detail-header button').textContent === '← ' + t('nav.metadata'), 'review list button missing');
+  assert(document.querySelector('main .detail-header button').textContent === '← ' + t('review.list') &&
+    document.querySelector('main .detail-header button').classList.contains('secondary'), 'review List button missing');
   document.querySelector('main .detail-header button').click(); await sleep(); await sleep();
   assert(location.hash === '#/metadata/review', 'review list button does not return to Metadata');
   await go('#/home');
@@ -769,7 +795,9 @@ await test('U16: 24-hour inputs, Use copies proposal, sticky controls precede fi
     [...document.querySelectorAll('input.date-input')].every((el) => el.value === ''),
     'top Use Proposal does not choose an organizing date without writing fields');
   document.querySelector('.proposal button').click();
-  assert(document.querySelector('input.date-input').value === '2020-01-02 03:04:05', 'Use does not copy 24-hour proposal');
+  assert(document.querySelector('.organizing-date').value === '2020-01-02 03:04:05' &&
+    [...document.querySelectorAll('input.date-input')].every((el) => el.value === ''),
+    'row Use Proposal differs from the top action or writes a metadata field');
   const proposal = document.querySelector('.proposal').textContent;
   assert(proposal.includes('Europe/Rome') && !proposal.includes('(UTC)'), 'converted proposal source is mislabeled UTC');
   assert(getComputedStyle(innerWidth <= 1000 ? document.querySelector('.review-actions') : controls).position ===
@@ -782,7 +810,8 @@ await test('U16: 24-hour inputs, Use copies proposal, sticky controls precede fi
     Math.abs(rect.top - 5 * parseFloat(getComputedStyle(document.documentElement).fontSize)) < 2,
     'actions leave their required viewport edge while scrolling');
   window.scrollTo(0, 0);
-  assert([...document.querySelectorAll('.review-side input')].every((el) => el.value === '' || el.classList.contains('date-input')),
+  assert([...document.querySelectorAll('.review-side input')].every((el) =>
+    el.value === '' || el.classList.contains('date-input') || el.classList.contains('organizing-date')),
     'placeholder example was inserted as editable data');
   const title = document.querySelector('input[aria-label="' + t('field.title') + '"]');
   title.value = 'Manual title after Use';
@@ -1037,10 +1066,13 @@ await test('U28/U32/U42: consistent History & Undo and singular/plural count wor
 await test('U29: rows per page paginate all four tables and persist per table and user', async () => {
   paginationCount = 53;
   const originalId = app.state.user.id;
+  const originalPreferences = app.state.user.preferences || {};
   try {
     for (const [route, name, selector] of [['#/metadata/review', 'review', '.review-queue tbody tr'],
       ['#/logs', 'logs', 'main tbody tr'], ['#/duplicates', 'duplicates', '.dup-group'], ['#/jobs', 'jobs', '.job-card']]) {
       localStorage.removeItem(`tc-rows:${originalId}:${name}`);
+      delete app.state.user.preferences?.['rows:' + name];
+      delete user.preferences?.['rows:' + name];
       await go(route);
       let select = document.querySelector(`.rows-per-page[data-table="${name}"]`);
       assert(select.value === '50' && document.querySelectorAll(selector).length === 50, name + ': default rows are not 50');
@@ -1053,19 +1085,27 @@ await test('U29: rows per page paginate all four tables and persist per table an
       select = document.querySelector(`.rows-per-page[data-table="${name}"]`);
       assert(select.value === '10', name + ': choice did not survive navigation');
       app.state.user.id = 'other-synthetic-user';
+      app.state.user.preferences = {};
       await go('#/home'); await go(route);
       assert(document.querySelector(`.rows-per-page[data-table="${name}"]`).value === '50', name + ': preference leaked to another user');
       app.state.user.id = originalId;
+      app.state.user.preferences = originalPreferences;
       localStorage.removeItem(`tc-rows:${originalId}:${name}`);
+      delete app.state.user.preferences?.['rows:' + name];
+      delete user.preferences?.['rows:' + name];
       await go('#/home');
     }
-  } finally { paginationCount = null; app.state.user.id = originalId; await go('#/home'); }
+  } finally { paginationCount = null; app.state.user.id = originalId; app.state.user.preferences = originalPreferences; await go('#/home'); }
 });
 await test('U29: All confirms above 1000 before requesting rows, including a remembered choice', async () => {
   paginationCount = 1001;
   const key = `tc-rows:${app.state.user.id}:logs`;
   try {
     localStorage.removeItem(key);
+    for (const account of [app.state.user, user]) {
+      delete account.preferences?.['rows:logs'];
+      delete account.preferences?.['filters:logs'];
+    }
     await go('#/logs');
     const before = requests.length;
     let select = document.querySelector('.rows-per-page');
@@ -1083,7 +1123,14 @@ await test('U29: All confirms above 1000 before requesting rows, including a rem
     assert(document.querySelector('[role="dialog"]'), 'remembered All bypasses confirmation');
     [...document.querySelectorAll('.modal button')].find((el) => el.textContent === t('common.cancel')).click(); await sleep();
     assert(document.querySelectorAll('main tbody tr').length === 50, 'cancelled restore does not return to a bounded page');
-  } finally { paginationCount = null; localStorage.removeItem(key); document.querySelector('.modal-overlay')?.remove(); await go('#/home'); }
+  } finally {
+    paginationCount = null; localStorage.removeItem(key);
+    for (const account of [app.state.user, user]) {
+      delete account.preferences?.['rows:logs']; delete account.preferences?.['filters:logs'];
+    }
+    [...document.querySelectorAll('.modal button')].find((el) => el.textContent === t('common.cancel'))?.click();
+    await go('#/home');
+  }
 });
 await test('U31b: export controls form a separate natural-width, left-aligned row at every width', async () => {
   await go('#/logs');
@@ -1110,6 +1157,9 @@ await test('U29: job polling cannot bypass or duplicate the All confirmation', a
   paginationCount = 1001;
   const key = `tc-rows:${app.state.user.id}:jobs`;
   localStorage.removeItem(key);
+  for (const account of [app.state.user, user]) {
+    delete account.preferences?.['rows:jobs']; delete account.preferences?.['filters:jobs'];
+  }
   try {
     await go('#/jobs');
     const before = requests.length;
@@ -1119,7 +1169,14 @@ await test('U29: job polling cannot bypass or duplicate the All confirmation', a
     assert(document.querySelectorAll('[role="dialog"]').length === 1, 'polling duplicates the confirmation');
     assert(!requests.slice(before).some((r) => r.url.includes('limit=all')), 'polling requested All before confirmation');
     [...document.querySelectorAll('.modal button')].find((el) => el.textContent === t('common.cancel')).click(); await sleep();
-  } finally { paginationCount = null; localStorage.removeItem(key); document.querySelector('.modal-overlay')?.remove(); await go('#/home'); }
+  } finally {
+    paginationCount = null; localStorage.removeItem(key);
+    for (const account of [app.state.user, user]) {
+      delete account.preferences?.['rows:jobs']; delete account.preferences?.['filters:jobs'];
+    }
+    [...document.querySelectorAll('.modal button')].find((el) => el.textContent === t('common.cancel'))?.click();
+    await go('#/home');
+  }
 });
 await test('U33/#64: live export counts, role notes and shared analysis population are visible', async () => {
   paginationCount = 53;
@@ -1136,13 +1193,13 @@ await test('U33/#64: live export counts, role notes and shared analysis populati
     app.state.user.role = old;
     await go('#/metadata');
     const text = document.querySelector('.analysis-population').textContent;
-    assert(text.includes(t('meta.compact_summary', populationFixture())) &&
+    assert(text.includes(t('progress.metadata_summary', populationFixture())) &&
       document.querySelector('.analysis-population [role="note"]').title.includes(t('meta.current_population', populationFixture())), 'analysis populations are not explained');
     await go('#/metadata/review');
     assert(document.querySelector('.analysis-population').textContent === text, 'metadata/review summaries disagree');
   } finally { paginationCount = null; app.state.user.role = old; await go('#/home'); }
 });
-await test('U26: Analyze limits history to three jobs, with Change folder and clean notice', async () => {
+await test('U26/P97: Analyze shows one job and links the full history, with Change Folder and clean notice', async () => {
   const oldPath = app.state.scanPath;
   const oldSources = sourceData;
   sourceData = { sources: [{ id: 'synthetic-source', label: 'Assigned', path_rel: 'synthetic', same_as_source: true }],
@@ -1151,7 +1208,10 @@ await test('U26: Analyze limits history to three jobs, with Change folder and cl
   jobFixture = Array.from({ length: 5 }, (_, n) => ({ id: n + 1, kind: 'analyze_library', status: 'completed' }));
   try {
     await go('#/analyze');
-    assert(document.querySelectorAll('main .job-card').length === 3, 'Analyze shows more than three jobs');
+    assert(document.querySelectorAll('main .job-card').length === 1, 'Analyze must show exactly one job');
+    assert([...document.querySelectorAll('main a[href^="#/jobs"]')].some((link) =>
+      new URLSearchParams(link.hash.split('?')[1]).get('kind') === 'analyze_library'),
+      'Analyze does not link to its filtered full Jobs history');
     assert([...document.querySelectorAll('main button')].filter((el) => el.textContent === t('scan.change_folder')).length === 1 &&
       !document.querySelector('main .browser'), 'Analyze must expose one contextual folder picker');
     assert(!/\.\s*·/.test(document.querySelector('main .notice').textContent), 'orphan notice separator remains');
@@ -1226,8 +1286,8 @@ await test('U12: pipeline button and five-phase progress are available', async (
   assert(analyzeRequests() === beforeAnalyze + 1, 'double click submitted the same analysis twice');
   assert(!document.querySelectorAll('main button').length || ![...document.querySelectorAll('main button')]
     .some((b) => [t('scan.start'), t('scan.start_adhoc')].includes(b.textContent)), 'Scan page exposes a separate Scan action');
-  assert(document.querySelectorAll('.step-guide li').length === 4 && document.querySelector('.step-guide .current'),
-    'four-step guide is missing');
+  assert(!document.querySelector('.step-guide') && document.querySelectorAll('.mainnav a').length === 7,
+    'obsolete step guide remains or the workflow navigation is incomplete');
   await go('#/duplicates');
   assert(![...document.querySelectorAll('main button')].some((b) => b.textContent === t('dup.analyze')),
     'Duplicates exposes a separate analysis button');
@@ -1303,9 +1363,13 @@ await test('B26: expired sessions stop polling and keep login typing/focus until
   await sleep();
   document.dispatchEvent(new Event('visibilitychange'));
   await sleep();
-  assert(document.querySelector('.auth-card form') === form && password.value === typed && document.activeElement === password, 'failed login lost typing or focus');
+  assert(document.querySelector('.auth-card form') === form && password.value === '' &&
+    username.value === 'typing-user' && document.activeElement === password && password.getAttribute('aria-invalid') === 'true',
+    'failed login must preserve the form/username and clear and focus the invalid password');
   assert(pollCount() === stopped, 'polling resumed before a successful login');
   rejectLogin = false;
+  password.value = typed;
+  password.dispatchEvent(new Event('input'));
   form.requestSubmit();
   for (let i = 0; i < 100 && !document.querySelector('.topbar'); i++) await sleep();
   await sleep();
@@ -1403,8 +1467,10 @@ await test('B10/U7: theme persists through real reload and logout/login', async 
       form.querySelector('input[type="password"]').value = 'synthetic-only';
       form.requestSubmit();
       for (let i = 0; i < 100 && !doc.querySelector('.topbar'); i++) await sleep();
-      assert(doc.querySelector('.topbar') && doc.documentElement.dataset.theme === expected &&
-        doc.querySelector('.theme-select').value === mode, 'authenticated per-user theme did not override login-page preference');
+      const chosen = expected === 'dark' ? 'light' : 'dark';
+      assert(doc.querySelector('.topbar') && doc.documentElement.dataset.theme === chosen &&
+        doc.querySelector('.theme-select').value === chosen,
+        'the last explicit login-page theme choice did not survive sign-in');
     }
   });
 });
@@ -1465,8 +1531,9 @@ await test('B13: required password change is stable, private and resumes without
     inputs[0].value = 'wrong';
     form.requestSubmit();
     await sleep();
-    assert(doc.querySelector('.password-required form') === form && inputs[0].value === 'wrong',
-      'wrong current password replaced the form or cleared its values');
+    assert(doc.querySelector('.password-required form') === form && inputs[0].value === '' &&
+      inputs[0].getAttribute('aria-invalid') === 'true' && inputs[1].value === 'New-Strong-Password-9',
+      'wrong current password must clear only its own field and retain the form and new password');
     inputs[0].value = 'temporary';
     inputs[1].value = inputs[2].value = 'weak';
     form.requestSubmit();
@@ -1498,7 +1565,9 @@ await test('U9: offline menu icons retain visible labels, accessible names and c
       assert(svg.getAttribute('aria-hidden') === 'true' && svg.getAttribute('focusable') === 'false', 'decorative icon is announced or focusable');
       assert(!svg.querySelector('image, use, foreignObject'), 'icon has an external resource dependency');
       assert(label?.textContent.trim() && visible(label) && label.getBoundingClientRect().width > 0, 'visible text label missing');
-      if (link.closest('nav')) assert(link.getAttribute('aria-label') === label.textContent && link.title === label.textContent, 'navigation accessible name/tooltip changed');
+      if (link.closest('nav')) assert(link.getAttribute('aria-label') ===
+        (link.querySelector('.nav-counter')?.title || label.textContent) && link.title === label.textContent,
+        'navigation accessible name must describe its current counter and retain its tooltip');
       assert(getComputedStyle(svg).stroke === getComputedStyle(link).color && contrast(link) >= 4.5, 'icon/text contrast below 4.5:1');
       const rect = link.getBoundingClientRect();
       assert(rect.left >= 0 && rect.right <= innerWidth, 'menu icon or label overflows viewport');
@@ -1694,7 +1763,7 @@ await test('U45: Jobs Metadata and Diagnostics filters survive route reconstruct
   assert(location.hash.includes('status=completed'), 'Jobs filter not in URL');
   await app.route(); await sleep();
   assert(document.querySelector('main select').value === 'completed', 'Jobs URL filter not restored');
-  await go('#/jobs');
+  document.querySelector('.mainnav a[href="#/jobs"]').click(); await sleep(); await sleep();
   assert(document.querySelector('main select').value === 'open', 'Jobs navigation did not reset filters');
   await go('#/metadata?status=decided&kind=no_date');
   assert(document.querySelector('.review-queue select').value === 'decided', 'Metadata URL status not restored');
@@ -2089,7 +2158,7 @@ await test('P9/P10: no-source notice is singular and an empty duplicate preview 
     await go('#/plans/1');
     const main = document.querySelector('main');
     assert(main.innerText.includes(t('dashboard.no_duplicates')) &&
-      main.querySelector('.detail-header button').textContent === '← ' + t('nav.duplicates'),
+      main.querySelector('.detail-header button').textContent === '← ' + t('review.list'),
       'old empty duplicate preview lacks its message/list button');
     assert(!visible(main.querySelector('.filters')) && !main.innerText.includes(t('plan.execution')), 'empty preview exposes filters or Execution');
     await go('#/duplicates');
@@ -2106,14 +2175,20 @@ await test('P8/U51: database sub-tabs, reset options OFF, exact preview and type
   assert([...document.querySelectorAll('.database-maintenance input[type="checkbox"]')].every((input) => !input.checked),
     'reset options are not OFF');
   const warning = document.querySelector('.database-maintenance .notice.error');
-  assert(warning.hidden && warning.textContent === t('reset.history_warning'), 'unchecked history shows an undo warning');
+  assert(warning.hidden && warning.textContent === t('reset.history_warning', { count: 0 }), 'unchecked history shows an undo warning');
   document.querySelector('.database-maintenance input[type="checkbox"]').click();
   assert(!warning.hidden, 'checked history lacks its undo warning');
   document.querySelector('.database-maintenance input[type="checkbox"]').click();
   assert(warning.hidden, 'unchecking history retains its undo warning');
-  document.querySelector('.reset-wizard button').click(); await sleep(); await sleep();
+  const resetScope = document.querySelector('.reset-wizard select');
+  assert(resetScope.value === '', 'reset must start without a selected scope');
+  resetScope.value = '__all__'; resetScope.dispatchEvent(new Event('change'));
+  [...document.querySelectorAll('.reset-wizard button')].find((button) => button.textContent === t('reset.preview')).click();
+  await sleep(); await sleep();
   assert(document.querySelector('.reset-wizard tbody').textContent.includes('54') &&
-    document.querySelector('.reset-wizard a').getAttribute('href') === '#/admin/transfer', 'exact preview or export-first link missing');
+    [...document.querySelectorAll('.reset-wizard button')].some((button) => button.textContent === t('reset.export_first')) &&
+    document.querySelector('.reset-wizard').textContent.includes(t('reset.export_all_users')),
+    'exact preview or all-user export-first action missing');
   [...document.querySelectorAll('.reset-wizard button')].find((button) => button.textContent === t('common.continue')).click();
   const run = document.querySelector('.reset-wizard .danger');
   assert(run.disabled, 'reset confirmation starts enabled');
@@ -2294,8 +2369,9 @@ await test('rc.16 B42: Metadata remembers scope and Flagged means only needs re-
   assert(document.querySelector('.library-scope').value === 'all', 'Metadata lacks an operable Scope selector');
   assert(requests.some((request) => request.url.startsWith('/api/metadata/results?scope=all')) &&
     requests.some((request) => request.url.startsWith('/api/review?') && request.url.includes('scope=all')), 'Metadata counters/list scopes diverge');
-  assert(document.querySelector('.analysis-population .summary').textContent.includes(t('meta.compact_summary.flagged', { count: 0 })),
-    'Flagged displays total review items instead of the needs-recheck subset');
+  assert(document.querySelector('.analysis-population [role="note"]').title.includes(t('meta.flagged_help')) &&
+    document.querySelector('.analysis-population [role="note"]').title.includes(t('meta.compact_summary.flagged', { count: 0 })),
+    'Flagged is not explained as the needs-recheck subset');
   await go('#/home'); await go('#/metadata');
   assert(document.querySelector('.library-scope').value === 'all', 'menu forgot the last Metadata scope');
   await go('#/metadata?scope=user'); await go('#/home');
