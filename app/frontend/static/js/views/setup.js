@@ -107,8 +107,8 @@ export function renderSetup(root, state) {
     return h('div', { class: 'form' },
       kv([['db.type', t('db.type.' + s.db.type)], ['db.target', s.db.type === 'sqlite' ? '/state/' + s.db.filename : `${s.db.user}@${s.db.host}:${s.db.port}/${s.db.database}`],
         ['db.structure', s.test ? t('db.structure.' + s.test.structure) : null], ['setup.admin_username', 'admin'], ['common.language', state.locales.find((l) => l.code === document.documentElement.lang)?.name]]),
-      needsMig ? h('label', { class: 'check notice warn' }, mig, ' ', t('db.confirm_migration')) : null,
-      h('p', { class: 'notice' }, t('setup.final_warning')),
+      needsMig ? h('label', { class: 'check context-message warn' }, mig, ' ', t('db.confirm_migration')) : null,
+      h('p', { class: 'context-message' }, t('setup.final_warning')),
       h('div', { class: 'actions' }, button('common.back', () => { s.step = 2; render(); }),
         button('setup.finish', async () => {
           try {
@@ -128,13 +128,13 @@ export function renderSetup(root, state) {
 }
 
 export function testResult(r) {
-  if (!r.reachable) return h('p', { class: 'notice error' }, t('reset.test_failed'), ' ', t('error.' + (r.error || 'unreachable')));
+  if (!r.reachable) return h('p', { class: 'context-message error' }, t('reset.test_failed'), ' ', t('error.' + (r.error || 'unreachable')));
   const rows = [];
   if (r.structure === 'present') {
     rows.push(['db.db_id', r.db_id], ['db.schema_version', String(r.schema_version)], ['db.files', String(r.files)],
       ['db.open_jobs', String(r.open_jobs)], ['reset.last_schema_change', instant(r.last_update)]);
   }
-  return h('div', { class: 'notice ' + (r.compatible === false ? 'error' : 'ok') },
+  return h('div', { class: 'context-message ' + (r.compatible === false ? 'error' : 'ok') },
     h('p', {}, t(r.compatible === false ? 'reset.test_failed' : 'reset.test_passed'), ' ',
       t(r.structure === 'present' ? 'reset.test_existing' : r.type === 'sqlite' ?
         r.database_missing ? 'reset.test_sqlite' : 'reset.test_empty_sqlite' : 'reset.test_mariadb',

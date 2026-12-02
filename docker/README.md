@@ -138,7 +138,8 @@ destinations, excluding unrelated orphan rows.
 The last explicit login theme choice is saved to the profile at sign-in; logout
 keeps that theme. Preferences are stored in the encrypted vault. Field errors are
 shown below controls after blur/submit, not while typing or in toasts; general
-notifications use accessible bottom-right cards (maximum three, success six seconds,
+notifications use accessible bottom-right cards (maximum three, success/info seven seconds
+with a hover/focus-paused countdown,
 warnings/errors until closed). Password failures clear their field and are audited
 with readable names and the trusted client IP, including `ANALYSIS_RESET_DENIED`
 and the corresponding `*_DENIED` events for other password-confirmed operations.
@@ -146,6 +147,10 @@ Maintenance refreshes its index partitions after jobs finish, retains wizard cho
 on Back, offers Cancel throughout and exports all users without leaving the wizard.
 Back up state/database before a reset; no library file is touched. See the
 [reset procedure](../app/README.md#reset-analysis-data-admin-only).
+
+Page-state messages use a reserved header-note row, never a banner that pushes down
+cards. Last sign-in uses a toast and remains in the user menu. Field and dialog
+feedback stays next to its control/buttons. These rules do not change the offline CSP.
 
 ### Hotfix rc.15
 

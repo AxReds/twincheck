@@ -72,7 +72,7 @@ def dashboard_scope_gate(page, base):
             page.expect_response(lambda response: "/api/counters?scope=user" in response.url, timeout=5000):
         scope.select_option("user")
     page.wait_for_function("() => !document.querySelector('.mainnav .nav-counter')")
-    page.wait_for_function("""() => !!document.querySelector('main .notice') &&
+    page.wait_for_function("""() => !!document.querySelector('main .inline-note') &&
       !document.querySelector('main .dashboard-scope')""")
     assert scope.input_value() == "user"
     assert "scope=user" in page.url

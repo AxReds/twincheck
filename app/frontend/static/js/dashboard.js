@@ -1,15 +1,17 @@
 import { h, mount, table, instant, dataView, svg, field, toast } from './dom.js';
 import { t, fmt } from './i18n.js';
 import { get } from './api.js';
-import { poll, kv, libraryScope, jobLabel } from './components.js';
+import { poll, kv, libraryScope, jobLabel, inlineNote, pageHeader } from './components.js';
 import { icon } from './icons.js';
 import { renderSystem } from './system.js';
 
 export function analysisNotice(status) {
-  return h('div', { class: 'notice analysis-needed', role: 'status' },
-    h('strong', {}, h('span', { class: 'warning-icon', 'aria-hidden': 'true' }, '⚠'), ' ', t('dashboard.analysis_needed')),
-    h('p', {}, t('analysis.reason.' + (status.reason || 'never_analyzed'))),
-    h('a', { class: 'btn', href: '#/analyze' }, t('scan.analyze_library')));
+  const note = inlineNote(
+    h('span', {}, h('span', { class: 'warning-icon', 'aria-hidden': 'true' }, '⚠'), ' ', t('dashboard.analysis_needed'),
+      ' · ', t('analysis.reason.' + (status.reason || 'never_analyzed'))),
+    h('a', { class: 'btn secondary small', href: '#/analyze' }, t('scan.analyze_library')));
+  note.classList.add('analysis-needed');
+  return note;
 }
 
 export function emptyState(key = 'dashboard.empty') {
@@ -105,7 +107,8 @@ export async function renderDashboard(main, state, noSources) {
   let requestId = 0;
   const disclosures = new Map();
   const disclosureSelectors = ['.year-chart-data', '.library-details', '.how-it-works'];
-  mount(main, scopeSelect ? h('div', { class: 'filters scope-controls' }, field('library.scope', scopeSelect)) : null, content);
+  const notes = h('div', { class: 'page-notes' });
+  mount(main, pageHeader({ scope: scopeSelect ? field('library.scope', scopeSelect) : null, notes }), content);
   const draw = (data) => {
     if (!content.isConnected) return;
     for (const selector of disclosureSelectors) {
@@ -116,6 +119,7 @@ export async function renderDashboard(main, state, noSources) {
     const chartWidth = Math.floor((content.clientWidth - (columns - 1) * 16) / columns - 25);
     update([data, content.clientWidth], () => {
       const status = data.analysis_status;
+      mount(notes, status.no_sources ? noSources(state, 'home') : !status.exists ? analysisNotice(status) : null);
       const ready = status.exists;
       const guideOpen = previousReady === ready ? content.querySelector('.how-it-works')?.open : !ready;
       previousReady = ready;
@@ -161,7 +165,6 @@ export async function renderDashboard(main, state, noSources) {
         ['dashboard.users_active', fmt.number(data.users.active)], ['dashboard.users_disabled', fmt.number(data.users.disabled)],
         ['dashboard.failed_24h', fmt.number(data.users.failed_24h)]]) : null;
       return [
-        status.no_sources ? noSources(state, 'home') : !ready ? analysisNotice(status) : null,
         h('div', { class: 'dashboard-four' },
           tile('dashboard.files', fmt.number(data.files.total), t('dashboard.media', data.files), 'blue', 'folder-search', '#/analyze' + scopeQuery, 'nav.scan'),
           tile('dashboard.duplicates', fmt.number(data.duplicates.groups), t('dashboard.freed', { size: fmt.bytes(data.duplicates.recoverable) }),

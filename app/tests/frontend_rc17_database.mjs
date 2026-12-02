@@ -262,7 +262,7 @@ export async function runRc17DatabaseRegressions() {
     await check('P50 conditional undo warning and option explanations', async () => {
       view?.destroy(); view = await maintenancePanel(main);
       const options = main.querySelector('.rc17-reset-options');
-      const warning = main.querySelector('.notice.error');
+      const warning = main.querySelector('.context-message.error');
       assert(warning.hidden && options.querySelectorAll('small').length === 3 &&
         parseFloat(getComputedStyle(options).gap) >= parseFloat(getComputedStyle(document.documentElement).fontSize),
         'Reset options warning/spacing/help incorrect: ' + JSON.stringify({ hidden: warning.hidden, hints: options.querySelectorAll('small').length, gap: getComputedStyle(options).gap }));

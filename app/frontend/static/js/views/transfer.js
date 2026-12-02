@@ -2,7 +2,7 @@
 import { h, mount, button, field, table, modal, toast, instant, bindFieldValidation, validateFields, fieldError } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post, del, uploadFile } from '../api.js';
-import { jobList, jobLabel, kv, poll } from '../components.js';
+import { jobList, jobLabel, kv, poll, pageHeader, inlineNote } from '../components.js';
 import { adminNav, dbForm } from './admin.js';
 import { pickPath } from '../picker.js';
 
@@ -55,8 +55,8 @@ export async function transfer(main, state) {
           ['transfer.est_time', fmt.duration(p.est_seconds)]]) : null,
         p.destination ? h('div', {}, h('h4', {}, t('transfer.destination')), kv([['db.structure', t('db.structure.' + (p.destination.database_missing ? 'absent' : p.destination.structure || 'absent'))],
           ['db.files', String(p.destination.files ?? 0)]])) : null,
-        (p.warnings || []).map((w) => h('p', { class: 'notice warn' }, t('transfer.warn.' + w))),
-        (p.errors || []).map((w) => h('p', { class: 'notice error' }, t('error.' + w))));
+        (p.warnings || []).map((w) => h('p', { class: 'context-message warn' }, t('transfer.warn.' + w))),
+        (p.errors || []).map((w) => h('p', { class: 'context-message error' }, t('error.' + w))));
       return el;
     } catch (e) { showError(e, controls); return null; }
   };
@@ -158,7 +158,8 @@ export async function transfer(main, state) {
         d.total > 1 ? [' · ', h('a', { href: '#/jobs?kind=transfer&status=all' }, t('progress.more_jobs', { count: d.total - 1 }))] : null));
   };
 
-  mount(main, h('h1', {}, t('nav.admin')), adminNav(state, 'transfer'), h('h2', {}, t('admin.transfer')), h('p', { class: 'intro' }, t('transfer.intro')),
+  mount(main, adminNav(state, 'transfer'), pageHeader({ titleKey: 'admin.transfer', helpKey: 'transfer.intro',
+    notes: location.protocol === 'http:' ? inlineNote(t('admin.http_warning')) : [] }),
     tabs, body, h('h2', {}, t('transfer.jobs')), jobsBox, h('h2', {}, t('transfer.archives')), archivesBox);
   await renderMode();
   await loadArchives();

@@ -1,6 +1,8 @@
 // DOM helpers. Text is always inserted as text nodes (never innerHTML).
 // Every visible string must come from t(...) or from data (paths, values).
 import { t, fmt } from './i18n.js';
+export { toast } from './notifications.js';
+import { toast } from './notifications.js';
 
 const listeners = new WeakMap();
 const availabilityGuards = new WeakSet();
@@ -263,6 +265,7 @@ export function modal({ titleKey, body, confirmKey = 'common.confirm', cancelKey
     const titleId = 'dialog-' + Math.random().toString(36).slice(2);
     const check = requireCheckKey ? h('input', { type: 'checkbox' }) : null;
     const ok = h('button', { type: 'button', class: 'btn ' + (danger ? 'danger solid' : 'primary') }, t(confirmKey));
+    const messages = h('div', { class: 'dialog-message-slot' });
     const close = (v) => { overlay.remove(); if (previous?.isConnected) previous.focus(); resolve(v); };
     const available = () => actionAvailability(ok, !check || check.checked, t(requireCheckKey || 'validation.pending'));
     available();
@@ -274,7 +277,7 @@ export function modal({ titleKey, body, confirmKey = 'common.confirm', cancelKey
       actionAvailability(ok, false, t('validation.pending'));
       try {
         if (!onConfirm || await onConfirm()) close(true);
-      } catch (e) { toast(e.message, 'error'); }
+      } catch (e) { mount(messages, h('p', { class: 'context-message error', role: 'alert' }, e.message)); }
       finally { if (ok.isConnected) available(); }
     });
     const overlay = h('div', { class: 'modal-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
@@ -282,6 +285,7 @@ export function modal({ titleKey, body, confirmKey = 'common.confirm', cancelKey
         h('h2', { id: titleId }, t(titleKey)),
         h('div', { class: 'modal-body' }, body),
         check ? h('label', { class: 'check' }, check, ' ', t(requireCheckKey)) : null,
+        messages,
         h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn secondary',
           onmousedown: (event) => event.preventDefault(), onclick: () => close(false) }, t(cancelKey)), ok)));
     overlay.addEventListener('keydown', (event) => {
@@ -304,33 +308,3 @@ export function modal({ titleKey, body, confirmKey = 'common.confirm', cancelKey
   });
 }
 
-let toastBox;
-export function toast(text, kind = 'info') {
-  kind = ({ success: 'ok', warning: 'warn' })[kind] || kind;
-  if (!['ok', 'info', 'warn', 'error'].includes(kind)) kind = 'info';
-  if (!toastBox?.isConnected) { toastBox = h('div', { class: 'toasts' }); document.body.appendChild(toastBox); }
-  let timer = null, remaining = 6000, started = 0, hovered = false, focused = false;
-  const dismiss = () => { clearTimeout(timer); el.remove(); };
-  const pause = () => {
-    if (timer !== null) { clearTimeout(timer); timer = null; remaining = Math.max(0, remaining - (performance.now() - started)); }
-  };
-  const resume = () => {
-    if (hovered || focused || timer !== null || !['ok', 'info'].includes(kind)) return;
-    started = performance.now(); timer = setTimeout(dismiss, remaining);
-  };
-  const close = h('button', { type: 'button', class: 'icon toast-close', title: t('common.close'),
-    'aria-label': t('common.close'), onclick: dismiss }, h('span', { 'aria-hidden': 'true' }, '×'));
-  const el = h('div', { class: 'toast ' + kind, role: kind === 'error' ? 'alert' : 'status',
-    'aria-live': kind === 'error' ? 'assertive' : 'polite', 'aria-atomic': 'true' },
-    h('span', { class: 'toast-icon', 'aria-hidden': 'true' }, { ok: '✓', info: 'ⓘ', warn: '⚠', error: '⊗' }[kind]),
-    h('div', {}, h('strong', { class: 'toast-title' }, t('toast.' + kind)), h('div', { class: 'toast-message' }, text)), close);
-  el.addEventListener('mouseenter', () => { hovered = true; pause(); });
-  el.addEventListener('mouseleave', () => { hovered = false; resume(); });
-  el.addEventListener('focusin', () => { focused = true; pause(); });
-  el.addEventListener('focusout', (event) => { if (!el.contains(event.relatedTarget)) { focused = false; resume(); } });
-  el.addEventListener('toast-dismiss', dismiss);
-  while (toastBox.children.length >= 3) toastBox.firstElementChild.dispatchEvent(new Event('toast-dismiss'));
-  toastBox.appendChild(el);
-  resume();
-  return el;
-}

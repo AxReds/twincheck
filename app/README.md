@@ -124,11 +124,20 @@ wrong-password responses clear that password field. Typed confirmations require 
 exact, case-sensitive token and explain why Confirm is disabled.
 
 General notifications use filled bottom-right cards with icon, bold title and Close.
-At most three are stacked, oldest first out. Success lasts six seconds, paused while
-hovered or focused; warnings/errors remain until closed. Status announcements are
+At most three are stacked, oldest first out. Success and information last seven seconds,
+with a visible countdown paused while hovered or focused; warnings/errors remain until closed. Status announcements are
 polite, errors assertive, and reduced-motion preferences disable animations.
 Buttons use primary, secondary, danger or icon intent; danger is outlined except
 for the final destructive confirmation, and disabled controls explain their reason.
+
+The shared notifications module owns toasts and the compact inline-note component.
+Page-state notes live in the reserved page-header row beside Scope/title, including
+missing sources/analysis, stale results and maintenance locks. They never shift content.
+Last sign-in is an information toast, or a persistent warning with a Security Log/Details
+link when attempts failed; the user menu always retains the previous sign-in details.
+Field errors, dialog/wizard messages, card/table empty states, row states, picker
+selection and field help remain contextual. Unexpected modal errors stay next to
+the dialog buttons rather than appearing behind the dialog.
 
 `GET /api/counters` computes database-only scoped snapshots: undecided duplicate
 groups, distinct metadata files to review, a valid unapplied Organize preview and

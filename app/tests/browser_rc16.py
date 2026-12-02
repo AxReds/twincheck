@@ -138,7 +138,7 @@ def restart_gate(browser, inst, password):
                     page.goto(base + "/#/duplicates?scope=user")
                     preview = page.get_by_role("button", name="Preview Move to Duplicates Folder", exact=True)
                     preview.wait_for(state="visible")
-                    page.locator("main .notice").first.wait_for(state="visible")
+                    page.locator("main .inline-note").first.wait_for(state="visible")
                     assert page.locator("main .empty-state").count() == 0, "No-source guidance is duplicated"
                     assert preview.is_visible() and preview.is_disabled()
                     assert preview.get_attribute("aria-description")

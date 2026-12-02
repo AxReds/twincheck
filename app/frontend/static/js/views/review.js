@@ -3,7 +3,7 @@ import { h, mount, button, field, table, toast, badge, actionAvailability, modal
   bindFieldValidation, validateFields, fieldError } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post } from '../api.js';
-import { tablePaging, waitForJob, poll, stepGuide, analysisSummary, pageFilters } from '../components.js';
+import { tablePaging, waitForJob, poll, stepGuide, analysisSummary, pageFilters, inlineNote, pageHeader } from '../components.js';
 
 const KINDS = ['', 'meta_conflict', 'no_date', 'date_utc', 'move_conflict', 'verify_mismatch', 'reconcile_missing', 'reconcile_modified', 'reconcile_new', 'reconcile_moved'];
 const previewRequests = new Map();
@@ -94,10 +94,10 @@ export async function list(main, state, options = {}) {
   const writable = options.scope !== 'all' && options.canWrite !== false;
   const ownerReason = t('error.library_owner_only');
   const notice = noSources ? null : flowStatus.exists
-    ? (flowStatus.stale ? h('p', { class: 'notice warn' }, t('analysis.stale'), ' ',
-      h('a', { href: '#/analyze' }, t('analysis.update'))) : null)
-    : h('p', { class: 'notice warn' }, t('analysis.empty'), ' ',
-      h('a', { class: 'btn primary', href: '#/analyze' }, t('scan.analyze_library')));
+    ? (flowStatus.stale ? inlineNote(t('analysis.stale'), ' ',
+      h('a', { class: 'btn secondary small', href: '#/analyze' }, t('analysis.update'))) : null)
+    : inlineNote(t('analysis.empty'), ' ',
+      h('a', { class: 'btn secondary small', href: '#/analyze' }, t('scan.analyze_library')));
   const counts = h('p', { class: 'summary' });
   const population = h('div', {});
   const start = h('a', { class: 'btn primary start-review' }, t('meta.start_review'));
@@ -107,7 +107,7 @@ export async function list(main, state, options = {}) {
   const load = async () => {
     if (noSources || !flowStatus.exists || flowStatus.empty) {
       counts.hidden = true;
-      mount(box, noSources ? null : h('p', { class: 'notice' }, t('analysis.no_results')));
+      mount(box, noSources ? null : h('p', { class: 'context-message' }, t('analysis.no_results')));
       return;
     }
     const q = new URLSearchParams({ status: status.value, offset, limit: pagination.query() });
@@ -150,7 +150,7 @@ export async function list(main, state, options = {}) {
   search.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); appliedSearch = search.value.trim(); changeFilters(); } });
   updateClear();
   mount(main, options.embedded ? null : [
-    h('h1', { class: 'sr-only' }, t('review.title')), stepGuide(2, flowStatus), h('p', { class: 'intro' }, t('review.intro')), notice, counts],
+    pageHeader({ titleKey: 'review.title', helpKey: 'review.intro', notes: notice }), counts],
     population, h('div', { class: 'filters' }, field('review.filter_status', status), field('review.filter_kind', kind),
       field('library.file_search', search), start, clear), box,
     options.embedded ? null : [h('h2', {}, t('review.write_title')), h('p', { class: 'hint' }, t('review.write_help'))],
@@ -172,7 +172,7 @@ function mediaView(reviewId, f) {
   const show = async () => {
     let preview;
     try { preview = await requestPreview(reviewId); }
-    catch (e) { stop(); mount(box, h('p', { class: 'notice error' }, e.message)); return; }
+    catch (e) { stop(); mount(box, h('p', { class: 'context-message error' }, e.message)); return; }
     if (preview.pending) {
       previewRequests.delete(reviewId);
       mount(box, h('p', { class: 'muted' }, t('review.generating_preview')));
@@ -181,7 +181,7 @@ function mediaView(reviewId, f) {
     stop();
     if (f.media_kind === 'video') {
       const v = h('video', { src: preview.url, controls: true, preload: 'metadata', playsinline: true });
-      v.addEventListener('error', () => box.appendChild(h('p', { class: 'notice warn' }, t('review.cannot_play'))));
+      v.addEventListener('error', () => box.appendChild(h('p', { class: 'context-message warn' }, t('review.cannot_play'))));
       mount(box, v);
     } else {
       mount(box, h('img', { src: preview.url, alt: f.name, loading: 'lazy' }));
@@ -400,10 +400,10 @@ export async function item(main, state, [id]) {
       r.status === 'skipped' && r.skipped_at ? h('span', { class: 'muted' }, t('review.postponed_on', { date: fmt.date(r.skipped_at) })) : null),
     h('div', { class: 'review' },
       h('div', { class: 'review-side' },
-        r.recheck_reason ? h('div', { class: 'notice warn recheck-notice' },
+        r.recheck_reason ? h('div', { class: 'context-message warn recheck-notice' },
           t('review.recheck_notice', { stored: wallDate(r.decision?.date), timezone: r.library_timezone,
             suggested: wallDate(r.recheck_proposal?.value) })) : null,
-        !writable ? h('p', { class: 'notice' }, ownerReason) : null,
+        !writable ? h('p', { class: 'context-message' }, ownerReason) : null,
         h('div', { class: 'review-controls' },
           field('review.date_choice', organizingDate, 'review.date_format'),
           h('div', { class: 'review-proposal' }, field('review.decision_label', dateChoice),
@@ -419,7 +419,7 @@ export async function item(main, state, [id]) {
           h('dt', {}, t('review.file_path')), h('dd', {}, h('code', {}, f.path)),
           f.origin && f.origin !== f.path ? [h('dt', {}, t('review.file_origin')), h('dd', {}, h('code', {}, f.origin))] : null,
           h('dt', {}, t('review.chosen_date')), h('dd', {}, noDate(f.chosen_date), f.chosen_date_source ? h('span', { class: 'muted small' }, ' · ' + f.chosen_date_source) : null,
-            f.date_flags === 'utc_ambiguous' ? h('div', { class: 'notice warn small' }, t('review.utc_ambiguous')) : null),
+            f.date_flags === 'utc_ambiguous' ? h('div', { class: 'context-message warn small' }, t('review.utc_ambiguous')) : null),
           f.duration ? [h('dt', {}, t('field.duration')), h('dd', {}, fmt.number(f.duration, { maximumFractionDigits: 1 }))] : null) : null,
         Object.keys(r.details).length ? h('dl', { class: 'details' },
           Object.entries(r.details).map(([key, value]) => [

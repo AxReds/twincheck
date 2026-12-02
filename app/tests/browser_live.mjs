@@ -422,9 +422,9 @@ export async function runRc13Regressions(page) {
     assert(!await page.locator('main .flow').isVisible(), 'how-it-works should start collapsed with results');
     await page.locator('main .how-it-works summary').click();
     await page.locator('main .flow').waitFor();
-    const banner = page.locator('.security-banner');
+    const banner = page.locator('.toast.warn').filter({ hasText: '127.0.0.1' }).last();
     if (await banner.count()) {
-      assert(await banner.locator('.banner-close').evaluate((button) => {
+      assert(await banner.locator('.toast-close').evaluate((button) => {
         const rect = button.getBoundingClientRect(), parent = button.parentElement.getBoundingClientRect();
         return rect.top >= parent.top && rect.bottom <= parent.bottom && rect.right <= parent.right;
       }), 'native banner close is outside');

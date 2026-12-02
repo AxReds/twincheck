@@ -1,7 +1,7 @@
 import { h, mount, field, button, table, toast, modal, bindFieldValidation, validateFields, fieldError, actionAvailability } from './dom.js';
 import { t, fmt } from './i18n.js';
 import { get, post } from './api.js';
-import { jobList, poll, waitForJob } from './components.js';
+import { jobList, poll, waitForJob, inlineNote } from './components.js';
 import { databaseInventory } from './database-inventory.js';
 
 const analysisCategories = ['files', 'dup_groups', 'review_items', 'plan_items', 'jobs'];
@@ -29,24 +29,25 @@ export async function maintenancePanel(container) {
   const me = data.users.find((user) => user.role === 'admin');
   const reset = h('section', { class: 'rc17-maintenance-section' });
   const orphans = h('section', { class: 'orphan-maintenance rc17-maintenance-section' });
-  const resetLock = h('p', { class: 'hint rc17-maintenance-lock', hidden: true }, t('reset.other_wizard'));
-  const orphanLock = h('p', { class: 'hint rc17-maintenance-lock', hidden: true }, t('reset.other_wizard'));
+  const lockNote = inlineNote(t('reset.other_wizard'));
+  lockNote.hidden = true;
+  container.closest('main')?.querySelector('.header-note-slot')?.appendChild(lockNote);
   const resetBody = h('fieldset', { class: 'rc17-maintenance-body' });
   const orphanBody = h('fieldset', { class: 'rc17-maintenance-body' });
   const jobs = h('section', { class: 'maintenance-jobs' });
-  mount(reset, resetLock, resetBody); mount(orphans, orphanLock, orphanBody);
+  mount(reset, resetBody); mount(orphans, orphanBody);
   mount(container, reset, orphans, jobs);
   let stop = () => {}, active = null, destroyed = false, orphanGeneration = 0;
   const ownJobs = new Set();
   let choices = { owner: '', history: false, diagnostics: false, security: false };
   const savedDescriptions = new WeakMap();
   const lockOther = () => {
-    for (const [section, body, notice, locked] of [[reset, resetBody, resetLock, active === 'orphan'], [orphans, orphanBody, orphanLock, active === 'reset']]) {
+    lockNote.hidden = !active;
+    for (const [section, body, locked] of [[reset, resetBody, active === 'orphan'], [orphans, orphanBody, active === 'reset']]) {
       body.disabled = locked;
       section.setAttribute('aria-disabled', String(locked));
       body.title = locked ? t('reset.other_wizard') : '';
       body.setAttribute('aria-description', body.title);
-      notice.hidden = !locked;
       for (const control of body.querySelectorAll('button,input,select')) {
         if (locked) {
           if (!savedDescriptions.has(control)) savedDescriptions.set(control, [control.title, control.getAttribute('aria-description')]);
@@ -62,14 +63,14 @@ export async function maintenancePanel(container) {
     }
   };
   const historyWarning = (result) => result.options.history
-    ? h('p', { class: 'notice error' }, t('reset.history_warning', { count: result.history_moves || 0 })) : null;
+    ? h('p', { class: 'context-message error' }, t('reset.history_warning', { count: result.history_moves || 0 })) : null;
   const cancelReset = () => { choices = { owner: '', history: false, diagnostics: false, security: false }; renderReset(); };
   const exportFirst = async (wizard, refreshPreview) => {
     try {
       const preview = await post('/api/admin/transfer/preview', { mode: 'export' });
       const password = h('input', { type: 'password', autocomplete: 'new-password' });
       const repeat = h('input', { type: 'password', autocomplete: 'new-password' });
-      const body = h('div', {}, h('p', { class: 'notice' }, t('reset.export_all_users')),
+      const body = h('div', {}, h('p', { class: 'context-message' }, t('reset.export_all_users')),
         h('p', {}, t('transfer.rows') + ': ' + fmt.number(preview.source?.rows || 0)),
         field('transfer.passphrase', password, 'transfer.passphrase_hint'), field('transfer.passphrase_confirm', repeat));
       bindFieldValidation(password, (value) => value.length >= 12 ? '' : t(value ? 'error.weak_passphrase' : 'validation.required'));
@@ -82,7 +83,7 @@ export async function maintenancePanel(container) {
         const job = await waitForJob(response.job_id);
         if (job.status !== 'completed') throw new Error(job.error || t('job.status.' + job.status));
         if (wizard.isConnected) await refreshPreview();
-        if (wizard.isConnected) wizard.appendChild(h('p', { class: 'notice ok' },
+        if (wizard.isConnected) wizard.appendChild(h('p', { class: 'context-message ok' },
           h('a', { class: 'btn secondary', href: '/api/admin/archives/exports/' + encodeURIComponent(response.name), download: response.name }, t('transfer.download'))));
         return true;
       } });
@@ -117,7 +118,7 @@ export async function maintenancePanel(container) {
         password.value = '';
         watchJob(response.job_id, wizard, async () => {
           const anotherUser = result.options.owner && result.options.owner !== me?.id;
-          wizard.append(h('p', { class: 'notice ok' }, t('reset.done')),
+          wizard.append(h('p', { class: 'context-message ok' }, t('reset.done')),
             anotherUser ? h('p', {}, t('reset.owner_must_analyze', { user: target })) : h('a', { href: '#/analyze', class: 'btn primary' }, t('scan.analyze_library')),
             h('a', { href: '#/home', class: 'btn secondary' }, t('nav.home')),
             button('common.cancel', cancelReset));
@@ -131,7 +132,7 @@ export async function maintenancePanel(container) {
     }, 'danger solid');
     const validate = () => actionAvailability(confirm, text.value === 'RESET' && Boolean(password.value), t('reset.confirm_required'));
     mount(wizard, h('h3', {}, t('reset.step3')),
-      h('p', { class: 'notice' }, t('reset.confirm_summary', { user: target, summary: resetSummary(result) })),
+      h('p', { class: 'context-message' }, t('reset.confirm_summary', { user: target, summary: resetSummary(result) })),
       resetPreview(result), historyWarning(result),
       field('reset.type_reset', text), field('reset.password', password),
       h('div', { class: 'actions' }, button('common.back', showPreview), button('common.cancel', cancelReset), confirm));
@@ -153,8 +154,8 @@ export async function maintenancePanel(container) {
       data.users.map((user) => h('option', { value: user.id }, user.username)));
     owner.value = choices.owner;
     const checks = Object.fromEntries(['history', 'diagnostics', 'security'].map((key) => [key, h('input', { type: 'checkbox', checked: choices[key] })]));
-    const warning = h('p', { class: 'notice error', hidden: !choices.history }, t('reset.history_warning', { count: 0 }));
-    const wizard = h('div', { class: 'reset-wizard' });
+    const warning = h('p', { class: 'context-message error', hidden: !choices.history }, t('reset.history_warning', { count: 0 }));
+    const wizard = h('div', { class: 'reset-wizard dialog-message-slot' });
     const options = () => ({ owner: owner.value === '__all__' ? null : owner.value,
       ...Object.fromEntries(Object.entries(checks).map(([key, input]) => [key, input.checked])) });
     let warningRequest = 0;
@@ -244,7 +245,7 @@ export async function maintenancePanel(container) {
         const available = () => actionAvailability(confirm, Boolean(password.value), t('reset.password_required'));
         const cancel = () => { active = null; lockOther(); loadOrphans().catch((error) => toast(error.message, 'error')); };
         mount(orphanBody, h('legend', {}, t('orphan.remove')), databaseInventory(result.inventory), orphanRows(result),
-          h('p', { class: 'notice' }, t('orphan.no_files')), field('reset.password', password),
+          h('p', { class: 'context-message' }, t('orphan.no_files')), field('reset.password', password),
           h('div', { class: 'actions' }, button('common.back', cancel), button('common.cancel', cancel), confirm));
         bindFieldValidation(password, (value) => value ? '' : t('validation.required'));
         password.addEventListener('input', available);
@@ -269,7 +270,7 @@ export async function maintenancePanel(container) {
     if (ownJobs.has(event.detail.job.id)) return;
     if (active) {
       renderReset();
-      resetBody.prepend(h('p', { class: 'notice warn' }, t('error.reset_stale')));
+      resetBody.prepend(h('p', { class: 'context-message warn' }, t('error.reset_stale')));
     }
     loadOrphans().catch((error) => toast(error.message, 'error'));
     maintenanceJobs.refresh().catch((error) => toast(error.message, 'error'));
@@ -284,6 +285,7 @@ export async function maintenancePanel(container) {
   }
   return { destroy: () => {
     destroyed = true; orphanGeneration++; stop(); maintenanceJobs.stop();
+    lockNote.remove();
     window.removeEventListener('po:job-completed', completed);
   } };
 }

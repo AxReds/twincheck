@@ -30,7 +30,7 @@ export function excludedNames(scan, defaults) {
     const pattern = h('input', { type: 'text', maxlength: '100', value: rows[index]?.pattern || '', autocomplete: 'off' });
     const description = h('input', { type: 'text', maxlength: '300', value: rows[index]?.description || '' });
     const name = h('input', { type: 'text', autocomplete: 'off' });
-    const result = h('p', { class: 'notice', role: 'status', 'aria-live': 'polite' }, t('exclusions.test_hint'));
+    const result = h('p', { class: 'context-message', role: 'status', 'aria-live': 'polite' }, t('exclusions.test_hint'));
     const error = h('p', { class: 'settings-rc17-inline-error crit', role: 'alert', hidden: true });
     error.id = 'exclude-edit-error-' + Math.random().toString(36).slice(2);
     pattern.setAttribute('aria-describedby', error.id);

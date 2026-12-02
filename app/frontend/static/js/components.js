@@ -2,6 +2,8 @@
 import { h, button, badge, progress, mount, toast, instant, field, modal, dataView, actionAvailability } from './dom.js';
 import { t, fmt, currentLang, setLanguage } from './i18n.js';
 import { get, post, ApiError } from './api.js';
+import { inlineNote } from './notifications.js';
+export { inlineNote, pageHeader } from './notifications.js';
 
 const pollers = new Set();
 let pollingEnabled = false;
@@ -261,10 +263,12 @@ export function stepGuide(current, status) {
 }
 
 export function databaseNotice(state) {
-  return h('div', { class: 'notice warn database-notice', role: 'status' },
+  const note = inlineNote(
     state.perms.switch_database
-      ? h('a', { href: '#/admin/database' }, t('db.update_required'))
+      ? h('a', { class: 'btn secondary small', href: '#/admin/database' }, t('db.update_required'))
       : t('db.update_required'));
+  note.classList.add('warn', 'database-note');
+  return note;
 }
 
 export function jobCard(job, onChange) {
@@ -310,8 +314,8 @@ export function jobCard(job, onChange) {
     h('div', { class: 'job-meta' }, job.kind === 'verify' && job.status === 'completed' && job.result
       ? verificationBreakdown(job.result) : pipelineResult || scanResult || [(phaseText ? phaseText + ' · ' : ''), count].join(''),
       job.updated_at ? [' · ', instant(job.updated_at)] : ''),
-    job.status === 'interrupted' && !['scan', 'verify', 'reconcile'].includes(job.kind) ? h('p', { class: 'notice warn' }, t('job.needs_confirmation')) : null,
-    job.error ? h('p', { class: 'notice error' }, h('code', {}, job.error)) : null,
+    job.status === 'interrupted' && !['scan', 'verify', 'reconcile'].includes(job.kind) ? h('p', { class: 'context-message warn' }, t('job.needs_confirmation')) : null,
+    job.error ? h('p', { class: 'context-message error' }, h('code', {}, job.error)) : null,
     actions.length ? h('div', { class: 'actions' }, actions) : null);
 }
 
@@ -335,6 +339,8 @@ export function observeJobs(jobs, completedSince = null) {
     if (['completed', 'failed', 'cancelled'].includes(job.status) && announced.get(job.id) !== job.status &&
       (previous && previous !== job.status || completedSince && job.finished_at >= completedSince)) {
       announced.set(job.id, job.status);
+      toast(jobLabel(job) + ' · ' + t('job.status.' + job.status),
+        job.status === 'completed' ? 'ok' : job.status === 'failed' ? 'error' : 'info', { global: true });
       window.dispatchEvent(new CustomEvent('po:job-completed', { detail: { job } }));
     }
   }

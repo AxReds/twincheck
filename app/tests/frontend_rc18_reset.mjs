@@ -127,15 +127,15 @@ export async function runRc18ResetRegressions(page, base) {
       await choose(true);
       const labels = await wizard().locator('.rc17-db-inventory tbody tr td:first-child').allTextContents();
       assert.deepEqual(labels, ['pippo – All Records', 'pippo – Inside Current Source Folders', 'pippo – Outside Current Source Folders']);
-      assert.match(await wizard().locator('.notice.error').innerText(), /TwinCheck will forget 35 moves.*move them by hand/);
+      assert.match(await wizard().locator('.context-message.error').innerText(), /TwinCheck will forget 35 moves.*move them by hand/);
       await buttons(wizard(), 'Back').click();
       assert.equal(await wizard().locator('select').inputValue(), 'pippo-id');
       assert.equal(await wizard().locator('input[type="checkbox"]').first().isChecked(), true);
       await wizard().locator('input[type="checkbox"]').first().uncheck();
-      assert.equal(await wizard().locator('.notice.error').isVisible(), false);
+      assert.equal(await wizard().locator('.context-message.error').isVisible(), false);
       await buttons(wizard(), 'Preview Reset').click();
       await wizard().getByRole('heading', { name: '2. Preview', exact: true }).waitFor();
-      assert.equal(await wizard().locator('.notice.error').count(), 0);
+      assert.equal(await wizard().locator('.context-message.error').count(), 0);
     });
     await check(`${theme}: P100 export is a modal covering all users and returns to same choices`, async () => {
       const hash = new URL(page.url()).hash;
@@ -156,7 +156,7 @@ export async function runRc18ResetRegressions(page, base) {
     });
     await check(`${theme}: P101 confirm repeats user and all deleted counts with Cancel and Back`, async () => {
       await buttons(wizard(), 'Continue').click();
-      assert.match(await wizard().locator('.notice').innerText(), /Reset analysis data of pippo: 94 files · 5 duplicate groups · 33 jobs · 107 plan items · 68 review items will be deleted\. No library file is touched\./);
+      assert.match(await wizard().locator('.context-message').innerText(), /Reset analysis data of pippo: 94 files · 5 duplicate groups · 33 jobs · 107 plan items · 68 review items will be deleted\. No library file is touched\./);
       assert.equal(await buttons(wizard(), 'Cancel').count(), 1);
       assert.equal(await buttons(wizard(), 'Reset Analysis Data').isDisabled(), true);
       assert.ok(await buttons(wizard(), 'Reset Analysis Data').getAttribute('title'));
@@ -240,7 +240,7 @@ export async function runRc18ResetRegressions(page, base) {
       assert.equal(await wizard().locator('select').inputValue(), 'pippo-id');
       assert.equal(await wizard().locator('input[type="checkbox"]').first().isChecked(), true);
       assert.equal(await buttons(wizard(), 'Reset Analysis Data').count(), 0);
-      assert.match(await page.locator('.rc17-maintenance-section').first().locator('.notice.warn').innerText(), /Data changed since the preview/);
+      assert.match(await page.locator('.rc17-maintenance-section').first().locator('.context-message.warn').innerText(), /Data changed since the preview/);
       await buttons(wizard(), 'Preview Reset').click();
       await wizard().getByRole('heading', { name: '2. Preview', exact: true }).waitFor();
       assert.equal(await inventoryTotal(wizard()).innerText(), '13');

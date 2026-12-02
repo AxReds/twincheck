@@ -3,7 +3,7 @@ import { h, mount, button, field, table, modal, toast, badge, instant, actionAva
   bindFieldValidation, fieldError, clearFieldError, validateFields } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post, patch, del } from '../api.js';
-import { kv, pager, comboBox, filterControls } from '../components.js';
+import { kv, pager, comboBox, filterControls, pageHeader, inlineNote } from '../components.js';
 import { testResult } from './setup.js';
 import { icon, iconButton } from '../icons.js';
 import { securityActivity } from './tool.js';
@@ -16,14 +16,13 @@ export function adminNav(state, active) {
   const items = [['settings', 'admin.settings', 'sliders-horizontal'], ['users', 'admin.users', 'users-round'], ['groups', 'admin.groups', 'group-network'], ['database', 'admin.database', 'database']];
   if (state.perms.transfer_database) items.push(['transfer', 'admin.transfer', 'arrow-right-left']);
   if (state.perms.security_settings) items.push(['security', 'admin.security', 'shield']);
-  return [h('p', { class: 'notice warn http-warning', role: 'note' }, t('admin.http_warning')),
-    h('nav', { class: 'subnav', 'aria-label': t('nav.admin') }, items.map(([k, label, name]) => h('a', { href: '#/admin/' + k, title: t(label), 'aria-label': t(label), 'aria-current': k === active ? 'page' : undefined }, icon(name), h('span', { class: 'nav-label' }, t(label)))))];
+  return h('nav', { class: 'subnav', 'aria-label': t('nav.admin') }, items.map(([k, label, name]) => h('a', { href: '#/admin/' + k, title: t(label), 'aria-label': t(label), 'aria-current': k === active ? 'page' : undefined }, icon(name), h('span', { class: 'nav-label' }, t(label)))));
 }
 
 function shell(main, state, active, titleKey, ...body) {
   const actions = body[0]?.classList?.contains('settings-rc17-heading-actions') ? body.shift() : null;
-  mount(main, h('h1', {}, t('nav.admin')), adminNav(state, active),
-    h('div', { class: 'settings-rc17-page-heading' }, h('h2', {}, t(titleKey)), actions), ...body);
+  mount(main, adminNav(state, active), pageHeader({ titleKey, actions,
+    notes: location.protocol === 'http:' ? inlineNote(t('admin.http_warning')) : [] }), ...body);
 }
 
 function unavailable(control, reasonKey) {
@@ -264,7 +263,7 @@ export async function users(main, state) {
     updateGroups();
     const src = sourcesEditor(u?.sources || [], { ownerId: u?.id || '', assignments: d.users.flatMap((owner) =>
       owner.sources.map((source) => ({ path: source.path, owner: owner.username, owner_id: owner.id }))) });
-    const error = h('p', { class: 'notice error settings-rc17-inline-error', role: 'alert', hidden: true, tabindex: '-1' });
+    const error = h('p', { class: 'context-message error settings-rc17-inline-error', role: 'alert', hidden: true, tabindex: '-1' });
     const passwordField = field('admin.password', password);
     passwordField.appendChild(checklist);
     const body = h('div', { class: 'form settings-rc17-user-dialog' }, field('admin.username', username, u ? undefined : 'admin.username_rules'),
@@ -384,7 +383,7 @@ export async function groups(main, state) {
     const name = h('input', { type: 'text', value: g?.name || '' });
     const members = h('div', { class: 'checks' }, baseUsers.map((u) => h('label', {},
       h('input', { type: 'checkbox', value: u.id, checked: g && u.groups.includes(g.id) }), ' ', u.username)));
-    const error = h('p', { class: 'notice error settings-rc17-inline-error', role: 'alert', hidden: true });
+    const error = h('p', { class: 'context-message error settings-rc17-inline-error', role: 'alert', hidden: true });
     const body = h('div', { class: 'form settings-rc17-group-dialog' }, field('admin.group_name', name), field('admin.col_members', members), error);
     if (!await modal({ titleKey: g ? 'settings_rc17.edit_group' : 'settings_rc17.new_group', body,
       confirmKey: g ? 'common.save' : 'admin.create', onConfirm: async () => {
@@ -486,7 +485,7 @@ export async function settings(main, state) {
       h('h3', {}, t('settings.instance')), field('settings.default_lang', lang, 'settings.default_lang_hint'),
       timezone ? field('settings.library_timezone', timezone.el, 'settings.timezone_offset_hint') : null,
       loginVersion ? field('settings.show_version_on_login', loginVersion, 'settings.login_version_hint') : null,
-      d.library_timezone_notice ? h('p', { class: 'notice warn' }, t('settings.library_timezone_notice')) : null,
+      d.library_timezone_notice ? h('p', { class: 'context-message warn' }, t('settings.library_timezone_notice')) : null,
       h('div', { class: 'actions' }, saveButton)),
     secInputs ? h('div', { class: 'form' }, h('h3', {}, t('settings.security')),
       Object.entries(secInputs).map(([k, el]) => field('settings.sec.' + k, el)),
@@ -561,7 +560,7 @@ export async function database(main, state) {
       const info = await post('/api/admin/db/test', body);
       if (snapshot !== JSON.stringify(form.value())) return;
       lastTest = info; lastBody = body; updateSteps(); mount(result,
-        lastTest.is_current ? h('p', { class: 'notice' }, t('db.same_current')) : testResult(lastTest), switchButton());
+        lastTest.is_current ? h('p', { class: 'context-message' }, t('db.same_current')) : testResult(lastTest), switchButton());
     }
     catch (e) { invalidate(); toast(e.message, 'error'); }
   };
@@ -582,7 +581,7 @@ export async function database(main, state) {
     const ok = await modal({ titleKey: 'db.switch_title', danger: false, confirmKey: 'db.switch',
       body: h('div', {}, h('ul', {}, ['db.switch_point_pause', 'db.switch_point_old_kept', 'db.switch_point_reconcile', 'db.switch_point_rollback'].map((k) => h('li', {}, t(k)))),
         kv([['db.target', info.label], ['db.structure', t('db.structure.' + (info.database_missing ? 'absent' : info.structure))], ['db.files', String(info.files ?? 0)]]),
-        h('p', { class: 'notice' }, t('db.reload_notice'))),
+        h('p', { class: 'context-message' }, t('db.reload_notice'))),
       requireCheckKey: 'db.switch_check' });
     if (!ok) return;
     try {
@@ -629,7 +628,7 @@ export async function database(main, state) {
       saveConnection.disabled = !data.reachable || data.compatible === false || !data.same_identity || !data.test_token;
       saveConnection.title = t(!saveConnection.disabled ? 'db.no_copy' : !data.same_identity ? 'db.identity_refusal' : 'db.test_first');
       saveConnection.setAttribute('aria-description', saveConnection.title);
-      mount(connectionResult, testResult(data), !data.same_identity ? h('p', { class: 'notice error' }, t('db.identity_refusal')) : null);
+      mount(connectionResult, testResult(data), !data.same_identity ? h('p', { class: 'context-message error' }, t('db.identity_refusal')) : null);
     } catch (error) { invalidateConnection(); toast(error.message, 'error'); }
   };
   const connection = h('section', { class: 'database-connection', role: 'tabpanel', id: 'database-connection' });
@@ -653,13 +652,13 @@ export async function database(main, state) {
   };
   window.addEventListener('po:job-completed', refreshCurrent);
   mount(connection,
-    d.error && d.error.code === 'needs_migration' ? h('div', { class: 'notice warn' }, t('db.current_needs_migration', { from: d.error.version, to: d.error.supported }),
+    d.error && d.error.code === 'needs_migration' ? h('div', { class: 'context-message warn' }, t('db.current_needs_migration', { from: d.error.version, to: d.error.supported }),
       h('div', { class: 'actions' }, button('db.migrate', async () => {
         if (!await modal({ titleKey: 'db.migration_title', body: h('p', {}, t('db.migration_backup')), requireCheckKey: 'db.backup_done', confirmKey: 'db.migrate' })) return;
         try { await post('/api/admin/db/migrate-schema', { confirm_backup: true }); toast(t('common.saved'), 'ok'); reload(); } catch (e) { toast(e.message, 'error'); }
       }, 'primary'))) : null,
-    d.error && d.error.code !== 'needs_migration' ? h('p', { class: 'notice error' }, t('error.' + d.error.code)) : null,
-    d.recovery_mode ? h('p', { class: 'notice error', role: 'status' }, t('db.recovery_banner')) : null,
+    d.error && d.error.code !== 'needs_migration' ? h('p', { class: 'context-message error' }, t('error.' + d.error.code)) : null,
+    d.recovery_mode ? h('p', { class: 'context-message error', role: 'status' }, t('db.recovery_banner')) : null,
     h('h3', {}, t('db.in_use')), badge(t(d.status.connected ? 'db.connected_status' : 'db.unreachable_status'), d.status.connected ? 'ok' : 'error'),
     kv([['db.type', cur.type ? t('db.type.' + cur.type) : null], ['picker.location', cur.type === 'sqlite' ? h('code', {}, cur.path) : cur.type ? h('code', {}, `${cur.host}:${cur.port}/${cur.database}`) : null],
       ...(cur.type === 'mariadb' ? [['db.user', cur.user], ['db.password', '******** · ' + t('db.stored_vault')]] : []),
@@ -746,15 +745,15 @@ export async function security(main, state) {
     let r;
     try { r = await post('/api/admin/key/prepare'); } catch (e) { toast(e.message, 'error'); return; }
     const confirmInput = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false' });
-    mount(area, h('div', { class: 'notice warn' }, h('p', {}, t('security.new_key_once')), h('pre', { class: 'secret' }, 'APP_MASTER_KEY=' + r.new_key),
+    mount(area, h('div', { class: 'context-message warn' }, h('p', {}, t('security.new_key_once')), h('pre', { class: 'secret' }, 'APP_MASTER_KEY=' + r.new_key),
       h('ol', {}, ['security.step_save', 'security.step_paste', 'security.step_env', 'security.step_restart'].map((k) => h('li', {}, t(k)))),
       field('security.paste_key', confirmInput),
       h('div', { class: 'actions' }, button('security.commit', async () => {
-        try { await post('/api/admin/key/commit', { new_key: confirmInput.value.replace(/^APP_MASTER_KEY=/, '').trim() }); mount(area, h('p', { class: 'notice ok' }, t('security.rotated'))); } catch (e) { toast(e.message, 'error'); }
+        try { await post('/api/admin/key/commit', { new_key: confirmInput.value.replace(/^APP_MASTER_KEY=/, '').trim() }); mount(area, h('p', { class: 'context-message ok' }, t('security.rotated'))); } catch (e) { toast(e.message, 'error'); }
       }, 'danger solid'))));
   };
   shell(main, state, 'security', 'admin.security',
     h('h3', {}, t('security.network')), h('p', {}, t('security.network_text')),
-    h('h3', {}, t('security.key')), h('p', {}, t('security.key_text')), h('p', { class: 'notice warn' }, t('security.key_loss')),
+    h('h3', {}, t('security.key')), h('p', {}, t('security.key_text')), h('p', { class: 'context-message warn' }, t('security.key_loss')),
     h('div', { class: 'actions' }, button('security.rotate', start, 'primary')), area);
 }

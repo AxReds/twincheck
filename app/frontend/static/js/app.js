@@ -2,7 +2,7 @@
 import { h, mount, clear, toast, dataView } from './dom.js';
 import { t, fmt, setLanguage, listLocales, browserLanguage, onLanguage } from './i18n.js';
 import { get, post, setCsrf, cancelReads, setDatabaseNamespace } from './api.js';
-import { poll, stopPolling, resumePolling, databaseNotice, refreshBlocked, langSelect, setPreferenceUser, observeJobs, resetJobProgress, resetPageFilters, restorePageFilters } from './components.js';
+import { poll, stopPolling, resumePolling, databaseNotice, refreshBlocked, langSelect, setPreferenceUser, observeJobs, resetJobProgress, resetPageFilters, restorePageFilters, pageHeader } from './components.js';
 import { setThemeUser, themeSelect, themeToggle } from './theme.js';
 import { icon } from './icons.js';
 import { renderSetup } from './views/setup.js';
@@ -100,26 +100,20 @@ async function renderShell() {
       resetPageFilters(href.slice(2));
       if (location.hash === href) route();
     } }, icon(name), h('span', { class: 'nav-label' }, t(key)))));
-  const databaseBanner = databaseNotice(state);
-  databaseBanner.classList.add('content');
-  databaseBanner.hidden = state.boot.db?.connected !== false;
-  shell = { header, nav, main, metrics, databaseBanner, updateMetrics: dataView(metrics) };
+  shell = { header, nav, main, metrics, updateMetrics: dataView(metrics) };
   const security = state.boot.security_banner;
-  const securityBanner = security && !security.dismissed && (security.last || security.failed)
-    ? h('div', { class: 'content notice security-banner' + (security.failed ? ' warn' : ''), role: 'status' },
+  mount(root, header, state.boot.recovery_mode ? null : nav, main);
+  if (security && !security.dismissed && (security.last || security.failed)) {
+    const message = h('div', {},
       security.last ? h('p', {}, t('security.last_login', { date: fmt.date(security.last.ts), ip: security.last.ip })) : null,
       security.failed ? h('p', {}, t('security.failed_since', { count: security.failed }), ' ',
         h('a', { href: '#/security-activity?' + new URLSearchParams({
           event: 'LOGIN_FAILED', ...(security.since ? { since: security.since } : {}), until: security.until,
-        }) }, t('security.review'))) : null,
-      h('button', { type: 'button', class: 'icon banner-close', 'aria-label': t('security.close_banner'), onclick: async () => {
-        try {
-          await post('/api/me/security-banner/dismiss');
-          security.dismissed = true;
-          securityBanner.remove();
-        } catch (e) { toast(e.message, 'error'); }
-      } }, '✕')) : null;
-  mount(root, header, state.boot.recovery_mode ? null : nav, databaseBanner, securityBanner, main);
+        }) }, t(state.perms.manage_users ? 'security.activity' : 'dashboard.details'))) : null);
+    toast(message, security.failed ? 'warn' : 'info');
+    security.dismissed = true;
+    post('/api/me/security-banner/dismiss').catch(reportRefreshError);
+  }
   stopMetrics();
   resumePolling();
   if (!state.boot.recovery_mode) {
@@ -145,8 +139,10 @@ async function renderPasswordRequired() {
 
 function userMenu() {
   const u = state.user;
+  const last = state.boot.security_banner?.last;
   const panel = h('div', { class: 'menu-panel', id: 'user-menu-panel', hidden: true },
     h('div', { class: 'menu-who' }, h('strong', {}, u.username), h('span', { class: 'muted' }, t('role.' + u.role))),
+    last ? h('p', { class: 'menu-last-login muted' }, t('security.last_login', { date: fmt.date(last.ts), ip: last.ip })) : null,
     h('label', { class: 'menu-row' }, icon('languages'), t('common.language'), ' ', langSelect(state.locales, async (code) => {
       try { await post('/api/me/lang', { lang: code }); } catch (e) { toast(e.message, 'error'); }
     })),
@@ -343,7 +339,9 @@ async function refreshMetrics() {
   if (shell && refreshBlocked(shell.header)) return;
   lastMetrics = m;
   state.boot.db = m.database;
-  if (shell?.databaseBanner) shell.databaseBanner.hidden = m.database?.connected !== false;
+  if (m.database?.connected === false && !shell.main.querySelector('.database-note')) {
+    shell.main.querySelector('.header-note-slot')?.appendChild(databaseNotice(state));
+  } else if (m.database?.connected !== false) shell.main.querySelector('.database-note')?.remove();
   drawMetrics();
 }
 
@@ -410,7 +408,10 @@ export async function route() {
     else if (!main.contains(document.activeElement) && document.activeElement !== activeShell.header.querySelector('.user-btn'))
       main.focus({ preventScroll: true });
   } catch (e) {
-    if (generation === routeGeneration && shell === activeShell) mount(main, h('p', { class: 'notice error' }, e.message || t('error.generic', { code: '' })));
+    if (generation === routeGeneration && shell === activeShell) {
+      mount(main, pageHeader({ titleKey: 'error.not_found' }));
+      toast(e.message || t('error.generic', { code: '' }), 'error');
+    }
   }
 }
 
@@ -474,4 +475,4 @@ onLanguage(() => {
   if (shell) { renderShell(); }            // instant language switch, no reload
 });
 
-boot().catch(() => mount(root, h('p', { class: 'notice error' }, t('error.network'))));
+boot().catch(() => { mount(root, h('main', { class: 'content' }, pageHeader({ titleKey: 'app.name' }))); toast(t('error.network'), 'error'); });

@@ -482,7 +482,7 @@ await test('B4: initial selection and browser markings match the submitted sourc
       assert(submitted?.body.source_id === source.id &&
         (selection.path === source.path_rel ? !Object.hasOwn(submitted.body, 'path') : submitted.body.path === selection.path), 'label and initial scan submission disagree');
     } else {
-      assert(!submitted && visible(document.querySelector('main p[role="status"]')), 'no selection must show an inline message, not submit a scan');
+      assert(!submitted && visible(document.querySelector('main .selection-help')), 'no selection must show contextual guidance, not submit a scan');
     }
   }
   sourceData = { sources: [], can_browse: true, scan_selection: null };
@@ -634,7 +634,7 @@ await test('B8: admin can discover Administration and edit own source assignment
   assert(!document.querySelector('a[href^="#/admin"]'), 'base user sees an Administration link');
   for (const hash of ['#/analyze?scope=user', '#/organize?scope=user']) {
     await go(hash);
-    assert([...document.querySelectorAll('main .notice')].some((el) => el.textContent === t('scan.no_sources')),
+    assert([...document.querySelectorAll('main .inline-note')].some((el) => el.textContent === t('scan.no_sources')),
       'base user empty state is not clear');
     assert(!document.querySelector('main a[href^="#/admin"]'), 'base user empty state links to Administration');
   }
@@ -721,7 +721,7 @@ await test('B20/B21/B25: one results notice, no stale job cards or contradictory
       for (const stale of [false, true]) {
         analysisStatus = { ...saved, stale, changes: { new: stale ? 2 : 0, changed: 0, removed: 0 }, incomplete: false };
         await go('#/' + section);
-        const notices = [...document.querySelectorAll('main .notice')];
+        const notices = [...document.querySelectorAll('main .inline-note')];
         const results = notices.filter((el) => el.textContent.includes(t('analysis.results_from', { date: fmt.date(saved.analyzed_at) })));
         assert(results.length === (stale ? 0 : 1), 'results notice is duplicated or contradicts stale status');
         assert(!stale || notices.some((el) => el.textContent.includes(t('analysis.changes', { new: 2, changed: 0, removed: 0 }))),
@@ -738,13 +738,13 @@ await test('U13/P84: Analyze redirect, accessible titles and description-first l
   assert(location.hash === '#/analyze', 'legacy Scan route does not redirect');
   for (const section of ['analyze', 'duplicates', 'metadata', 'organize', 'report', 'jobs']) {
     await go('#/' + section);
-    assert(document.querySelector('main h1.sr-only'), 'accessible hidden heading is missing');
+    assert(document.querySelector('main .page-heading h1'), 'accessible page heading is missing');
     const children = [...document.querySelector('main').children];
-    assert(!document.querySelector('.step-guide') && children[1].classList.contains('intro'),
-      'obsolete step bar remains or the page description is not first');
+    assert(!document.querySelector('.step-guide') && children[0].classList.contains('page-header') &&
+      document.querySelector('.page-heading h1 + .intro'), 'obsolete step bar remains or help is not under the title');
   }
   await go('#/analyze');
-  assert(![...document.querySelectorAll('main .notice a')].some((el) => el.textContent === t('analysis.update')),
+  assert(![...document.querySelectorAll('main .inline-note a')].some((el) => el.textContent === t('analysis.update')),
     'Analyze has a self-referencing update link');
   await go('#/home');
 });
@@ -904,7 +904,7 @@ await test('U17: database-required banner explains the problem to every role', a
   app.state.boot.db = { connected: false, error: 'needs_migration' };
   try {
     await go('#/home');
-    assert(document.querySelector('main .database-notice')?.textContent === t('db.update_required'),
+    assert(document.querySelector('main .database-note')?.textContent === t('db.update_required'),
       'Home still has a vague database error');
   } finally { app.state.boot.db = old; await go('#/home'); }
 });
@@ -1214,7 +1214,7 @@ await test('U26/P97: Analyze shows one job and links the full history, with Chan
       'Analyze does not link to its filtered full Jobs history');
     assert([...document.querySelectorAll('main button')].filter((el) => el.textContent === t('scan.change_folder')).length === 1 &&
       !document.querySelector('main .browser'), 'Analyze must expose one contextual folder picker');
-    assert(!/\.\s*·/.test(document.querySelector('main .notice').textContent), 'orphan notice separator remains');
+    assert(!/\.\s*·/.test(document.querySelector('main .inline-note').textContent), 'orphan notice separator remains');
     const link = document.querySelector('.mainnav a[href="#/jobs"]');
     assert(link && !document.querySelector('main .history-link'), 'Jobs is not available in the top menu or an obsolete isolated history link remains');
     await go(link.getAttribute('href'));
@@ -1310,12 +1310,12 @@ await test('U12: empty and stale states lead to Scan with one update action', as
   try {
     analysisStatus = { exists: false, empty: true, stale: false, analyzed_at: null, active_job: null };
     await go('#/duplicates');
-    assert(document.querySelectorAll('main .notice a[href="#/analyze"]').length === 1 &&
+    assert(document.querySelectorAll('main .inline-note a[href="#/analyze"]').length === 1 &&
       [...document.querySelectorAll('main button')].find((b) => b.textContent === t('dup.plan'))?.disabled,
       'empty Duplicates state lacks Analyze or an explained disabled Preview');
     analysisStatus = { exists: true, empty: false, stale: true, analyzed_at: saved.analyzed_at, active_job: null };
     await go('#/metadata');
-    assert(document.querySelector('main .notice.warn a[href="#/analyze"]'), 'stale Metadata state lacks update link');
+    assert(document.querySelector('main .inline-note.warn a[href="#/analyze"]'), 'stale Metadata state lacks update link');
   } finally {
     analysisStatus = saved;
     await go('#/home');
@@ -1665,7 +1665,7 @@ await test('U39/U40: short examples fit; fields precede the sticky right preview
     assert(!document.querySelector('dialog[open]'), 'Escape did not close enlarged preview');
   } finally { reviewStateFixture = null; await go('#/home'); }
 });
-await test('U35: last sign-in and failed-attempt banners work without an operational database', async () => {
+await test('U35/P112: last sign-in and failed-attempt toasts work without an operational database', async () => {
   const oldDb = app.state.boot.db;
   const oldBanner = app.state.boot.security_banner;
   try {
@@ -1674,7 +1674,7 @@ await test('U35: last sign-in and failed-attempt banners work without an operati
       app.state.boot.security_banner = { last: { ts: '2026-11-24T20:00:00Z', ip: '127.0.0.1' },
         failed, since: '2026-11-24T20:00:00Z', until: '2026-11-25T20:00:00Z' };
       window.dispatchEvent(new CustomEvent('po:password-changed')); await sleep(); await sleep();
-      const banner = [...document.querySelectorAll('#app > .notice')].find((node) => node.textContent.includes('127.0.0.1'));
+      const banner = [...document.querySelectorAll('.toasts .toast')].filter((node) => node.textContent.includes('127.0.0.1')).at(-1);
       assert(banner?.textContent.includes(t('security.last_login', { date: fmt.date('2026-11-24T20:00:00Z'), ip: '127.0.0.1' })),
         'last sign-in banner is absent while database is unavailable');
       const link = banner.querySelector('a');
@@ -1720,7 +1720,7 @@ await test('B36: History does not gate global counts or undo on the admin privat
   analysisStatus = { exists: false, empty: true, reason: 'never_analyzed' };
   try {
     await go('#/report');
-    assert(!document.querySelector('main .notice.warn'), 'History shows an unrelated analysis-required banner');
+    assert(!document.querySelector('main .inline-note.warn'), 'History shows an unrelated analysis-required banner');
     assert([...document.querySelectorAll('main button')].some((button) => button.textContent === t('report.undo_moves')), 'global undo was hidden');
   } finally { analysisStatus = previous; await go('#/home'); }
 });
@@ -1731,7 +1731,7 @@ await test('U41/U42: reusable previews explain staleness and History lists linke
   operationsFixture = [{ id: 74, type: 'move', date: '2026-11-27T20:00:00Z', count: 38, user: 'synthetic', undone: 0 }];
   try {
     await go('#/organize');
-    const banner = document.querySelector('.organize-preview-banner');
+    const banner = document.querySelector('.organize-preview-card');
     assert(banner.textContent.includes(t('org.last_preview', { id: 73, date: fmt.date(savedPreviewFixture.date), count: 38 })), 'saved preview missing');
     assert(banner.textContent.includes(t('org.stale.decisions')) && banner.querySelector('a[href="#/plans/73"]'), 'preview reason or open link missing');
     await go('#/report?operation=74');
@@ -1749,7 +1749,7 @@ await test('U43/U44: version under logo and role-aware menu naming/order replace
   const menu = [...document.querySelectorAll('.menu-panel a')].map((node) => node.getAttribute('href'));
   assert(menu.join(',') === '#/admin/settings,#/security-activity,#/logs,#/me', 'user menu links/order mismatch');
   await go('#/admin');
-  assert(document.querySelector('main h2').textContent === t('admin.settings'), 'Settings does not default to General');
+  assert(document.querySelector('main .page-heading h1').textContent === t('admin.settings'), 'Settings does not default to General');
   assert(!document.querySelector('.subnav a[href="#/admin/audit"]'), 'separate Audit log subpage remains');
   await go('#/security-activity');
   assert(document.querySelector('main h1').textContent === t('security.activity') && document.querySelector('.log-filters select'),
@@ -1786,21 +1786,22 @@ await test('U46/U39b: flagged counts exclude decisions from To review and exampl
     'real proposal lost its badge/Use action');
   await go('#/home');
 });
-await test('U47: sign-in banners persist across pages and dismissal lasts until next sign-in', async () => {
+await test('U47/P112: failed-sign-in warning persists across pages and is not duplicated on shell rebuild', async () => {
   const previous = app.state.boot.security_banner;
   try {
     app.state.boot.security_banner = { last: { ts: '2026-11-24T20:00:00Z', ip: '127.0.0.1' }, failed: 2,
       since: '2026-11-24T20:00:00Z', until: '2026-11-25T20:00:00Z' };
     window.dispatchEvent(new CustomEvent('po:password-changed')); await sleep(); await sleep();
-    const banner = document.querySelector('#app > .notice .banner-close').parentElement;
+    const banner = [...document.querySelectorAll('.toast.warn')].filter((node) => node.textContent.includes('127.0.0.1')).at(-1);
     for (const hash of ['#/jobs', '#/metadata', '#/home']) {
       await go(hash);
-      assert(banner.isConnected && banner.querySelector('a').textContent === t('security.review'), 'sign-in banner disappeared or Review label wrong');
+      assert(banner.isConnected && banner.querySelector('a').textContent === t('security.activity'), 'sign-in warning disappeared or Security Log label wrong');
     }
-    banner.querySelector('.banner-close').click(); await sleep();
+    banner.querySelector('.toast-close').click(); await sleep();
     assert(!banner.isConnected && app.state.boot.security_banner.dismissed, 'banner dismissal not retained');
+    const before = document.querySelectorAll('.toast').length;
     window.dispatchEvent(new CustomEvent('po:password-changed')); await sleep(); await sleep();
-    assert(!document.querySelector('.banner-close'), 'dismissed banner returned after shell rebuild');
+    assert(document.querySelectorAll('.toast').length === before && !banner.isConnected, 'dismissed warning returned after shell rebuild');
   } finally { app.state.boot.security_banner = previous; window.dispatchEvent(new CustomEvent('po:password-changed')); await sleep(); await go('#/home'); }
 });
 await test('UI polish: timezone suggestions start UTC and preview buttons have a real gap', async () => {
@@ -1838,17 +1839,17 @@ await test('UI polish: sign-in ignores a second submit while the first is in fli
     release(); await sleep();
   } finally { window.fetch = original; root.remove(); await go('#/home'); }
 });
-await test('P1: banner close is inside the first-line corner and main focus has no ring', async () => {
+await test('P1/P112: toast close stays inside its card and main focus has no ring', async () => {
   const previous = app.state.boot.security_banner;
   try {
     app.state.boot.security_banner = { last: { ts: '2026-11-24T20:00:00Z', ip: '127.0.0.1' }, failed: 1, until: '2026-11-25T20:00:00Z' };
     window.dispatchEvent(new CustomEvent('po:password-changed')); await sleep(); await sleep();
-    const banner = document.querySelector('.security-banner');
-    const close = banner.querySelector('.banner-close');
-    const b = banner.getBoundingClientRect(), c = close.getBoundingClientRect(), p = banner.querySelector('p').getBoundingClientRect();
+    const banner = [...document.querySelectorAll('.toast.warn')].filter((node) => node.textContent.includes('127.0.0.1')).at(-1);
+    const close = banner.querySelector('.toast-close');
+    const b = banner.getBoundingClientRect(), c = close.getBoundingClientRect(), p = banner.querySelector('.toast-title').getBoundingClientRect();
     assert(c.left >= b.left && c.right <= b.right && c.top >= b.top && c.bottom <= b.bottom, 'close button lies outside banner');
-    assert(Math.abs(c.top - p.top) <= 2 && c.right > b.right - 40, 'close button is not in first-line top corner');
-    assert(close.getAttribute('aria-label') === t('security.close_banner'), 'close label does not describe the banner');
+    assert(Math.abs(c.top - p.top) <= 2 && c.right > b.right - 50, 'close button is not in first-line top corner');
+    assert(close.getAttribute('aria-label') === t('common.close'), 'close label does not describe the action');
     await go('#/jobs');
     const main = document.querySelector('main');
     assert(document.activeElement === main && getComputedStyle(main).outlineStyle === 'none', 'programmatic navigation focus shows a container ring');
@@ -1927,7 +1928,7 @@ await test('P6/U49: immediate selectors are compact, clearable, URL-persistent a
   app.state.perms = { ...previous, global_dedupe: true };
   const cases = [
     ['#/jobs', '.filters select', 'completed', 'status', 'open'],
-    ['#/duplicates?scope=user', '.filters select', 'all', 'scope', 'all'],
+    ['#/duplicates?scope=user', '.page-header select.library-scope', 'all', 'scope', 'all'],
     ['#/metadata', '.filters select', 'decided', 'status', 'pending'],
     ['#/plans/1', '.filters select', 'planned', 'status', ''],
   ];
@@ -2174,7 +2175,7 @@ await test('P8/U51: database sub-tabs, reset options OFF, exact preview and type
   tabs[2].click(); await sleep(); await sleep();
   assert([...document.querySelectorAll('.database-maintenance input[type="checkbox"]')].every((input) => !input.checked),
     'reset options are not OFF');
-  const warning = document.querySelector('.database-maintenance .notice.error');
+  const warning = document.querySelector('.database-maintenance .context-message.error');
   assert(warning.hidden && warning.textContent === t('reset.history_warning', { count: 0 }), 'unchecked history shows an undo warning');
   document.querySelector('.database-maintenance input[type="checkbox"]').click();
   assert(!warning.hidden, 'checked history lacks its undo warning');
@@ -2355,8 +2356,8 @@ await test('rc.16 P10: empty-scope actions remain visible, disabled and explaine
     assert(visible(preview) && preview.disabled && preview.title && preview.getAttribute('aria-description'), 'Preview disappeared or lacks a disabled reason');
     assert(visible(csv) && csv.getAttribute('aria-disabled') === 'true' && !csv.hasAttribute('href') &&
       csv.title && csv.getAttribute('aria-description'), 'CSV disappeared or remains actionable without groups');
-    assert([...document.querySelectorAll('main .notice')].filter((node) => node.textContent.includes(t('admin.no_sources'))).length === 1 &&
-      !document.querySelector('.empty-state') && !document.querySelector('main .notice.warn') &&
+    assert([...document.querySelectorAll('main .inline-note')].filter((node) => node.textContent.includes(t('admin.no_sources'))).length === 1 &&
+      !document.querySelector('.empty-state') && !document.querySelector('main .inline-note.warn') &&
       !document.querySelector('main').textContent.includes(t('analysis.no_results')), 'empty scope duplicates guidance or shows an irrelevant analyze prompt');
     await go('#/duplicates?scope=all');
     assert(!document.querySelector('main').textContent.includes(t('admin.no_sources')), 'All libraries shows a private no-source notice');

@@ -615,12 +615,12 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     assert.ok(position.x > (await page.viewportSize()).width / 2);
   });
 
-  await check('P102 success timer lasts six seconds and pauses on hover; errors and warnings stay until closed', async () => {
+  await check('P102 success timer lasts seven seconds and pauses on hover; errors and warnings stay until closed', async () => {
     await page.locator('.toast.ok').hover();
     await page.clock.runFor(10000);
     assert.equal(await page.locator('.toast.ok').count(), 1);
     await page.mouse.move(0, 0);
-    await page.clock.runFor(5900);
+    await page.clock.runFor(6900);
     assert.equal(await page.locator('.toast.ok').count(), 1);
     await page.clock.runFor(101);
     assert.equal(await page.locator('.toast.ok').count(), 0);
@@ -640,7 +640,7 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     assert.equal(await page.locator('.toast.ok').count(), 1);
     assert.equal(await page.locator('.toast.ok').evaluate((node) => getComputedStyle(node).animationName), 'none');
     await page.locator('main > button').first().focus();
-    await page.clock.runFor(6001);
+    await page.clock.runFor(7001);
     assert.equal(await page.locator('.toast.ok').count(), 0);
     await page.locator('.toast.warn .toast-close').click();
   });

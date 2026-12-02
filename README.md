@@ -138,7 +138,12 @@ polling stops while the browser tab is hidden.
 Field errors appear below the relevant control, validate on blur rather than while
 typing, and focus the first invalid field on submit. A wrong password is cleared.
 General notifications appear as accessible, dismissible colour cards, with at most
-three visible; success lasts six seconds, while warnings and errors remain.
+three visible; success and information last seven seconds, while warnings and
+errors remain. A visible countdown pauses on hover or keyboard focus. Last sign-in
+uses the same toast stack, never a banner, and stays available in the user menu.
+Page-state notes share a reserved header row beside Scope or the page title;
+adding or removing a note does not move the cards. Field, dialog, wizard, empty-state
+and row-specific messages remain next to the element they describe.
 The last explicit theme choice on the login page is saved to the account at sign-in;
 logout keeps the current browser theme. Scope, language, table sizes, filters and
 hint preferences are stored per account in the encrypted vault.
