@@ -1,4 +1,4 @@
-import { h, mount, table, instant, dataView, svg, field } from './dom.js';
+import { h, mount, table, instant, dataView, svg, field, toast } from './dom.js';
 import { t, fmt } from './i18n.js';
 import { get } from './api.js';
 import { poll, kv, libraryScope } from './components.js';
@@ -205,15 +205,27 @@ export async function renderDashboard(main, state, noSources) {
     latestData = data;
     draw(latestData);
   };
+  const reload = () => {
+    refreshedAt = -Infinity;
+    if (!document.hidden) load().catch((error) => {
+      if (error.name !== 'AbortError' && error.status !== 401) toast(error.message || t('error.network'), 'error');
+    });
+  };
   scopeSelect?.addEventListener('change', () => {
     history.replaceState(null, '', '#/home?scope=' + selectedScope());
     latestData = null;
-    refreshedAt = -Infinity;
-    load();
+    reload();
   });
   const resize = new ResizeObserver(() => { if (latestData && !document.hidden) draw(latestData); });
   resize.observe(content);
   await load();
+  window.addEventListener('po:job-completed', reload);
+  window.addEventListener('po:data-changed', reload);
   const stop = poll(load, 30000);
-  return { destroy: () => { stop(); resize.disconnect(); } };
+  return { destroy: () => {
+    requestId++;
+    stop(); resize.disconnect();
+    window.removeEventListener('po:job-completed', reload);
+    window.removeEventListener('po:data-changed', reload);
+  } };
 }

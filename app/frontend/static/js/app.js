@@ -208,7 +208,7 @@ function closeUserMenu(restoreFocus = false) {
   panel.hidden = true;
   btn.setAttribute('aria-expanded', 'false');
   if (restoreFocus && wasOpen) btn.focus({ preventScroll: true });
-  if (wasOpen && pendingLiveRefresh) queueMicrotask(() => refreshCurrentView().catch(() => {}));
+  if (wasOpen && pendingLiveRefresh) queueMicrotask(() => refreshCurrentView().catch(reportRefreshError));
   return wasOpen;
 }
 
@@ -251,12 +251,12 @@ export async function refreshCounters() {
   const storageKey = `tc-counters:${state.boot.database_namespace || ''}:${state.user.id}:${scope}`;
   if (!counterSnapshots.has(scope)) {
     try { const saved = JSON.parse(localStorage.getItem(storageKey)); if (saved) counterSnapshots.set(scope, saved); }
-    catch { /* Counts can still refresh when browser storage is unavailable. */ }
+    catch (error) { toast(t('common.rows_storage_unavailable'), 'warn'); }
   }
   if (!data.analyzing) {
     counterSnapshots.set(scope, data);
     try { localStorage.setItem(storageKey, JSON.stringify(data)); }
-    catch { /* This snapshot is only a fallback during an analysis. */ }
+    catch (error) { toast(t('common.rows_storage_unavailable'), 'warn'); }
   }
   const snapshot = data.analyzing ? counterSnapshots.get(scope) : data;
   for (const [section, key, color] of [
@@ -309,27 +309,31 @@ async function refreshCurrentView() {
     }
   } finally {
     refreshingView = false;
-    if (pendingLiveRefresh) queueMicrotask(() => refreshCurrentView().catch(() => {}));
+    if (pendingLiveRefresh) queueMicrotask(() => refreshCurrentView().catch(reportRefreshError));
   }
+}
+
+function reportRefreshError(error) {
+  if (error.name !== 'AbortError' && error.status !== 401) toast(error.message || t('error.network'), 'error');
 }
 
 function requestLiveRefresh() {
   if (!state.user) return;
-  refreshCounters().catch(() => {});
+  refreshCounters().catch(reportRefreshError);
   pendingLiveRefresh = true;
-  queueMicrotask(() => refreshCurrentView().catch(() => {}));
+  queueMicrotask(() => refreshCurrentView().catch(reportRefreshError));
 }
 window.addEventListener('po:job-completed', requestLiveRefresh);
 window.addEventListener('po:data-changed', (event) => {
-  refreshCounters().catch(() => {});
+  refreshCounters().catch(reportRefreshError);
   if (/\/api\/(?:organize\/preview|review\/\d+|duplicates\/\d+\/keeper)/.test(event.detail.url)) return;
   requestLiveRefresh();
 });
-window.addEventListener('po:scope-changed', () => { refreshCounters().catch(() => {}); });
-window.addEventListener('focus', () => { refreshCounters().catch(() => {}); refreshCurrentView().catch(() => {}); });
-document.addEventListener('focusout', () => { setTimeout(() => refreshCurrentView().catch(() => {}), 0); });
+window.addEventListener('po:scope-changed', () => { refreshCounters().catch(reportRefreshError); });
+window.addEventListener('focus', () => { refreshCounters().catch(reportRefreshError); refreshCurrentView().catch(reportRefreshError); });
+document.addEventListener('focusout', () => { setTimeout(() => refreshCurrentView().catch(reportRefreshError), 0); });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) { refreshCounters().catch(() => {}); refreshCurrentView().catch(() => {}); }
+  if (!document.hidden) { refreshCounters().catch(reportRefreshError); refreshCurrentView().catch(reportRefreshError); }
 });
 async function refreshMetrics() {
   const m = await get('/api/sysinfo');
@@ -394,7 +398,7 @@ export async function route() {
   if (!found) { mount(main, h('p', {}, t('error.not_found'))); return; }
   const m = hash.match(found[0]);
   try {
-    if (!state.boot.recovery_mode) refreshCounters().catch(() => {});
+    if (!state.boot.recovery_mode) refreshCounters().catch(reportRefreshError);
     const view = (await found[1]()(main, state, m.slice(1))) || null;
     if (generation !== routeGeneration || shell !== activeShell) { if (view?.destroy) view.destroy(); return; }
     state.view = view;

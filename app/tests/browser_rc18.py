@@ -101,7 +101,10 @@ def dashboard_scope_gate(page, base):
             "links => links.map(link => link.getAttribute('href'))"))
     finally:
         page.unroute("**/api/dashboard?scope=user")
-    return 8
+    with page.expect_response(lambda response: "/api/dashboard?scope=all" in response.url):
+        page.evaluate("window.dispatchEvent(new CustomEvent('po:job-completed', {detail: {job: {id: 900, status: 'completed'}}}))")
+    assert page.locator("main details[open]").count() == opened
+    return 9
 
 
 def theme_gate(page, base, theme):
