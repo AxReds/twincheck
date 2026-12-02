@@ -329,7 +329,10 @@ window.addEventListener('po:data-changed', (event) => {
   if (/\/api\/(?:organize\/preview|review\/\d+|duplicates\/\d+\/keeper)/.test(event.detail.url)) return;
   requestLiveRefresh();
 });
-window.addEventListener('po:scope-changed', () => { refreshCounters().catch(reportRefreshError); });
+window.addEventListener('po:scope-changed', () => {
+  // Views finish updating the URL in the same select change event.
+  queueMicrotask(() => refreshCounters().catch(reportRefreshError));
+});
 window.addEventListener('focus', () => { refreshCounters().catch(reportRefreshError); refreshCurrentView().catch(reportRefreshError); });
 document.addEventListener('focusout', () => { setTimeout(() => refreshCurrentView().catch(reportRefreshError), 0); });
 document.addEventListener('visibilitychange', () => {

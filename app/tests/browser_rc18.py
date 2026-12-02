@@ -68,8 +68,10 @@ def dashboard_scope_gate(page, base):
     opened = page.locator("main details[open]").count()
     assert opened >= 3
     scope = page.locator("main .library-scope")
-    with page.expect_response(lambda response: "/api/dashboard?scope=user" in response.url):
+    with page.expect_response(lambda response: "/api/dashboard?scope=user" in response.url), \
+            page.expect_response(lambda response: "/api/counters?scope=user" in response.url, timeout=5000):
         scope.select_option("user")
+    page.wait_for_function("() => !document.querySelector('.mainnav .nav-counter')")
     page.wait_for_function("""() => !!document.querySelector('main .notice') &&
       !document.querySelector('main .dashboard-scope')""")
     assert scope.input_value() == "user"
