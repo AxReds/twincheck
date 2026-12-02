@@ -397,7 +397,7 @@ def setup_complete(req: Request):
         data["setup_complete"] = True
         data["settings"]["default_lang"] = lang
         from ..vault import audit
-        audit(data, "admin", "SETUP_COMPLETED", db_type=params["type"])
+        audit(data, "admin", "SETUP_COMPLETED", db_type=params["type"], ip=req.client_ip)
         core.vault.create(data)            # written encrypted from the start
         core.setup_token = None
         try:
@@ -490,6 +490,7 @@ def change_password(req: Request):
     core = common.app()
     body = req.json()
     if not verify_password(body.get("current") or "", req.user.get("password_hash")):
+        core.security_audit(req.user, "PASSWORD_CHANGE_DENIED", reason="wrong password", ip=req.client_ip)
         fail(400, "bad_current_password")
     new, new2 = body.get("password") or "", body.get("password_confirm") or ""
     if new != new2:
@@ -504,19 +505,21 @@ def change_password(req: Request):
         u["password_hash"] = password_hash
         u["must_change_password"] = False
         from ..vault import audit
-        audit(data, u["username"], "PASSWORD_CHANGED", user_id=u["id"], username=u["username"])
+        audit(data, u["username"], "PASSWORD_CHANGED", user_id=u["id"], username=u["username"], ip=req.client_ip)
     events.console("PASSWORD_CHANGED", username=req.user["username"])
     return JSONResponse({"ok": True})
 
 
 SECURITY_EVENTS = {"LOGIN_OK", "LOGIN_FAILED", "LOGIN_THROTTLED", "LOGOUT", "SESSION_EXPIRED",
-                   "PASSWORD_CHANGED", "PASSWORD_RESET", "PASSWORD_RESET_CLI", "USER_ROLE_CHANGED", "USER_GROUPS_CHANGED"}
+                   "PASSWORD_CHANGED", "PASSWORD_CHANGE_DENIED", "PASSWORD_RESET", "PASSWORD_RESET_CLI",
+                   "USER_ROLE_CHANGED", "USER_GROUPS_CHANGED"}
 
 
 def _security_rows(req: Request, user: dict | None = None, admin: bool = False, filtered: bool = True) -> list[dict]:
     core = common.app()
     subject = user or req.user
-    rows = list(reversed(core.vault.snapshot().get("audit", [])))
+    snapshot = core.vault.snapshot()
+    rows = list(reversed(snapshot.get("audit", [])))
     if not admin:
         rows = [row for row in rows if row["event"] in SECURITY_EVENTS and (
             row.get("params", {}).get("user_id") == subject["id"] or
@@ -535,6 +538,15 @@ def _security_rows(req: Request, user: dict | None = None, admin: bool = False, 
                 (not req.query.get("user") or not admin or row.get("params", {}).get("username") == req.query["user"]) and
                 ("since" not in bounds or datetime.fromisoformat(row["ts"].replace("Z", "+00:00")) >= bounds["since"]) and
                 ("until" not in bounds or datetime.fromisoformat(row["ts"].replace("Z", "+00:00")) <= bounds["until"])]
+    for row in rows:
+        if row["event"] in ("ANALYSIS_RESET", "ORPHAN_ANALYSIS_REMOVED"):
+            params = row.get("params", {})
+            target = snapshot.get("users", {}).get(params.get("scope"), {})
+            row["message"] = events.render(row["event"], {
+                **params, "actor": row["actor"],
+                "target_username": params.get("target_username") or target.get("username") or
+                ("all users" if params.get("scope") in (None, "all") else "selected user"),
+            })
     return [{**row, "user": row.get("params", {}).get("username") or row["actor"] or "system",
              "ip": row.get("params", {}).get("ip", "")} for row in rows]
 

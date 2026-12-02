@@ -15,6 +15,33 @@ from twincheck.services import maintenance
 
 
 class Rc18Reset(unittest.TestCase):
+    def test_legacy_reset_messages_and_password_events_never_lose_the_client_ip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for params in backends(tmp):
+                with self.subTest(backend=params["type"]), instance(params) as inst:
+                    admin = inst.admin()
+                    uid, user = make_user(admin, "pippo", [])
+                    with inst.core.vault.transaction() as data:
+                        legacy = {"ts": "2026-11-30T12:00:00Z", "actor": "admin", "event": "ANALYSIS_RESET",
+                                  "params": {"scope": uid, "counts": {"files": 94}, "options": {},
+                                             "ip": "192.0.2.18"},
+                                  "message": f"Reset {uid}: {{'files': 94}}"}
+                        data["audit"].append(legacy)
+                    for response in (admin.get("/api/admin/audit").json()["items"],
+                                     list(csv.DictReader(io.StringIO(admin.get("/api/admin/audit.csv").text)))):
+                        row = next(row for row in response if row["event"] == "ANALYSIS_RESET")
+                        self.assertIn("Analysis data of pippo reset by admin: 94 files.", row["message"])
+                        self.assertNotIn(uid, row["message"])
+                        self.assertNotIn("{", row["message"])
+                    denied = user.post("/api/me/password", {"current": "wrong"}, ip="192.0.2.19")
+                    self.assertEqual(denied.status, 400)
+                    activity = user.get("/api/me/security-activity").json()["items"][0]
+                    self.assertEqual((activity["event"], activity["ip"]), ("PASSWORD_CHANGE_DENIED", "192.0.2.19"))
+                    changed = user.post("/api/me/password", {"current": user.password, "password": STRONG + "new",
+                                                            "password_confirm": STRONG + "new"}, ip="192.0.2.20")
+                    self.assertEqual(changed.status, 200, changed.text)
+                    self.assertEqual(user.get("/api/me/security-activity").json()["items"][0]["ip"], "192.0.2.20")
+
     def test_reset_names_target_and_actor_and_uses_trusted_client_ip(self):
         with tempfile.TemporaryDirectory() as tmp:
             for params in backends(tmp):

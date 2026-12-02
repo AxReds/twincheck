@@ -166,7 +166,12 @@ export async function maintenancePanel(container) {
         try {
           const result = await post('/api/admin/db/reset/preview', options());
           if (request === warningRequest && warning.isConnected) warning.textContent = t('reset.history_warning', { count: result.history_moves || 0 });
-        } catch { /* The full preview reports busy/unavailable errors before confirmation. */ }
+        } catch (error) {
+          if (request === warningRequest && warning.isConnected) {
+            warning.hidden = true;
+            toast(error.message, 'error');
+          }
+        }
       }
     };
     owner.addEventListener('change', remember);

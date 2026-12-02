@@ -41,6 +41,7 @@ EVENTS: dict[str, str] = {
     "USER_UPDATED": "User {username} updated by {actor}",
     "ANALYSIS_RESET": "Analysis data of {target_username} reset by {actor}: {reset_summary}. {retained_summary}",
     "ANALYSIS_RESET_DENIED": "Reset of analysis data of {target_username} denied for {actor} from {ip}: {reason}",
+    "PASSWORD_CHANGE_DENIED": "Password change denied for {username} from {ip}: {reason}",
     "ORPHAN_ANALYSIS_REMOVED": "Orphan analysis data removed by {actor}: {reset_summary}. History, Diagnostics and Security Log kept.",
     "ORPHAN_ANALYSIS_REMOVAL_DENIED": "Removal of orphan analysis data denied for {actor} from {ip}: {reason}",
     "DB_SWITCH_DENIED": "Database switch denied for {actor} from {ip}: {reason}",
