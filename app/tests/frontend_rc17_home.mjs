@@ -43,6 +43,12 @@ export async function runRc17HomeRegressions(page) {
     });
     window.fetch = async (input, options) => {
       const url = new URL(String(input), location.origin);
+      if (url.pathname === '/api/me/preferences') {
+        const { key, value } = JSON.parse(options.body);
+        state.user.preferences ||= {};
+        state.user.preferences[key] = value;
+        return new Response(JSON.stringify({ ok: true, key, value }));
+      }
       if (url.pathname !== '/api/dashboard') return originalFetch(input, options);
       requests.push(url);
       return new Response(JSON.stringify(response(url.searchParams.get('scope'))), {
@@ -79,9 +85,9 @@ export async function runRc17HomeRegressions(page) {
         'Admin System section must follow resources');
       assert(![...main.querySelectorAll('.dashboard-card > h2')].some((node) => node.textContent === t('dashboard.system')),
         'Small System card must not return');
-      assert(main.querySelector('.library-scope')?.value === 'user' && requests.at(-1).searchParams.get('scope') === 'user',
-        'Home must default to My Sources');
-      assert(scopedLinks('user'), 'Every Home tool link must keep My Sources, including Organize');
+      assert(main.querySelector('.library-scope')?.value === 'all' && requests.at(-1).searchParams.get('scope') === 'all',
+        'Administrator Home must default to All Sources');
+      assert(scopedLinks('all'), 'Every Home tool link must keep All Sources, including Organize');
       assert(!main.querySelector('.library-block .library-disk-usage'), 'Same-disk library details repeat storage');
       const details = main.querySelector('.library-block .kv');
       assert([...details.querySelectorAll('dt')].find((node) => node.textContent === t('header.source'))
@@ -91,6 +97,10 @@ export async function runRc17HomeRegressions(page) {
       scenarios += 4;
 
       const scope = main.querySelector('.library-scope');
+      scope.value = 'user';
+      scope.dispatchEvent(new Event('change'));
+      await waitFor(() => main.querySelector('.dashboard-kpi .kpi-number')?.textContent === '22');
+      assert(scopedLinks('user'), 'Choosing My Sources did not refetch private data and links');
       scope.value = 'all';
       scope.dispatchEvent(new Event('change'));
       await waitFor(() => main.querySelector('.dashboard-kpi .kpi-number')?.textContent === '44');
@@ -100,7 +110,7 @@ export async function runRc17HomeRegressions(page) {
       handle.destroy();
       handle = await renderDashboard(main, state, () => null);
       assert(main.querySelector('.library-scope').value === 'all', 'Reopening Home lost Scope');
-      scenarios += 2;
+      scenarios += 3;
 
       const storageCard = [...main.querySelectorAll('.system-card')].find((node) =>
         node.querySelector('h3').textContent === t('system.storage'));

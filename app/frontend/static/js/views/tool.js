@@ -382,7 +382,7 @@ export async function plan(main, state, [id]) {
     const d = await get(`/api/plans/${id}?offset=${offset}&limit=100${status ? '&status=' + status : ''}`);
     section = { review_plan: '#/metadata', metadata_analyze: '#/metadata', analyze_library: '#/metadata', dedupe_plan: '#/duplicates',
       organize_plan: '#/organize', undo_moves_plan: '#/report', undo_meta_plan: '#/report' }[d.job.kind] || '#/jobs';
-    if (!navigation) { navigation = detailNavigation('nav.' + section.slice(2), section, t('plan.title') + ' #' + id); mount(header, navigation.el); }
+    if (!navigation) { navigation = detailNavigation('nav.' + section.slice(2), section, jobLabel(d.job)); mount(header, navigation.el); }
     const counts = {};
     for (const s of d.summary) counts[s.status] = (counts[s.status] || 0) + s.n;
     const total = Object.values(counts).reduce((a, b) => a + b, 0);

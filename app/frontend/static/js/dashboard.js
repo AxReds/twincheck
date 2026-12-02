@@ -1,7 +1,7 @@
 import { h, mount, table, instant, dataView, svg, field, toast } from './dom.js';
 import { t, fmt } from './i18n.js';
 import { get } from './api.js';
-import { poll, kv, libraryScope } from './components.js';
+import { poll, kv, libraryScope, jobLabel } from './components.js';
 import { icon } from './icons.js';
 import { renderSystem } from './system.js';
 
@@ -175,7 +175,9 @@ export async function renderDashboard(main, state, noSources) {
           panel('dashboard.years', ready ? yearChart(data.years, data.undated, chartWidth) : emptyState()),
           panel('dashboard.types', ready ? typeChart(data.types) : emptyState()),
           panel('dashboard.operations', data.operations.length ? table(['dashboard.operation_id', 'report.col_kind', 'report.col_count', 'admin.col_user', 'logs.col_time'],
-            data.operations.map((operation) => h('tr', {}, h('td', {}, operation.job_id), h('td', {}, t('report.operation.' + operation.action)),
+            data.operations.map((operation) => h('tr', {}, h('td', {}, jobLabel({ id: operation.job_id,
+              kind: { move: 'organize_apply', dup_move: 'dedupe_apply', metadata: 'metadata_apply' }[operation.action] })),
+            h('td', {}, t('report.operation.' + operation.action)),
               h('td', {}, fmt.number(operation.n)), h('td', {}, operation.user), h('td', {}, instant(operation.date))))) : emptyState('dashboard.no_operations'), '#/report' + scopeQuery, 'nav.report'),
           panel('dashboard.cameras', ready && data.cameras.length ? h('ul', { class: 'camera-list' }, data.cameras.map((camera) =>
             h('li', {}, h('span', {}, cameraName(camera.make, camera.model)), ' · ', fmt.number(camera.n),

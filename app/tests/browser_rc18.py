@@ -6,7 +6,7 @@ from unittest.mock import patch
 from playwright.sync_api import sync_playwright
 
 from browser_rc16 import application_server, sign_in
-from helpers import Instance, STRONG
+from helpers import Instance, STRONG, wait_job
 from test_rc14 import library
 
 
@@ -32,6 +32,9 @@ def assert_page_invariants(page):
         if control["disabled"]:
             assert control["title"] and (control["description"] or control["label"]), control
     assert page.locator(".step-guide").count() == 0
+    if "/plans/" in page.url:
+        page.locator(".detail-header > span").wait_for()
+        assert re.match(r"› Job #\d+ · ", page.locator(".detail-header > span").inner_text())
     overflow = page.evaluate("""() => ({
       route: location.hash, width: innerWidth, scroll: document.documentElement.scrollWidth,
       elements: [...document.querySelectorAll('main *')].filter(element => {
@@ -56,6 +59,9 @@ def contrast(foreground, background):
 def dashboard_scope_gate(page, base):
     page.goto(base + "/#/home?scope=all")
     page.locator(".dashboard-kpi").first.wait_for()
+    titles = page.locator(".dashboard-kpi h2").all_text_contents()
+    assert titles == ["Files Indexed", "Duplicates to Review", "Metadata to Review", "Ready to Organize"], titles
+    assert re.match(r"Job #\d+ · ", page.locator(".dashboard-statistics > .dashboard-card").nth(2).locator("tbody td").first.inner_text())
     collapsibles = page.locator("main details")
     for index in range(collapsibles.count()):
         collapsibles.nth(index).evaluate("(element) => { element.open = true; }")
@@ -176,11 +182,18 @@ def main():
     inst = Instance().start()
     try:
         inst.setup()
-        _, user, _ = library(inst, inst.admin(), "pippo", 3418)
+        uid, user, source = library(inst, inst.admin(), "pippo", 3418)
         inst.core.db.execute("UPDATE files SET chosen_date=?", ("2020-01-02 03:04:05",))
+        plan = user.post("/api/organize/plan", {"source_id": source}).json()["job_id"]
+        assert wait_job(inst.core, plan)["status"] == "completed"
+        operation = inst.core.db.insert("INSERT INTO jobs (kind,owner_id,status) VALUES (?,?,?)", ("dedupe_apply", uid, "completed"))
+        inst.core.db.execute("INSERT INTO manifest (owner_id,job_id,action,orig_path,new_path) VALUES (?,?,?,?,?)",
+                             (uid, operation, "dup_move", str(inst.data / "pippo" / "historical.jpg"),
+                              str(inst.data / "pippo" / "Duplicates" / "historical.jpg")))
         review_id = inst.core.db.scalar("SELECT MIN(id) FROM review_items")
         routes = ["home", "analyze", "duplicates", "metadata", "organize", "report", "jobs", "logs",
-                  "me", "security-activity", f"metadata/review/{review_id}"]
+                  "me", "security-activity", f"metadata/review/{review_id}", f"plans/{plan}",
+                  f"jobs?status=all&job_id={operation}"]
         admin_routes = ["admin/users", "admin/groups", "admin/settings", "admin/database",
                         "admin/transfer", "admin/security"]
         with application_server(inst) as (base, _), sync_playwright() as playwright:
