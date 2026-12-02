@@ -65,7 +65,7 @@ def main():
                                 assert page.locator("main .scope-field:visible").count() == 0
                                 for route in ("users", "groups", "settings", "database", "transfer", "security"):
                                     page.goto(base + "/#/admin/" + route)
-                                    page.get_by_role("heading", name="Not allowed", exact=True).wait_for()
+                                    page.get_by_role("heading", name="Not Allowed", exact=True).wait_for()
                                 scenarios += 7
                             for hash_ in (
                                 "#/unknown/<script>alert(1)</script>",
