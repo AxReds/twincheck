@@ -155,6 +155,15 @@ Invalid fields use a light-red fill with their normal border and blue focus ring
 Wrong-password errors remain while retyping until the next successful submit.
 Confirm dialogs put the tabbable primary action first, then Back and Cancel;
 unavailable primary actions explain their `aria-disabled` state and cannot submit.
+Browse uses one ownership-aware picker for source/destination folders and
+database/archive contexts. Folder mode defaults to hidden files, supports current
+empty-folder selection and keyboard/breadcrumb navigation, and explains server-enforced
+ownership conflicts with lock/username badges. `/data` root selection is prohibited.
+Existing database/archive modes retain their file allowlists under `/state`.
+The Temporary Password receipt offers Copy and Close only; it cannot be dismissed
+with Escape or outside clicks. On plain HTTP LAN origins without clipboard access,
+Copy selects the labeled monospace text and instructs Ctrl+C. Generated passwords
+avoid `0/O` and `1/l/I`; an empty optional password shows neutral generation guidance.
 
 ### Hotfix rc.15
 

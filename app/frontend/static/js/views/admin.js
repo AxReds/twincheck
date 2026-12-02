@@ -3,7 +3,7 @@ import { h, mount, button, field, table, modal, toast, badge, instant, actionAva
   bindFieldValidation, fieldError, clearFieldError, validateFields } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post, patch, del } from '../api.js';
-import { kv, pager, comboBox, filterControls, pageHeader, inlineNote } from '../components.js';
+import { kv, pager, comboBox, filterControls, pageHeader, inlineNote, passwordChecklist } from '../components.js';
 import { testResult } from './setup.js';
 import { icon, iconButton } from '../icons.js';
 import { securityActivity } from './tool.js';
@@ -131,11 +131,31 @@ function newAction(labelKey, action) {
 }
 
 async function showPassword(pw) {
-  await modal({ titleKey: 'admin.generated_password', body: h('div', {}, h('p', {}, t('admin.generated_password_once')), h('pre', { class: 'secret' }, pw)), confirmKey: 'common.close' });
+  const password = h('input', { type: 'text', value: pw, readonly: true, class: 'temporary-password', autocomplete: 'off' });
+  const manual = () => { password.focus(); password.select(); toast(t('admin.password_copy_manual'), 'info'); };
+  const copy = button('common.copy', async () => {
+    if (!navigator.clipboard?.writeText) { manual(); return; }
+    try { await navigator.clipboard.writeText(pw); toast(t('admin.password_copied'), 'ok'); }
+    catch (error) {
+      if (['NotAllowedError', 'SecurityError', 'NotSupportedError'].includes(error.name)) manual();
+      else toast(error.message, 'error');
+    }
+  });
+  await modal({ titleKey: 'admin.generated_password', dismissible: false,
+    body: h('div', {}, h('p', {}, t('admin.generated_password_once')),
+      h('div', { class: 'temporary-password-row' }, field('admin.generated_password', password), copy)),
+    confirmKey: 'common.close' });
 }
 
 // --- sources editor -----------------------------------------------------------------------------
-function sourcesEditor(initial, { ownerId = '', assignments = [] } = {}) {
+function sourceCode(path) {
+  const split = Math.ceil(path.length / 2);
+  return h('code', { class: 'source-path', title: path, 'aria-label': path },
+    h('span', { class: 'source-path-start' }, path.slice(0, split)),
+    h('span', { class: 'source-path-end' }, h('bdi', { dir: 'ltr' }, path.slice(split))));
+}
+
+function sourcesEditor(initial, { ownerId = '' } = {}) {
   const list = initial.map((s) => ({ ...s }));
   const box = h('div', { class: 'sources-editor settings-rc17-sources' });
   const sourcePath = (path) => path.startsWith('/') ? path : '/data/' + path;
@@ -157,11 +177,11 @@ function sourcesEditor(initial, { ownerId = '', assignments = [] } = {}) {
       const source = changed || list.find((item) => item.path === error.params?.path || item.dest === error.params?.path) || list.at(-1);
       if (!source) throw error;
       source.error = overlapMessage(error);
-      if (source.errorNode) { source.errorNode.textContent = '⊗ ' + source.error; source.errorNode.hidden = false; }
+      if (source.errorNode) { source.errorNode.textContent = '⚠ ' + source.error; source.errorNode.hidden = false; }
       return false;
     }
   };
-  const pickerOptions = { ownerId, ownedSources: assignments };
+  const pickerOptions = { ownerId };
   const render = () => mount(box,
     list.length ? table(['admin.src_path', 'admin.src_dest', 'admin.src_label', ''], list.map((s, i) => {
       const dest = h('input', { type: 'text', value: s.dest === s.path ? '' : (s.dest || ''), placeholder: t('admin.src_dest_same'),
@@ -176,9 +196,9 @@ function sourcesEditor(initial, { ownerId = '', assignments = [] } = {}) {
         if (selected) { s.dest = selected.path; dest.value = selected.path; await validate(s); }
       });
       const errorId = 'source-error-' + Math.random().toString(36).slice(2);
-      s.errorNode = h('small', { id: errorId, class: 'field-error', role: 'alert', hidden: !s.error }, s.error ? '⊗ ' + s.error : '');
+      s.errorNode = h('small', { id: errorId, class: 'field-error', role: 'alert', hidden: !s.error }, s.error ? '⚠ ' + s.error : '');
       dest.setAttribute('aria-describedby', errorId);
-      return h('tr', {}, h('td', {}, h('code', {}, sourcePath(s.path)), s.errorNode), h('td', {}, dest, browseDest), h('td', {}, label),
+      return h('tr', {}, h('td', {}, sourceCode(sourcePath(s.path)), s.errorNode), h('td', {}, dest, browseDest), h('td', {}, label),
         h('td', {}, iconButton('common.remove', 'trash', s.label || s.path, () => { list.splice(i, 1); render(); }, true)));
     })) : h('p', { class: 'muted' }, t('admin.no_sources')),
     button('admin.add_source', async () => {
@@ -212,8 +232,11 @@ export async function users(main, state) {
     if (u?.fixed || state.user.role !== 'admin') unavailable(role, u?.fixed ? 'settings_rc17.builtin_role_locked' : 'settings_rc17.admin_role_only');
     const password = h('input', { type: 'password', autocomplete: 'new-password', placeholder: t('admin.password_generate_hint') });
     let availability = null, availabilityRequest = 0;
-    const usernameError = (value) => !value.trim() ? t('validation.required') :
-      !/^[A-Za-z0-9._-]{3,40}$/.test(value.trim()) ? t('error.invalid_username') :
+    const usernameError = (value) => !value ? t('validation.required') :
+      /\s/.test(value) ? t('admin.username_spaces') +
+        (/[^A-Za-z0-9._\s-]/.test(value) ? ' ' + t('admin.username_character', { character: value.match(/[^A-Za-z0-9._\s-]/)[0] }) : '') :
+      value.length < 3 ? t('admin.username_short') : value.length > 40 ? t('admin.username_long') :
+      /[^A-Za-z0-9._-]/.test(value) ? t('admin.username_character', { character: value.match(/[^A-Za-z0-9._-]/)[0] }) :
         value.trim().toLowerCase() === 'admin' && !u?.fixed ? t('error.reserved_admin_username') :
           availability?.username === value.trim() && !availability.available ? t('error.username_taken') : '';
     bindFieldValidation(username, usernameError);
@@ -234,25 +257,10 @@ export async function users(main, state) {
       username.addEventListener('blur', () => { if (username.value.trim() && !usernameError(username.value)) checkUsername(); });
       username.addEventListener('input', () => { availabilityRequest++; if (username.getAttribute('aria-invalid') === 'true') checkUsername(false); });
     }
-    const passwordRules = () => {
-      const value = password.value;
-      const classes = [/\p{Ll}/u, /\p{Lu}/u, /\p{Nd}/u, /[^\p{L}\p{N}]/u].filter((pattern) => pattern.test(value)).length;
-      return [
-        ['error.password_too_short', value.length >= (d.password_min_length || 12)],
-        ['error.password_too_simple', classes >= 3 || value.length >= 20],
-        ['error.password_contains_username', !username.value.trim() || !value.toLowerCase().includes(username.value.trim().toLowerCase())],
-      ];
-    };
-    const checklist = h('ul', { class: 'password-checklist', 'aria-label': t('admin.password_check.title') });
-    const updateChecklist = () => mount(checklist, passwordRules().map(([key, valid]) => h('li', {
-      class: valid ? 'ok' : 'muted' }, h('span', { 'aria-hidden': 'true' }, valid ? '✓ ' : '✗ '),
-    h('span', { class: 'sr-only' }, t(valid ? 'admin.password_check.met' : 'admin.password_check.unmet'), ' '),
-    t(key, { min_length: d.password_min_length || 12 }))));
-    bindFieldValidation(password, (value) => !value ? '' : passwordRules().filter(([, valid]) => !valid)
-      .map(([key]) => t(key, { min_length: d.password_min_length || 12 })).join(' '));
-    password.addEventListener('input', updateChecklist);
-    username.addEventListener('input', updateChecklist);
-    updateChecklist();
+    const checklist = passwordChecklist(password, { username: () => username.value,
+      minLength: d.password_min_length || 12, generated: true });
+    bindFieldValidation(password, checklist.validate);
+    username.addEventListener('input', checklist.render);
     const groups = h('div', { class: 'checks' }, d.groups.map((g) => h('label', {},
       h('input', { type: 'checkbox', value: g.id, checked: u?.groups?.includes(g.id) }), ' ', g.name)));
     const groupField = field('admin.groups', d.groups.length ? groups : h('div', {},
@@ -261,11 +269,10 @@ export async function users(main, state) {
     const updateGroups = () => { groupField.hidden = role.value !== 'user'; };
     role.addEventListener('change', updateGroups);
     updateGroups();
-    const src = sourcesEditor(u?.sources || [], { ownerId: u?.id || '', assignments: d.users.flatMap((owner) =>
-      owner.sources.map((source) => ({ path: source.path, owner: owner.username, owner_id: owner.id }))) });
+    const src = sourcesEditor(u?.sources || [], { ownerId: u?.id || '' });
     const error = h('p', { class: 'context-message error settings-rc17-inline-error', role: 'alert', hidden: true, tabindex: '-1' });
     const passwordField = field('admin.password', password);
-    passwordField.appendChild(checklist);
+    passwordField.appendChild(checklist.el);
     const body = h('div', { class: 'form settings-rc17-user-dialog' }, field('admin.username', username, u ? undefined : 'admin.username_rules'),
       u ? h('small', { class: 'hint' }, username.title) : null, groupField,
       h('h3', {}, t('admin.sources')), src.el, field('admin.role', role), !u ? passwordField : null, error);
@@ -312,7 +319,7 @@ export async function users(main, state) {
     h('td', {}, h('strong', {}, u.username), u.fixed ? ' ' : null, u.fixed ? badge(t('admin.fixed'), 'muted') : null),
     h('td', {}, t('role.' + u.role)), h('td', {}, u.active ? badge(t('admin.active'), 'ok') : badge(t('admin.inactive'), 'warn')),
     h('td', {}, u.groups.map(groupName).join(', ')),
-    h('td', {}, u.sources.map((s) => h('div', {}, h('code', {}, s.path.startsWith('/') ? s.path : '/data/' + s.path),
+    h('td', {}, u.sources.map((s) => h('div', {}, sourceCode(s.path.startsWith('/') ? s.path : '/data/' + s.path),
       h('span', { class: 'muted' }, ' → ' + (!s.dest || s.dest === s.path ? t('admin.src_dest_same') : s.dest))))),
     h('td', { class: 'settings-rc17-actions-cell' }, h('div', { class: 'settings-rc17-row-actions' }, edit, remove,
       rowMenu(u.username, [{ key: 'admin.reset_password', reason: !allowed ? 'settings_rc17.admin_role_only' : null, action: async () => {

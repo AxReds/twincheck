@@ -100,10 +100,14 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
         previous: [], info: { size: 30, files: harness.databaseInventory.files.total, open_jobs: 0,
           last_update: '2026-11-25T10:00:00Z', inventory: harness.databaseInventory },
       });
-      if (url.pathname === '/api/picker') return response({ root: '/data', path: '', total: 2, entries: [
-        { name: 'pippo', path: 'pippo', directory: true, selectable: true },
+      if (url.pathname === '/api/picker') {
+        const conflict = url.searchParams.get('owner_id') !== 'pippo-fixture'
+          ? { relation: 'same', path: '/data/pippo', owner: 'pippo', owner_id: 'pippo-fixture' } : null;
+        return response({ root: '/data', path: '', current_selectable: false, total: 2, entries: [
+        { name: 'pippo', path: 'pippo', directory: true, selectable: !conflict, overlap: conflict },
         { name: 'free', path: 'free', directory: true, selectable: true },
       ] });
+      }
       if (url.pathname === '/api/picker/validate') return response({ path: body.path, absolute_path: '/data/' + body.path });
       if (url.pathname === '/api/me/theme') return response({ ok: true });
       if (url.pathname === '/api/setup/check-token') return body.token === 'synthetic-token'
@@ -179,7 +183,10 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await page.getByRole('button', { name: 'Test Connection', exact: true }).click();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     const passwords = page.locator('main input[type="password"]');
+    assert.equal(await page.locator('main .password-checklist li').count(), 0);
+    assert.equal(await page.locator('main .password-empty').isVisible(), true);
     await passwords.nth(0).fill('short');
+    assert.equal(await page.locator('main .password-checklist li').count(), 3);
     await passwords.nth(1).fill('short');
     await page.getByRole('button', { name: 'Next', exact: true }).click({ force: true });
     assert.equal(await passwords.nth(0).getAttribute('aria-invalid'), 'true');
@@ -479,15 +486,15 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await page.locator('.sources-editor > button').click();
     const owned = page.locator('.picker-dialog tr[data-path="pippo"]');
     assert.equal(await owned.getAttribute('aria-disabled'), 'true');
-    assert.equal(await owned.getAttribute('title'), 'Overlaps /data/pippo (pippo)');
-    assert.equal(await owned.getByRole('button').isDisabled(), true);
-    assert.ok(await owned.getByRole('button').getAttribute('aria-description'));
+    assert.equal(await owned.getAttribute('title'), 'Already used by pippo. Folders of different users must not overlap.');
+    assert.equal(await owned.locator('.picker-owner').innerText(), 'pippo');
+    assert.equal(await owned.getByRole('button').getAttribute('aria-label'), 'Open Folder · pippo');
     await page.evaluate(() => { window.rc18Validation.failSource = true; });
     await page.locator('.picker-dialog tr[data-path="free"]').click();
     await page.locator('.picker-dialog .actions .primary').click();
     await page.locator('.picker-dialog').waitFor({ state: 'detached' });
     await page.waitForFunction(() => document.querySelector('.sources-editor .field-error')?.hidden === false);
-    assert.equal(await page.locator('.sources-editor .field-error').innerText(), '⊗ Overlaps /data/pippo (pippo)');
+    assert.equal(await page.locator('.sources-editor .field-error').innerText(), '⚠ Overlaps /data/pippo (pippo)');
     assert.equal(await page.locator('.settings-rc17-inline-error').isVisible(), false);
     assert.equal(await page.evaluate(() => window.rc18Validation.requests.some((r) => r.path === '/api/admin/sources/validate')), true);
     await page.evaluate(() => { window.rc18Validation.failSource = false; });
@@ -764,8 +771,12 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
         await i18n.setLanguage(code);
         return ['validation.required', 'validation.invalid', 'validation.pending', 'toast.ok', 'toast.info', 'toast.warn', 'toast.error',
           'admin.password_check.title', 'admin.password_check.met', 'admin.password_check.unmet',
+          'common.copy', 'admin.password_generated', 'admin.password_copied', 'admin.password_copy_manual',
+          'admin.username_spaces', 'admin.username_character', 'admin.username_short', 'admin.username_long',
+          'picker.show_files', 'picker.modified', 'picker.used_by', 'picker.up', 'picker.at_root', 'picker.selected_current',
+          'picker.data_root', 'picker.blocked_same', 'picker.blocked_inside', 'picker.blocked_contains',
           'review.list', 'review.back_to_list', 'review.decision_label', 'review.organizing_help', 'review.writing_help',
-          'review.clear_unsaved_title', 'review.clear_unsaved'].map((key) => i18n.t(key)).concat(
+          'review.clear_unsaved_title', 'review.clear_unsaved'].map((key) => i18n.t(key, { character: '!', path: '/data/pippo', owner: 'pippo' })).concat(
           i18n.t('validation.confirm_token', { token: 'RESET' }), i18n.t('admin.source_overlap', { path: '/data/pippo', owner: 'pippo' }));
       }, code);
       assert.ok(texts.every((text) => text && !/\{\w+\}|^…$/.test(text)), code);

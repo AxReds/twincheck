@@ -197,6 +197,23 @@ def display_path(data_dir: str, user: dict, path: str | None) -> str | None:
     return os.path.relpath(path, data_dir)
 
 
+def assignment_conflict(vault_data: dict, user_id: str, path: str, data_dir: str) -> dict | None:
+    """Describe the first other-owner source/destination overlapping a confined path."""
+    candidate = os.path.realpath(os.path.join(data_dir, path))
+    for uid, other in vault_data.get("users", {}).items():
+        if uid == user_id:
+            continue
+        for source in other.get("sources", []):
+            for assigned in sorted({source["path"], source.get("dest") or source["path"]}):
+                real = os.path.realpath(os.path.join(data_dir, assigned))
+                relation = ("same" if candidate == real else "inside" if is_within(candidate, real) else
+                            "contains" if is_within(real, candidate) else None)
+                if relation:
+                    return {"relation": relation, "path": os.path.relpath(real, os.path.realpath(data_dir)),
+                            "owner": other["username"], "owner_id": uid}
+    return None
+
+
 def validate_sources(vault_data: dict, user_id: str, sources: list[dict], data_dir: str) -> list[dict]:
     """Normalise and validate a user's source list.
 
@@ -226,12 +243,6 @@ def validate_sources(vault_data: dict, user_id: str, sources: list[dict], data_d
         for sid_b, b in mine[i + 1:]:
             if sid_a != sid_b and overlap(a, b):
                 raise PathError("source_nested_own")
-    for uid, other in vault_data.get("users", {}).items():
-        if uid == user_id:
-            continue
-        for o in other.get("sources", []):
-            for op_ in {o["path"], o.get("dest") or o["path"]}:
-                for _, p in mine:
-                    if overlap(p, op_):
-                        raise PathError("source_overlap_other_user")
+    if any(assignment_conflict(vault_data, user_id, path, data_dir) for _, path in mine):
+        raise PathError("source_overlap_other_user")
     return clean

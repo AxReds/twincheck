@@ -56,12 +56,33 @@ def _picker_path(req: Request, purpose: str, path: str, create: bool = False):
         fail(400, exc.code)
 
 
+def _picker_owner(req: Request, owner):
+    if owner is None:
+        return req.user["id"]
+    if not isinstance(owner, str):
+        fail(400, "invalid_value", field="owner_id")
+    require(req, "manage_users")
+    target = common.app().user(owner) if owner else None
+    if owner and not target:
+        fail(404, "not_found")
+    if target and req.user["role"] == "administrator" and target["role"] != "user":
+        fail(403, "forbidden")
+    return owner
+
+
+def _picker_conflict(owner, path):
+    core = common.app()
+    conflict = access.assignment_conflict(core.vault.snapshot(), owner, str(path), str(core.settings.data_dir))
+    return {**conflict, "path": "/data/" + conflict["path"]} if conflict else None
+
+
 @router.get("/api/picker", maintenance_ok=True)
 def picker(req: Request):
     purpose = req.query.get("purpose", "folder")
     root, target = _picker_path(req, purpose, req.query.get("path", ""))
     if not target.is_dir():
         fail(400, "not_a_directory")
+    owner = _picker_owner(req, req.query.get("owner_id")) if purpose == "folder" else None
     off, limit = paging(req, 200, 500)
     rows = []
     if purpose == "folder" and target == root and not is_admin(req):
@@ -85,6 +106,8 @@ def picker(req: Request):
                          "selectable": False, "size": None, "date": None})
             continue
         directory = resolved.is_dir()
+        if purpose == "folder" and not directory and req.query.get("show_files") != "1":
+            continue
         suffix = resolved.suffix.lower()
         if purpose in ("database", "database_new") and (
                 directory or resolved.parent != root or suffix not in (".sqlite3", ".db") or
@@ -92,11 +115,15 @@ def picker(req: Request):
             continue
         selectable = directory if purpose == "folder" else not directory and (
             suffix in (".sqlite3", ".db") if purpose.startswith("database") else suffix == ".tcarc")
+        conflict = _picker_conflict(owner, resolved) if purpose == "folder" and directory else None
         rows.append({"name": os.path.basename(name), "path": path, "directory": directory,
-                     "selectable": selectable, "size": None if directory else stat.st_size,
+                     "selectable": selectable and not conflict, "overlap": conflict,
+                     "size": None if directory else stat.st_size,
                      "date": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat().replace("+00:00", "Z")})
     rows.sort(key=lambda row: (not row["directory"], row["name"]))
     return JSONResponse({"root": "/data" if purpose == "folder" else "/state", "path": "" if target == root else os.path.relpath(target, root),
+                         "current_selectable": purpose == "folder" and target != root and not _picker_conflict(owner, target),
+                         "current_overlap": _picker_conflict(owner, target) if purpose == "folder" and target != root else None,
                          "entries": rows[off:off + limit], "total": len(rows), "offset": off})
 
 
@@ -121,6 +148,9 @@ def picker_validate(req: Request):
     if purpose == "folder":
         if not target.is_dir() or target == root:
             fail(400, "source_is_data_root" if target == root else "not_a_directory")
+        conflict = _picker_conflict(_picker_owner(req, body.get("owner_id")), target)
+        if conflict:
+            fail(400, "source_overlap_other_user", **conflict)
     elif purpose.startswith("database"):
         if target.parent != root or target.suffix.lower() not in (".sqlite3", ".db") or target.is_dir():
             fail(400, "bad_sqlite_name")

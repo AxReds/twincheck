@@ -2,7 +2,7 @@
 import { h, mount, field, button, toast, instant, bindFieldValidation, validateFields, fieldError, actionAvailability, primaryAvailability, fieldsValid } from '../dom.js';
 import { t } from '../i18n.js';
 import { post } from '../api.js';
-import { kv, langSelect } from '../components.js';
+import { kv, langSelect, passwordChecklist } from '../components.js';
 
 export function renderSetup(root, state) {
   const s = { step: 0, token: '', db: { type: 'sqlite', filename: 'twincheck.sqlite3', host: '', port: 3306, database: 'twincheck', user: '', password: '' },
@@ -88,8 +88,8 @@ export function renderSetup(root, state) {
   const stepAdmin = () => {
     const p1 = h('input', { type: 'password', autocomplete: 'new-password', value: s.password, required: true });
     const p2 = h('input', { type: 'password', autocomplete: 'new-password', value: s.password2, required: true });
-    bindFieldValidation(p1, (value) => !value ? t('validation.required') :
-      value.length < 12 ? t('error.password_too_short', { min_length: 12 }) : '');
+    const checklist = passwordChecklist(p1, { username: () => 'admin' });
+    bindFieldValidation(p1, checklist.validate);
     bindFieldValidation(p2, (value) => !value ? t('validation.required') : value !== p1.value ? t('error.password_mismatch') : '');
     const next = h('button', { type: 'submit', class: 'btn primary' }, t('common.next'));
     const available = () => primaryAvailability(next, fieldsValid(p1, p2), t('setup.password_rules'), () => validateFields(p1, p2));
@@ -101,7 +101,7 @@ export function renderSetup(root, state) {
       s.step = 3; render();
     } },
     kv([['setup.admin_username', 'admin']]), h('p', { class: 'hint' }, t('setup.admin_fixed')),
-    field('setup.password', p1, 'setup.password_rules'), field('setup.password_confirm', p2),
+    field('setup.password', p1), checklist.el, field('setup.password_confirm', p2),
     h('div', { class: 'actions' }, next, button('common.back', () => {
       s.password = p1.value; s.password2 = p2.value; s.step = 1; render();
     })));

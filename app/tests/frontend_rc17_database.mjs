@@ -50,10 +50,12 @@ export async function runRc17DatabaseRegressions() {
       case '/api/admin/db/orphans/preview': return response({ counts: { files: 2, duplicate_groups: 0, review_items: 0, plan_items: 0 }, inventory, fingerprint: 'orphan' });
       case '/api/picker': {
         const purpose = parsed.searchParams.get('purpose');
-        const rows = purpose === 'folder' ? [{ name: 'library', path: 'library', directory: true, selectable: true }] :
+        const path = parsed.searchParams.get('path') || '';
+        const rows = purpose === 'folder' ? path ? [] : [{ name: 'library', path: 'library', directory: true, selectable: true }] :
           ['import', 'export'].includes(purpose) ? [{ name: 'sample.tcarc', path: 'sample.tcarc', directory: false, selectable: true, size: 10 },
             { name: 'wrong.db', path: 'wrong.db', directory: false, selectable: true, size: 10 }] : entries;
-        return response({ root: purpose === 'folder' ? '/data' : '/state', path: parsed.searchParams.get('path') || '', total: rows.length, entries: rows });
+        return response({ root: purpose === 'folder' ? '/data' : '/state', path, current_selectable: purpose === 'folder' && Boolean(path),
+          total: rows.length, entries: rows });
       }
       case '/api/picker/validate':
         return rejectValidation ? response({ error: 'already_exists' }, 409) :
@@ -62,6 +64,7 @@ export async function runRc17DatabaseRegressions() {
     }
   };
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
+  const unavailable = (control) => control.getAttribute('aria-disabled') === 'true';
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
   const wait = async (predicate) => {
     for (let i = 0; i < 80; i++) { if (predicate()) return; await tick(); }
@@ -189,9 +192,9 @@ export async function runRc17DatabaseRegressions() {
       assert(!dialog.querySelector('input'), 'Existing picker has a new-name field');
       assert(dialog.querySelectorAll('tbody tr').length === 2, 'Folders or system files exposed');
       const confirm = byText(dialog, 'button', t('picker.select_file'));
-      assert(confirm.disabled && confirm.title, 'Select file enabled without selection');
+      assert(unavailable(confirm) && confirm.title, 'Select file enabled without selection');
       dialog.querySelector('tr[data-path="first.sqlite3"] td:last-child').click();
-      assert(!confirm.disabled && dialog.querySelector('.rc17-picker-selected-row') && dialog.textContent.includes(t('picker.selected', { name: 'first.sqlite3' })), 'Full row selection/label failed');
+      assert(!unavailable(confirm) && dialog.querySelector('.rc17-picker-selected-row') && dialog.textContent.includes(t('picker.selected', { name: 'first.sqlite3' })), 'Full row selection/label failed');
       dialog.querySelector('tr[data-path="first.sqlite3"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
       assert((await selection).absolute_path === '/state/first.sqlite3', 'Double-click did not confirm');
     });
@@ -199,22 +202,22 @@ export async function runRc17DatabaseRegressions() {
       const { selection, dialog } = await openPicker('database_new');
       const input = dialog.querySelector('input');
       const confirm = byText(dialog, 'button', t('picker.create_file'));
-      assert(input && confirm.disabled && dialog.textContent.includes('.sqlite3'), 'Create context missing');
+      assert(input && unavailable(confirm) && dialog.textContent.includes('.sqlite3'), 'Create context missing');
       const enter = (value) => {
         input.value = value; input.dispatchEvent(new Event('input', { bubbles: true }));
         input.dispatchEvent(new Event('blur'));
       };
       enter('first');
-      assert(confirm.disabled && input.getAttribute('aria-invalid') === 'true' &&
+      assert(unavailable(confirm) && input.getAttribute('aria-invalid') === 'true' &&
         dialog.querySelector('.field-error').textContent.includes(t('picker.name_exists')) &&
         dialog.querySelector('.field-error-icon'), 'Existing name not caught inline');
       for (const value of ['../escape', 'bad.txt', '.hidden', 'bad\\name']) {
-        enter(value); assert(confirm.disabled && dialog.querySelector('[role="alert"]').textContent, 'Invalid name accepted: ' + value);
+        enter(value); assert(unavailable(confirm) && dialog.querySelector('[role="alert"]').textContent, 'Invalid name accepted: ' + value);
       }
       enter('fresh');
       rejectValidation = true; confirm.click();
       await wait(() => dialog.querySelector('.field-error')?.textContent.includes(t('picker.name_exists')));
-      assert(dialog.isConnected && confirm.disabled && !document.querySelector('.toast.error')?.textContent.includes(t('picker.name_exists')), 'Server collision went behind dialog or stayed selectable');
+      assert(dialog.isConnected && unavailable(confirm) && !document.querySelector('.toast.error')?.textContent.includes(t('picker.name_exists')), 'Server collision went behind dialog or stayed selectable');
       rejectValidation = false; enter('fresh-again'); confirm.click();
       assert((await selection).absolute_path === '/state/fresh-again.sqlite3', 'Default suffix was not appended');
       const request = requests.filter((request) => request.path === '/api/picker/validate').at(-1);
@@ -243,18 +246,21 @@ export async function runRc17DatabaseRegressions() {
         assert(dialog.querySelector('h2').textContent === t(typeof options === 'string' ? titles[purpose] : options.titleKey), 'Incorrect contextual title');
         const label = purpose === 'folder' ? 'picker.choose_folder' : purpose === 'export' ? 'picker.create_file' : 'picker.select_file';
         const confirm = byText(dialog, 'button', t(label));
-        assert(confirm.disabled && confirm.title, 'Invalid initial confirmation state');
+        assert(unavailable(confirm) && confirm.title, 'Invalid initial confirmation state');
         if (purpose === 'folder') {
-          dialog.querySelector('tbody tr').click(); assert(!confirm.disabled, 'Folder selection not enabled');
+          dialog.querySelector('tbody tr').click(); assert(!unavailable(confirm), 'Folder selection not enabled');
           dialog.querySelector('tbody tr').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-          assert((await selection).absolute_path === '/data/library', 'Folder double click failed');
+          await wait(() => dialog.querySelector('.picker-breadcrumb strong')?.textContent === 'library');
+          assert(!dialog.querySelector('tbody tr') && !unavailable(confirm), 'Empty current folder cannot be selected');
+          confirm.click();
+          assert((await selection).absolute_path === '/data/library', 'Current-folder selection after navigation failed');
         } else if (purpose === 'import') {
           assert(!dialog.querySelector('tr[data-path="wrong.db"]'), 'Import extension filter ignored');
           dialog.querySelector('tr[data-path="sample.tcarc"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
           assert((await selection).absolute_path === '/state/sample.tcarc', 'Import selection failed');
         } else {
           const input = dialog.querySelector('input'); input.value = 'new-archive'; input.dispatchEvent(new Event('input'));
-          assert(!confirm.disabled, 'Export new-file name not accepted');
+          assert(!unavailable(confirm), 'Export new-file name not accepted');
           await cancelPicker(dialog, selection);
         }
       });
@@ -287,7 +293,7 @@ export async function runRc17DatabaseRegressions() {
         main.querySelector('.orphan-maintenance').getAttribute('aria-disabled') === 'true', 'Orphan wizard not locked or lacks a control-level reason');
       await click(wizard, t('common.continue'));
       const confirm = byText(wizard, 'button', t('reset.run'));
-      assert(confirm.getAttribute('aria-disabled') === 'true' && !confirm.disabled && confirm.title, 'Reset confirmation lacks a tabbable disabled reason');
+      assert(unavailable(confirm) && !confirm.disabled && confirm.title, 'Reset confirmation lacks a tabbable disabled reason');
       await click(wizard, t('common.back'));
       assert(wizard.textContent.includes(t('reset.deleted')) && fieldset.disabled, 'Confirmation Back lost preview lock');
       await click(wizard, t('common.back'));
@@ -320,7 +326,7 @@ export async function runRc17DatabaseRegressions() {
         await check('P44 translated context ' + locale + ' ' + purpose, async () => {
           const { selection, dialog } = await openPicker(purpose);
           assert(!dialog.textContent.includes('…') && !/\{\w+\}/.test(dialog.textContent), 'Untranslated contextual picker');
-          assert(dialog.querySelector('.primary').disabled, 'Unselected picker can confirm');
+          assert(unavailable(dialog.querySelector('.primary')), 'Unselected picker can confirm');
           if (purpose === 'database_new') {
             const input = dialog.querySelector('input'); input.value = 'first'; input.dispatchEvent(new Event('input'));
             input.dispatchEvent(new Event('blur'));

@@ -149,6 +149,35 @@ Field errors, dialog/wizard messages, card/table empty states, row states, picke
 selection and field help remain contextual. Unexpected modal errors stay next to
 the dialog buttons rather than appearing behind the dialog.
 
+## Users and Shared Path Picker (rc.19)
+
+New User reports spaces, the first disallowed character, and the 3/40-character
+limits directly below Username, before its help. Empty optional passwords show
+neutral generation guidance; password rules appear only after typing. Setup and
+Change My Password use the same checklist without green checks on empty input.
+Temporary Password is a receipt, not a cancellable operation: Copy plus Close,
+no Cancel/Escape/outside dismissal. The labeled read-only field is monospace;
+generated credentials exclude `0`, `O`, `1`, `l`, `I`. Clipboard-unavailable/denied
+contexts select the text and explicitly instruct Ctrl+C instead of claiming a copy.
+
+All path contexts use the shared picker. Folder mode has Up/breadcrumbs, unchecked
+Show Files, Name/Modified/Used By/chevron columns, line icons and roving listbox
+keyboard focus. Click selects; double-click/chevron/Enter/Right opens; Left/Backspace
+goes up; arrows move. No selected row means the current folder, including an empty
+one; clicking blank list space returns to it. `/data` itself remains prohibited.
+The server returns current-folder and per-row ownership conflicts (same, inside,
+contains) with one lock/username badge format and precise translated reasons.
+Selection and source-assignment APIs recheck those same source/destination rules;
+the client never decides ownership from a cached users list. Editing an owner
+permits that owner's existing assignments. Source paths remain single-line,
+middle-ellipsized, with full-path tooltips.
+
+Existing-file database/archive modes retain purpose-specific extension and root
+allowlists; new-file modes require an unused file name. Database selection remains
+limited to files directly in `/state`. File modes show selectable purpose-allowed
+files; folder-mode files are always unselectable. All modes preserve traversal,
+symlink-escape, recovery-mode and role checks.
+
 `GET /api/counters` computes database-only scoped snapshots: undecided duplicate
 groups, distinct metadata files to review, a valid unapplied Organize preview and
 running jobs. Zero is hidden, values above 999 render as `999+` with the full accessible

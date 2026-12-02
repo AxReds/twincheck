@@ -2388,7 +2388,8 @@ await test('rc.16 P17/P17b: picker, exact test invalidation and same-database re
   const dialog = document.querySelector('.picker-dialog');
   assert(dialog?.open && !dialog.textContent.includes('not-a-database.txt') && !dialog.textContent.includes('folder/'),
     'picker failed to open or permits unsupported files');
-  assert(dialog.querySelectorAll('th').length === 3, 'picker lacks name/size/date columns');
+  assert([...dialog.querySelectorAll('th')].map((node) => node.textContent).join('|') ===
+    [t('picker.name'), t('picker.modified'), t('picker.used_by'), ''].join('|'), 'picker lacks Name/Modified/Used By/chevron columns');
   [...dialog.querySelectorAll('tbody tr')].find((node) => node.textContent.includes('synthetic.sqlite3')).click();
   [...dialog.querySelectorAll('button')].find((node) => node.textContent === t('picker.select_file')).click(); await sleep(); await sleep();
   [...panel.querySelectorAll('button')].find((node) => node.textContent === t('db.test_new')).click(); await sleep(); await sleep();

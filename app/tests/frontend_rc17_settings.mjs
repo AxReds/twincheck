@@ -113,7 +113,7 @@ export async function runRc17SettingsRegressions(page, base) {
     assert.equal(await remove.getAttribute('title'), 'The built-in admin cannot be removed');
     assert.match(await remove.getAttribute('aria-label'), /The built-in admin cannot be removed/);
     assert.equal(await page.locator('main .back-link').count(), 0);
-    const heading = await page.locator('.settings-rc17-page-heading').boundingBox();
+    const heading = await page.locator('.page-heading').boundingBox();
     const create = await page.getByRole('button', { name: 'New User', exact: true }).boundingBox();
     assert.ok(create.x > heading.x + heading.width / 2);
     assert.equal(await fixed().locator('td').first().evaluate((node) => getComputedStyle(node).verticalAlign), 'middle');
@@ -191,7 +191,7 @@ export async function runRc17SettingsRegressions(page, base) {
     assert.equal(await role.isDisabled(), true);
     assert.ok(await role.getAttribute('aria-description'));
     await cancel();
-    assert.ok((await pippo().innerText()).includes('/data/pippo'));
+    assert.equal(await pippo().locator('.source-path').getAttribute('title'), '/data/pippo');
     assert.ok((await pippo().innerText()).includes('Same as source'));
   });
 

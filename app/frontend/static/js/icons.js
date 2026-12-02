@@ -3,6 +3,10 @@ import { h } from './dom.js';
 import { t } from './i18n.js';
 
 const shapes = {
+  folder: ['M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'],
+  lock: [['rect', { x: 5, y: 10, width: 14, height: 11, rx: 2 }], 'M8 10V6a4 4 0 0 1 8 0v4'],
+  'arrow-up': ['M12 20V4', 'm5 11 7-7 7 7'],
+  'chevron-right': ['m9 5 7 7-7 7'],
   pencil: ['m16 3 5 5', 'M3 21l4-1L21 6a2 2 0 0 0-4-4L3 16z'],
   trash: ['M3 6h18', 'M8 6V3h8v3', 'M5 6l1 15h12l1-15', 'M10 10v7', 'M14 10v7'],
   house: ['M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8', 'M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],

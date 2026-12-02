@@ -46,6 +46,34 @@ export function langSelect(locales, onChange) {
   return select;
 }
 
+export function passwordChecklist(input, { username = () => '', minLength = 12, generated = false } = {}) {
+  const rules = () => {
+    const value = input.value;
+    const classes = [/\p{Ll}/u, /\p{Lu}/u, /\p{Nd}/u, /[^\p{L}\p{N}]/u].filter((pattern) => pattern.test(value)).length;
+    const name = username().trim().toLowerCase();
+    return [
+      ['error.password_too_short', value.length >= minLength],
+      ['error.password_too_simple', classes >= 3 || value.length >= 20],
+      ['error.password_contains_username', Boolean(value) && (!name || !value.toLowerCase().includes(name))],
+    ];
+  };
+  const neutral = h('p', { class: 'hint password-empty' }, t(generated ? 'admin.password_generated' : 'setup.password_rules'));
+  const checklist = h('ul', { class: 'password-checklist', 'aria-label': t('admin.password_check.title') });
+  const render = () => {
+    neutral.hidden = Boolean(input.value);
+    checklist.hidden = !input.value;
+    mount(checklist, input.value ? rules().map(([key, valid]) => h('li', { class: valid ? 'ok' : 'muted' },
+      h('span', { 'aria-hidden': 'true' }, valid ? '✓ ' : '✗ '),
+      h('span', { class: 'sr-only' }, t(valid ? 'admin.password_check.met' : 'admin.password_check.unmet'), ' '),
+      t(key, { min_length: minLength }))) : []);
+  };
+  input.addEventListener('input', render);
+  render();
+  return { el: h('div', { class: 'password-guidance' }, neutral, checklist), render,
+    validate: () => !input.value ? generated ? '' : t('validation.required') :
+      rules().filter(([, valid]) => !valid).map(([key]) => t(key, { min_length: minLength })).join(' ') };
+}
+
 let dismissCombo = null;
 document.addEventListener('pointerdown', (event) => { if (dismissCombo) dismissCombo(event); });
 
@@ -516,37 +544,6 @@ export async function sourceSelect(allowAll = false, scope = 'user') {
     allowAll ? h('option', { value: '' }, t('sources.all')) : null,
     data.sources.map((s) => h('option', { value: s.id }, s.label + (s.same_as_source ? '' : ' → ' + s.dest))));
   return { select: sel, sources: data.sources, canBrowse: data.can_browse, scanSelection: data.scan_selection };
-}
-
-export function folderBrowser(onPick, start = '', selectedPath = null) {
-  const box = h('div', { class: 'browser' });
-  let currentPath = null;
-  let choose = null;
-  const mark = () => {
-    if (!choose || !selectedPath) return;
-    const selected = currentPath === selectedPath();
-    choose.classList.toggle('primary', selected);
-    choose.setAttribute('aria-pressed', String(selected));
-  };
-  box.addEventListener('po:folder-selected', mark);
-  const load = async (path) => {
-    if (path === null) { mount(box); return; }
-    let data;
-    try { data = await get('/api/fs/browse?path=' + encodeURIComponent(path)); } catch (e) { toast(e.message, 'error'); return; }
-    const parent = data.path.includes('/') ? data.path.slice(0, data.path.lastIndexOf('/')) : '';
-    currentPath = data.path;
-    choose = button('browser.choose', () => { onPick(data.path); mark(); }, selectedPath ? 'small' : 'primary small');
-    mount(box,
-      h('div', { class: 'browser-head' }, h('code', {}, data.display_path || data.path || '.'),
-        choose),
-      h('ul', { class: 'browser-list' },
-        data.path && data.path !== data.root ? h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => load(parent) }, '..')) : null,
-        data.dirs.map((d) => h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => load((data.path ? data.path + '/' : '') + d) }, d + '/')))));
-    mark();
-  };
-  box.addEventListener('po:folder-browse', (event) => load(event.detail));
-  load(start);
-  return box;
 }
 
 export function kv(pairs) {

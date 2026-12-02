@@ -2,7 +2,7 @@
 import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability, bindFieldValidation, validateFields, fieldError, clearFieldError } from '../dom.js';
 import { t, fmt, has } from '../i18n.js';
 import { get, post } from '../api.js';
-import { jobList, jobCard, jobLabel, verificationBreakdown, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope, inlineNote, pageHeader } from '../components.js';
+import { jobList, jobCard, jobLabel, verificationBreakdown, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope, inlineNote, pageHeader, passwordChecklist } from '../components.js';
 import { list as reviewQueue, listReturnLink, detailNavigation, restoreListScroll, trackListScroll } from './review.js';
 import { renderDashboard, analysisNotice as missingAnalysisNotice } from '../dashboard.js';
 import { pickPath } from '../picker.js';
@@ -750,8 +750,9 @@ export async function me(main, state) {
   const cur = h('input', { type: 'password', autocomplete: 'current-password' });
   const p1 = h('input', { type: 'password', autocomplete: 'new-password' });
   const p2 = h('input', { type: 'password', autocomplete: 'new-password' });
+  const checklist = passwordChecklist(p1, { username: () => state.user.username });
   bindFieldValidation(cur, (value) => !value ? t('validation.required') : '');
-  bindFieldValidation(p1, (value) => !value ? t('validation.required') : '');
+  bindFieldValidation(p1, checklist.validate);
   bindFieldValidation(p2, (value) => !value ? t('validation.required') : value !== p1.value ? t('error.password_mismatch') : '');
   page(main, 'me.title', null,
     state.user.must_change_password ? h('p', { class: 'context-message warn' }, t('me.must_change')) : null,
@@ -774,6 +775,6 @@ export async function me(main, state) {
       } finally {
         if (submit?.isConnected) actionAvailability(submit, true, '');
       }
-    } }, h('h2', {}, t('user.change_password')), field('me.current', cur), field('me.new', p1, 'setup.password_rules'), field('me.confirm', p2),
+    } }, h('h2', {}, t('user.change_password')), field('me.current', cur), field('me.new', p1), checklist.el, field('me.confirm', p2),
     h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn primary' }, t('common.save')))));
 }

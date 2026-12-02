@@ -86,13 +86,26 @@ not the operational database: no recovery password or back door is added. The
 existing console password-reset procedure works without the database. The master
 key and intact vault are still required.
 
-Browse dialogs select library folders inside `/data` and databases/archives inside
-`/state`, with breadcrumbs, size/date columns, keyboard controls and Escape.
+One shared Browse dialog selects library folders inside `/data` and purpose-allowed
+databases/archives inside `/state`. It has Up, clickable breadcrumbs, Name/Modified/
+Used By columns and keyboard navigation. Folder contexts hide files by default;
+Show Files displays them grey and unselectable. A single click selects a folder;
+double-click, the chevron, Enter or Right opens it. Left/Backspace goes up, and
+Up/Down moves focus. With no selected row, Choose This Folder chooses the current
+folder, including an empty one. The `/data` root cannot be chosen. Server-computed
+lock/name badges explain same-folder, inside-folder and containing-folder ownership
+conflicts, and the API enforces the same rules again.
 Creation accepts a new file name only. Traversal and symlinks escaping the root are
 rejected again on selection. Existing browser upload remains available for archives
 on the client device; folder-name settings are names, not filesystem paths.
 TwinCheck cannot see host paths: fix the `/state` volume mapping in Portainer or
 Compose first if the host folder moved.
+
+Usernames report specific spaces, characters and length errors below their field.
+An empty optional password shows neutral generation guidance, not failed rules.
+The Temporary Password receipt has Copy and Close, without Cancel or Escape/outside
+dismissal. Generated passwords omit `0/O` and `1/l/I`. Copy selects the text and
+explains Ctrl+C when the Clipboard API is unavailable on plain HTTP LAN addresses.
 
 Home, Duplicates, Metadata and History use current assigned folders, not old owner
 IDs alone. Destinations and reserved duplicate folders are not analysis sources.

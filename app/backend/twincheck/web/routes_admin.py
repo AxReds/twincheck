@@ -68,7 +68,7 @@ def users(req: Request):
 @router.get("/api/admin/users/available")
 def username_available(req: Request):
     require(req, "manage_users")
-    username = req.query.get("username", "").strip()
+    username = req.query.get("username", "")
     existing = common.app().user_by_name(username)
     reason = ("reserved_admin_username" if username.casefold() == "admin" else
               "invalid_username" if not USERNAME_RE.fullmatch(username) else
@@ -114,11 +114,13 @@ def create_user(req: Request):
     require(req, "manage_users")
     core = common.app()
     body = req.json()
-    username = (body.get("username") or "").strip()
+    username = body.get("username") or ""
     role = body.get("role", "user")
+    if not isinstance(username, str):
+        fail(400, "invalid_username")
     if username.casefold() == "admin":
         fail(400, "reserved_admin_username")
-    if not USERNAME_RE.match(username):
+    if not USERNAME_RE.fullmatch(username):
         fail(400, "invalid_username")
     if role not in ("user", "administrator"):
         fail(400, "invalid_role")

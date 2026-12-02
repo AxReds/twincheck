@@ -103,10 +103,12 @@ export function excludedNames(scan, defaults) {
   search.addEventListener('input', renderList);
   const patternField = field('exclusions.pattern', addPattern);
   patternField.appendChild(addError);
+  const searchField = field('filters.search', search);
+  searchField.appendChild(count);
   mount(box,
     h('p', { class: 'hint settings-rc17-exclusions-help' }, t('exclusions.next_analysis'), ' ', t('exclusions.internal')),
     h('div', { class: 'settings-rc17-exclusion-add' }, patternField, field('exclusions.description', addDescription), add),
-    h('div', { class: 'settings-rc17-exclusions-toolbar' }, count, field('filters.search', search)),
+    h('div', { class: 'settings-rc17-exclusions-toolbar' }, searchField),
     list, button('exclusions.restore', async () => {
       if (await modal({ titleKey: 'exclusions.restore', body: h('p', {}, t('exclusions.restore_confirm')) })) {
         rows = defaults.map((pattern) => ({ pattern, description: '' })); search.value = ''; renderList();

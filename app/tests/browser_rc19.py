@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 
 from browser_rc16 import application_server, sign_in
 from browser_rc18 import ready, assert_page_invariants
-from helpers import Instance, STRONG
+from helpers import Instance, STRONG, make_user, write
 from test_rc14 import library
 
 
@@ -77,6 +77,133 @@ def field_accessibility(page):
     assert not invalid, (page.url, invalid)
 
 
+def users_picker_gate(page, base, suffix):
+    page.goto(base + "/#/admin/users")
+    page.get_by_role("button", name="New User", exact=True).click()
+    user = page.locator('.settings-rc17-user-dialog input[autocomplete="off"]').first
+    password = page.locator('.settings-rc17-user-dialog input[type="password"]')
+    field_accessibility(page)
+    for value, expected in (("pi ppo!", "Spaces are not allowed."),
+                            ("ab", "At least 3 characters."), ("a" * 41, "At most 40 characters.")):
+        user.fill(value)
+        user.blur()
+        error = page.locator(".settings-rc17-user-dialog .field-error").first
+        assert expected in error.inner_text(), error.inner_text()
+        assert error.bounding_box()["y"] < page.locator(".settings-rc17-user-dialog .field > .hint").first.bounding_box()["y"]
+    user.fill("new-fixture")
+    assert page.locator(".password-empty").inner_text() == "A strong password will be generated"
+    assert not page.locator(".password-checklist").is_visible()
+    assert page.locator(".password-checklist li").count() == 0
+    password.fill("a")
+    assert page.locator(".password-checklist").is_visible()
+    assert page.locator(".password-checklist li.ok").count() == 1
+    assert page.locator(".password-checklist li").count() == 3
+    password.fill("")
+    page.locator(".sources-editor > button").click()
+    dialog = page.locator(".picker-dialog")
+    dialog.locator('[role="option"]').first.wait_for()
+    field_accessibility(page)
+    choice = dialog.locator(".actions .primary")
+    assert dialog.get_by_label("Show Files", exact=True).is_checked() is False
+    assert dialog.locator('[data-path="loose.jpg"]').count() == 0
+    assert "The /data root cannot be chosen" in dialog.locator(".rc17-picker-selected").inner_text()
+    assert choice.get_attribute("aria-disabled") == "true" and choice.get_attribute("disabled") is None
+    dialog.get_by_label("Show Files", exact=True).check()
+    loose = dialog.locator('[data-path="loose.jpg"]')
+    loose.wait_for()
+    assert loose.get_attribute("aria-disabled") == "true"
+    dialog.get_by_label("Show Files", exact=True).uncheck()
+    loose.wait_for(state="detached")
+    same = dialog.locator('[data-path="pippo"]')
+    same.click(force=True)
+    assert same.locator(".picker-owner").inner_text() == "pippo"
+    assert same.locator(".picker-owner svg").count() == 1
+    assert "Already used by pippo." in same.get_attribute("title")
+    assert same.get_attribute("title") in dialog.locator(".rc17-picker-selected").inner_text()
+    same.dblclick(force=True)
+    dialog.locator('.picker-breadcrumb strong').filter(has_text="pippo").wait_for()
+    inside = dialog.locator('[data-path="pippo/child"]')
+    inside.click(force=True)
+    assert inside.locator(".picker-owner").inner_text() == "pippo"
+    assert "Inside /data/pippo (pippo)." in inside.get_attribute("title")
+    assert inside.get_attribute("title") in dialog.locator(".rc17-picker-selected").inner_text()
+    dialog.locator(".picker-breadcrumb button").first.click()
+    contains = dialog.locator('[data-path="contains"]')
+    contains.wait_for()
+    contains.click(force=True)
+    assert contains.locator(".picker-owner").inner_text() == "other-owner"
+    assert "Contains /data/contains/assigned (other-owner)." in contains.get_attribute("title")
+    assert contains.get_attribute("title") in dialog.locator(".rc17-picker-selected").inner_text()
+    dialog.locator('[data-path="empty"]').click()
+    assert choice.get_attribute("aria-disabled") == "false"
+    area = dialog.locator(".picker-content").bounding_box()
+    page.mouse.click(area["x"] + 3, area["y"] + area["height"] - 2)
+    assert "Selected (current folder): /data" in dialog.locator(".rc17-picker-selected").inner_text()
+    assert choice.get_attribute("aria-disabled") == "true"
+    row = dialog.locator('[data-path="empty"]')
+    row.focus()
+    page.keyboard.press("ArrowRight")
+    dialog.locator(".picker-breadcrumb strong").filter(has_text="empty").wait_for()
+    assert dialog.locator('[role="option"]').count() == 0
+    assert "Selected (current folder): /data/empty" in dialog.locator(".rc17-picker-selected").inner_text()
+    assert choice.get_attribute("aria-disabled") == "false"
+    page.keyboard.press("Backspace")
+    dialog.locator('[data-path="empty"]').wait_for()
+    dialog.locator('[role="option"]').first.focus()
+    page.keyboard.press("End")
+    assert dialog.locator('[role="option"][tabindex="0"]').count() == 1
+    page.keyboard.press("ArrowUp")
+    assert dialog.locator('[role="option"][tabindex="0"]').evaluate("node => node === document.activeElement")
+    dialog.locator('[data-path="empty"]').dblclick()
+    dialog.locator(".picker-breadcrumb strong").filter(has_text="empty").wait_for()
+    choice.click()
+    dialog.wait_for(state="detached")
+    assert page.locator('.sources-editor .source-path[title="/data/empty"]').count() == 1
+    page.locator(".modal > .actions").get_by_role("button", name="Cancel", exact=True).click()
+    pippo = page.locator("tbody tr").filter(has=page.locator("strong", has_text="pippo"))
+    pippo.locator(".settings-rc17-row-actions > button").first.click()
+    source = page.locator('.sources-editor .source-path[title="/data/pippo"]')
+    assert source.get_attribute("aria-label") == "/data/pippo"
+    assert source.evaluate("""node => {
+      const parts = [...node.children].map(part => part.getBoundingClientRect());
+      return getComputedStyle(node).whiteSpace === 'nowrap' && Math.abs(parts[0].top - parts[1].top) < 1;
+    }""")
+    page.locator(".sources-editor").get_by_role("button", name="Browse…", exact=True).first.click()
+    dialog.locator('[data-path="pippo"]').wait_for()
+    assert dialog.locator('[data-path="pippo"]').get_attribute("aria-disabled") is None
+    page.keyboard.press("Escape")
+    dialog.wait_for(state="detached")
+    page.locator(".modal > .actions").get_by_role("button", name="Cancel", exact=True).click()
+    page.get_by_role("button", name="New User", exact=True).click()
+    user.fill("receipt-" + suffix)
+    page.locator(".modal > .actions").get_by_role("button", name="Create", exact=True).click()
+    receipt = page.locator(".modal-overlay")
+    receipt.locator(".temporary-password").wait_for()
+    field_accessibility(page)
+    assert receipt.get_by_role("button", name="Cancel", exact=True).count() == 0
+    assert receipt.locator(".actions > button").all_text_contents() == ["Close"]
+    field = receipt.locator(".temporary-password")
+    assert field.get_attribute("readonly") is not None
+    assert not set(field.input_value()) & set("0O1lI")
+    assert "mono" in field.evaluate("node => getComputedStyle(node).fontFamily").lower()
+    page.keyboard.press("Escape")
+    assert receipt.is_visible()
+    receipt.click(position={"x": 2, "y": 2})
+    assert receipt.is_visible()
+    page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true, value:undefined})")
+    receipt.get_by_role("button", name="Copy", exact=True).click()
+    assert page.locator(".toast").filter(has_text="Press Ctrl+C to copy").count() == 1
+    assert field.evaluate("node => node.selectionStart === 0 && node.selectionEnd === node.value.length")
+    page.evaluate("""Object.defineProperty(navigator, 'clipboard', {configurable:true,
+      value:{writeText: async value => {window.copiedSyntheticPassword=value}}})""")
+    receipt.get_by_role("button", name="Copy", exact=True).click()
+    page.locator(".toast").filter(has_text="Password copied").wait_for()
+    assert field.evaluate("node => node.value === window.copiedSyntheticPassword")
+    receipt.get_by_role("button", name="Close", exact=True).click()
+    receipt.wait_for(state="detached")
+    return 17
+
+
 def header_note_geometry(page):
     positions = page.evaluate("""async () => {
       const slot = document.querySelector('.header-note-slot');
@@ -108,6 +235,11 @@ def main():
     try:
         inst.setup()
         uid, user, _ = library(inst, inst.admin(), "pippo", 3919)
+        (inst.data / "pippo" / "child").mkdir()
+        (inst.data / "empty").mkdir()
+        (inst.data / "contains" / "assigned").mkdir(parents=True)
+        write(inst.data / "loose.jpg", b"synthetic")
+        make_user(inst.admin(), "other-owner", [{"path": "contains/assigned"}])
         inst.core.db.execute("UPDATE files SET chosen_date=?", ("2020-01-02 03:04:05",))
         job = inst.core.db.insert("INSERT INTO jobs (kind,owner_id,status) VALUES (?,?,?)",
                                   ("dedupe_apply", uid, "completed"))
@@ -143,11 +275,19 @@ def main():
                             home_heights = None
                             for route in routes:
                                 for scope in ("all", "user") if route in layout_routes else ("all",):
-                                    page.goto(base + "/#/" + route + "?scope=" + scope)
+                                    query = "?scope=" + scope if route in layout_routes and route != "admin/settings" else ""
+                                    page.goto(base + "/#/" + route + query)
                                     ready(page)
+                                    assert page.url.split("#/", 1)[-1].split("?", 1)[0] == route, page.url
                                     assert_page_invariants(page)
                                     message_placements(page)
                                     field_accessibility(page)
+                                    if route == "me":
+                                        assert page.locator(".password-checklist li").count() == 0
+                                        page.locator('input[autocomplete="new-password"]').first.fill("a")
+                                        assert page.locator(".password-checklist li").count() == 3
+                                        page.locator('input[autocomplete="new-password"]').first.fill("")
+                                        assert page.locator(".password-checklist li.ok").count() == 0
                                     if route == "home":
                                         heights = home_geometry(page)
                                         if home_heights is not None:
@@ -160,6 +300,7 @@ def main():
                                     if route in layout_routes:
                                         header_note_geometry(page)
                                     scenarios += 1
+                            scenarios += users_picker_gate(page, base, theme + "-" + str(width))
                             print(json.dumps({"rc19_messages": True, "theme": theme,
                                               "width": width, "passed": True}), flush=True)
                 print(json.dumps({"rc19_dom_scenarios": scenarios}), flush=True)
