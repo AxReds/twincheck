@@ -2260,15 +2260,15 @@ await test('P11: rendered Jobs phrases have no repeated adjacent word in any loc
     }
   } finally { await setLanguage('en'); await go('#/home'); }
 });
-await test('P12/P15: only library cards have scope and metadata flagged means needs re-check', async () => {
+await test('P12/P15/P111: every Home card shows Scope and metadata flagged means needs re-check', async () => {
   try {
     dashboardFixture = { metadata: { pending: 7, decided: 3, total: 10, needs_recheck: 2 }, jobs: {},
       years: [], cameras: [], undated: 54, files: { total: 1000000000000000, photos: 54, videos: 0 } };
     await go('#/home?scope=all');
     const cards = [...document.querySelectorAll('.dashboard-card')];
     for (const card of cards) {
-      const instance = [t('admin.users'), t('dashboard.system')].includes(card.querySelector('h2').textContent);
-      assert(Boolean(card.querySelector('.dashboard-scope')) !== instance, 'incorrect card scope: ' + card.querySelector('h2').textContent);
+      assert(card.querySelector('.dashboard-scope')?.textContent === t('dashboard.all_libraries'),
+        'missing/incorrect card scope: ' + card.querySelector('h2').textContent);
     }
     assert(cards.find((card) => card.querySelector('h2').textContent === t('admin.users')).textContent.includes(t('dashboard.users_active')),
       'Users lacks consistently capitalized Active label');

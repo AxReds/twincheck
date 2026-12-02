@@ -9,6 +9,53 @@ from helpers import Instance, STRONG
 from test_rc14 import library
 
 
+def home_geometry(page):
+    result = page.evaluate("""() => {
+      const groups = [];
+      for (const row of document.querySelectorAll('.dashboard-four, .dashboard-resources, .system-cards')) {
+        const cards = [...row.children];
+        const columns = getComputedStyle(row).gridTemplateColumns.split(' ').length;
+        for (let i = 0; i < cards.length; i += columns) {
+          groups.push(cards.slice(i, i + columns).map(card => ({
+            height: card.getBoundingClientRect().height,
+            link: card.querySelector(':scope > a')?.getBoundingClientRect().bottom
+          })));
+        }
+      }
+      return {groups, scopes: [...document.querySelectorAll('.dashboard-scope')].map(node => node.textContent),
+        cards: document.querySelectorAll('.dashboard-kpi, .dashboard-card, .system-card').length,
+        operations: [...document.querySelectorAll('.recent-operations li')].map(node => ({
+          title: node.querySelector('strong').textContent, detail: node.querySelector('.muted').textContent,
+          table: !!node.closest('table')
+        }))};
+    }""")
+    assert len(result["scopes"]) == result["cards"], result
+    expected_scope = "My Sources" if "scope=user" in page.url else "All Sources"
+    assert all(scope == expected_scope for scope in result["scopes"]), result
+    for group in result["groups"]:
+        assert max(card["height"] for card in group) - min(card["height"] for card in group) <= 1, group
+        links = [card["link"] for card in group if card.get("link") is not None]
+        assert not links or max(links) - min(links) <= 1, group
+    for operation in result["operations"]:
+        assert operation["title"].startswith("Job #") and not operation["table"], operation
+        assert "file" in operation["detail"] and " · " in operation["detail"], operation
+        assert "Move Duplicates" not in operation["detail"], operation
+    details = page.locator(".year-chart-data, .library-details").first
+    if details.count():
+        before = page.locator(".dashboard-kpi, .dashboard-card, .system-card").evaluate_all(
+            "cards => cards.map(card => card.getBoundingClientRect().height)")
+        owner = details.evaluate("node => [...document.querySelectorAll('.dashboard-kpi, .dashboard-card, .system-card')].indexOf(node.closest('.dashboard-card'))")
+        details.locator("summary").click()
+        page.wait_for_timeout(150)
+        after = page.locator(".dashboard-kpi, .dashboard-card, .system-card").evaluate_all(
+            "cards => cards.map(card => card.getBoundingClientRect().height)")
+        assert after[owner] > before[owner], (before, after, owner)
+        assert all(abs(one - two) <= 1 for index, (one, two) in enumerate(zip(before, after)) if index != owner), (before, after)
+        details.locator("summary").click()
+        page.wait_for_timeout(100)
+    return [card["height"] for group in result["groups"] for card in group]
+
+
 def message_placements(page):
     invalid = page.evaluate("""() => [...document.querySelectorAll(
       '[role="alert"], [role="status"], .banner, .alert, .notice'
@@ -51,7 +98,13 @@ def main():
     inst = Instance().start()
     try:
         inst.setup()
-        _, user, _ = library(inst, inst.admin(), "pippo", 3919)
+        uid, user, _ = library(inst, inst.admin(), "pippo", 3919)
+        inst.core.db.execute("UPDATE files SET chosen_date=?", ("2020-01-02 03:04:05",))
+        job = inst.core.db.insert("INSERT INTO jobs (kind,owner_id,status) VALUES (?,?,?)",
+                                  ("dedupe_apply", uid, "completed"))
+        inst.core.db.execute("INSERT INTO manifest (owner_id,job_id,action,orig_path,new_path) VALUES (?,?,?,?,?)",
+                             (uid, job, "dup_move", str(inst.data / "pippo" / "past.jpg"),
+                              str(inst.data / "pippo" / "Duplicates" / "past.jpg")))
         routes = ["home", "analyze", "duplicates", "metadata", "organize", "report",
                   "jobs", "logs", "me", "security-activity", "admin/users",
                   "admin/groups", "admin/settings", "admin/database",
@@ -63,6 +116,9 @@ def main():
             browser = playwright.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
             try:
                 for theme in ("light", "dark"):
+                    with inst.core.vault.transaction() as data:
+                        for account in data["users"].values():
+                            account["theme"] = theme
                     for width in (1600, 375):
                         with browser.new_context(viewport={"width": width, "height": 1000},
                                                  color_scheme=theme) as context:
@@ -72,12 +128,22 @@ def main():
                                 window.cspViolations.push(event.effectiveDirective));""")
                             sign_in(page, base, "admin", STRONG)
                             page.evaluate("(theme) => document.documentElement.dataset.theme = theme", theme)
+                            home_heights = None
                             for route in routes:
                                 for scope in ("all", "user") if route in layout_routes else ("all",):
                                     page.goto(base + "/#/" + route + "?scope=" + scope)
                                     ready(page)
                                     assert_page_invariants(page)
                                     message_placements(page)
+                                    if route == "home":
+                                        heights = home_geometry(page)
+                                        if home_heights is not None:
+                                            assert all(abs(one - two) <= 1 for one, two in zip(home_heights, heights)), (home_heights, heights)
+                                        home_heights = heights
+                                        if scope == "user":
+                                            assert page.locator(".recent-operations li").count() == 0
+                                        else:
+                                            assert page.locator(".recent-operations li").count() == 1
                                     if route in layout_routes:
                                         header_note_geometry(page)
                                     scenarios += 1

@@ -1123,7 +1123,11 @@ def dashboard(req: Request):
     manifest_rows = _manifest_rows(req)
     operation_where, operation_args = access.library_filter(core, owner, "new_path", include_destinations=True)
     current_manifest = {row["id"] for row in db.query(f"SELECT id FROM manifest WHERE {operation_where}", operation_args)}
+    if owner:
+        manifest_rows = [row for row in manifest_rows if row["id"] in current_manifest]
     operations, _ = _report_operations(req, owner, manifest_rows, current_manifest)
+    if owner:
+        operations = [operation for operation in operations if operation["count"]]
     operations = [{**operation, "job_id": operation["id"], "action": operation["type"], "n": operation["count"]}
                   for operation in operations[:5]]
     preview = _ready_organize_preview(req, owner)

@@ -201,16 +201,17 @@ tr.is-missing th, tr.is-missing td { background: color-mix(in srgb, var(--warn) 
 /* --- cards, jobs, progress --- */
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--gap); }
 .dashboard { display: grid; gap: 1rem; align-items: start; }
+.dashboard-measure { position: absolute; inset-inline-start: 0; visibility: hidden; pointer-events: none; contain: layout; }
 .dashboard-four, .dashboard-two { display: grid; gap: 1rem; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; }
 .dashboard-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.dashboard-kpi { position: relative; padding: 1rem; border-radius: var(--radius); color: #fff; min-inline-size: 0; overflow-wrap: anywhere; }
+.dashboard-kpi { position: relative; display: flex; flex-direction: column; padding: 1rem; border-radius: var(--radius); color: #fff; min-inline-size: 0; overflow-wrap: anywhere; }
 .dashboard-kpi.blue { background: #1555a2; }
 .dashboard-kpi.red { background: #ab2432; }
 .dashboard-kpi.amber { background: #806000; }
 .dashboard-kpi.green { background: #21683b; }
 .dashboard-kpi > .nav-icon { position: absolute; inset-inline-end: 0.8rem; inset-block-start: 0.8rem; inline-size: 3.5rem; block-size: 3.5rem; opacity: 0.15; }
 .dashboard-kpi h2 { font-size: 1rem; margin-block: 0.25rem; }
-.dashboard-kpi a { display: block; border-block-start: 1px solid #ffffff66; padding-block-start: 0.5rem; color: #fff; }
+.dashboard-kpi a { display: block; margin-block-start: auto; border-block-start: 1px solid #ffffff66; padding-block-start: 0.5rem; color: #fff; }
 .kpi-number { font-size: 2.4rem; font-weight: 700; }
 .dashboard-card { min-inline-size: 0; overflow-wrap: normal; }
 .library-block { border-block-start: 1px solid var(--line); padding-block: 0.5rem; }
@@ -232,6 +233,9 @@ tr.is-missing th, tr.is-missing td { background: color-mix(in srgb, var(--warn) 
 .dashboard-scope { font-size: 0.8rem; margin-block: 0.25rem; }
 .dashboard-empty { color: var(--muted); display: grid; place-items: center; text-align: center; min-block-size: 7rem; }
 .dashboard-empty .nav-icon { inline-size: 2rem; block-size: 2rem; }
+.recent-operations { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.65rem; }
+.recent-operations li { display: grid; gap: 0.15rem; overflow-wrap: anywhere; }
+.recent-operations .muted { font-size: 0.85rem; }
 .analysis-needed { border-inline-start-color: var(--warn); color: var(--fg); }
 .analysis-needed .warning-icon { color: var(--warn); }
 .analysis-needed p { margin-block: 0.5rem; }
@@ -430,8 +434,8 @@ input::placeholder { font-style: italic; }
 
 /* rc.17 Home and System */
 .dashboard-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; align-items: start; }
-.dashboard-statistics > .dashboard-card { display: flex; flex-direction: column; }
-.dashboard-statistics > .dashboard-card > a { margin-block-start: auto; padding-block-start: 0.75rem; }
+.dashboard-card { display: flex; flex-direction: column; }
+.dashboard-card > a { margin-block-start: auto; padding-block-start: 0.75rem; }
 .dashboard-statistics .table-wrap { min-inline-size: 0; }
 .dashboard-kpi > p { overflow-wrap: normal; }
 .system-section > h2 { margin-block: 0.5rem 0.75rem; }

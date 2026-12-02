@@ -61,7 +61,7 @@ def dashboard_scope_gate(page, base):
     page.locator(".dashboard-kpi").first.wait_for()
     titles = page.locator(".dashboard-kpi h2").all_text_contents()
     assert titles == ["Files Indexed", "Duplicates to Review", "Metadata to Review", "Ready to Organize"], titles
-    assert re.match(r"Job #\d+ · ", page.locator(".dashboard-statistics > .dashboard-card").nth(2).locator("tbody td").first.inner_text())
+    assert re.match(r"Job #\d+ · ", page.locator(".recent-operations strong").first.inner_text())
     collapsibles = page.locator("main details")
     for index in range(collapsibles.count()):
         collapsibles.nth(index).evaluate("(element) => { element.open = true; }")
@@ -73,7 +73,7 @@ def dashboard_scope_gate(page, base):
         scope.select_option("user")
     page.wait_for_function("() => !document.querySelector('.mainnav .nav-counter')")
     page.wait_for_function("""() => !!document.querySelector('main .inline-note') &&
-      !document.querySelector('main .dashboard-scope')""")
+      [...document.querySelectorAll('main .dashboard-scope')].every(node => node.textContent === 'My Sources')""")
     assert scope.input_value() == "user"
     assert "scope=user" in page.url
     assert all("scope=all" not in href for href in page.locator(".dashboard-kpi a").evaluate_all(

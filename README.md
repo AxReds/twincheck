@@ -35,7 +35,10 @@ overwritten, every write is previewed and needs your click, and everything can b
   read-only container without capabilities, network allow-list, login throttling, CSRF protection.
 * **Home dashboard**: scoped library, duplicate, metadata and preview counts, jobs, storage,
   year/type charts, recent operations and cameras; administrator-only users and system cards.
-  The compact header keeps the version, running jobs, theme and user menu.
+  Every card declares Scope; compact recent-operation rows follow current assigned folders
+  in My Sources. Closed cards share their row's base height across scopes; opening Details
+  or Chart Data grows only that card. The compact header keeps the version, running jobs,
+  theme and user menu.
 * **10 languages** with RTL support; add one by dropping a JSON file.
 
 ## Roadmap

@@ -106,6 +106,7 @@ export async function renderDashboard(main, state, noSources) {
   let latestData = null;
   let requestId = 0;
   const disclosures = new Map();
+  const snapshots = new Map();
   const disclosureSelectors = ['.year-chart-data', '.library-details', '.how-it-works'];
   const notes = h('div', { class: 'page-notes' });
   mount(main, pageHeader({ scope: scopeSelect ? field('library.scope', scopeSelect) : null, notes }), content);
@@ -117,16 +118,16 @@ export async function renderDashboard(main, state, noSources) {
     }
     const columns = innerWidth > 1100 ? 4 : innerWidth > 600 ? 2 : 1;
     const chartWidth = Math.floor((content.clientWidth - (columns - 1) * 16) / columns - 25);
-    update([data, content.clientWidth], () => {
+    const render = (data, measuring = false) => {
       const status = data.analysis_status;
-      mount(notes, status.no_sources ? noSources(state, 'home') : !status.exists ? analysisNotice(status) : null);
+      if (!measuring) mount(notes, status.no_sources ? noSources(state, 'home') : !status.exists ? analysisNotice(status) : null);
       const ready = status.exists;
       const guideOpen = previousReady === ready ? content.querySelector('.how-it-works')?.open : !ready;
-      previousReady = ready;
-      const scope = data.scope === 'all' ? h('p', { class: 'dashboard-scope' }, t('dashboard.all_libraries')) : null;
+      if (!measuring) previousReady = ready;
+      const scope = h('p', { class: 'dashboard-scope' }, t(data.scope === 'all' ? 'dashboard.all_libraries' : 'dup.scope_user'));
       const scopeQuery = '?scope=' + data.scope;
-      const panel = (key, body, href = null, linkKey = 'dashboard.details', scoped = true) => h('section', { class: 'card dashboard-card' },
-        h('h2', {}, t(key)), scoped ? scope?.cloneNode(true) : null, body, href ? h('a', { href }, t(linkKey)) : null);
+      const panel = (key, body, href = null, linkKey = 'dashboard.details') => h('section', { class: 'card dashboard-card' },
+        h('h2', {}, t(key)), scope.cloneNode(true), body, href ? h('a', { href }, t(linkKey)) : null);
       const tile = (key, value, detail, color, name, href, linkKey) => h('section', { class: 'dashboard-kpi ' + color },
         icon(name), h('div', { class: 'kpi-number' }, ready ? value : '—'), h('h2', {}, t(key)),
         scope?.cloneNode(true), h('p', {}, ready ? detail : t('dashboard.no_data')),
@@ -177,36 +178,70 @@ export async function renderDashboard(main, state, noSources) {
         h('div', { class: 'dashboard-four dashboard-statistics' },
           panel('dashboard.years', ready ? yearChart(data.years, data.undated, chartWidth) : emptyState()),
           panel('dashboard.types', ready ? typeChart(data.types) : emptyState()),
-          panel('dashboard.operations', data.operations.length ? table(['dashboard.operation_id', 'report.col_kind', 'report.col_count', 'admin.col_user', 'logs.col_time'],
-            data.operations.map((operation) => h('tr', {}, h('td', {}, jobLabel({ id: operation.job_id,
-              kind: { move: 'organize_apply', dup_move: 'dedupe_apply', metadata: 'metadata_apply' }[operation.action] })),
-            h('td', {}, t('report.operation.' + operation.action)),
-              h('td', {}, fmt.number(operation.n)), h('td', {}, operation.user), h('td', {}, instant(operation.date))))) : emptyState('dashboard.no_operations'), '#/report' + scopeQuery, 'nav.report'),
+          panel('dashboard.operations', data.operations.length ? h('ul', { class: 'recent-operations' },
+            data.operations.map((operation) => h('li', {},
+              h('strong', {}, jobLabel({ id: operation.job_id,
+                kind: { move: 'organize_apply', dup_move: 'dedupe_apply', metadata: 'metadata_apply' }[operation.action] })),
+              h('span', { class: 'muted' }, t('progress.operation_units.files', { count: operation.n }), ' · ', operation.user, ' · ', instant(operation.date)))))
+            : emptyState('dashboard.no_operations'), '#/report' + scopeQuery, 'nav.report'),
           panel('dashboard.cameras', ready && data.cameras.length ? h('ul', { class: 'camera-list' }, data.cameras.map((camera) =>
             h('li', {}, h('span', {}, cameraName(camera.make, camera.model)), ' · ', fmt.number(camera.n),
               h('progress', { max: Math.max(...data.cameras.map((row) => row.n)), value: camera.n, 'aria-label': cameraName(camera.make, camera.model) })))) : emptyState(ready ? 'dashboard.no_cameras' : 'dashboard.empty'))),
         h('div', { class: 'dashboard-resources ' + (isAdmin ? 'dashboard-three' : 'dashboard-two') },
           panel('dashboard.libraries', libraryBody),
           panel('nav.jobs', jobBody, '#/jobs' + scopeQuery + '&status=all', 'dashboard.all_jobs'),
-          isAdmin ? panel('admin.users', userBody, '#/admin/users', 'dashboard.details', false) : null),
-        system ? renderSystem(system) : null,
+          isAdmin ? panel('admin.users', userBody, '#/admin/users', 'dashboard.details') : null),
+        system ? renderSystem(system, scope.textContent) : null,
         h('details', { class: 'panel how-it-works', open: guideOpen }, h('summary', {}, t('dashboard.how')),
           h('p', { class: 'intro' }, t('home.intro')),
           h('ol', { class: 'flow' }, ['scan', 'duplicates', 'metadata', 'organize', 'report'].map((step) =>
             h('li', {}, h('a', { href: '#/' + (step === 'scan' ? 'analyze' : step) + scopeQuery }, t('nav.' + step)), h('p', {}, t('home.step_' + step)))))),
       ];
-    });
+    };
+    update([data, content.clientWidth], () => render(data));
     for (const selector of disclosureSelectors) {
       const details = content.querySelector(selector);
       if (details && disclosures.has(selector)) details.open = disclosures.get(selector);
     }
+    // Measure both scopes with disclosures closed; open cards must not stretch peers.
+    const measurement = h('div', { class: 'dashboard-measure', 'aria-hidden': 'true', inert: true },
+      [...snapshots.values()].map((snapshot) => h('div', { class: 'dashboard' }, render(snapshot, true))));
+    measurement.style.inlineSize = content.clientWidth + 'px';
+    content.after(measurement);
+    const heights = new Map();
+    for (const dashboard of measurement.children) {
+      [...dashboard.querySelectorAll('.dashboard-four, .dashboard-resources, .system-cards')].forEach((row, index) => {
+        const columns = getComputedStyle(row).gridTemplateColumns.split(' ').length;
+        [...row.children].forEach((card, cardIndex) => {
+          const key = index + ':' + Math.floor(cardIndex / columns);
+          heights.set(key, Math.max(heights.get(key) || 0, card.getBoundingClientRect().height));
+        });
+      });
+    }
+    [...content.querySelectorAll('.dashboard-four, .dashboard-resources, .system-cards')].forEach((row, index) => {
+      const columns = getComputedStyle(row).gridTemplateColumns.split(' ').length;
+      [...row.children].forEach((card, cardIndex) => {
+        const expanded = [...card.querySelectorAll('details[open]')].reduce((sum, details) =>
+          sum + details.getBoundingClientRect().height - details.querySelector('summary').getBoundingClientRect().height, 0);
+        card.style.minBlockSize = ((heights.get(index + ':' + Math.floor(cardIndex / columns)) || 0) + expanded) + 'px';
+      });
+    });
+    measurement.remove();
   };
   const load = async () => {
     if (Date.now() - refreshedAt < 30000) return;
     refreshedAt = Date.now();
     const currentRequest = ++requestId;
-    const data = await get('/api/dashboard?scope=' + selectedScope());
+    const scope = selectedScope();
+    const otherScope = scope === 'all' ? 'user' : 'all';
+    if (scopeSelect && !snapshots.has(otherScope)) {
+      const reference = await get('/api/dashboard?scope=' + otherScope);
+      if (currentRequest !== requestId || !content.isConnected) return;
+      snapshots.set(otherScope, reference);
+    }
+    const data = await get('/api/dashboard?scope=' + scope);
     if (currentRequest !== requestId || !content.isConnected) return;
+    snapshots.set(scope, data);
     latestData = data;
     draw(latestData);
   };

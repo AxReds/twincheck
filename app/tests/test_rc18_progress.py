@@ -83,7 +83,7 @@ class Rc18Progress(unittest.TestCase):
                     self.assertEqual(user.post(f"/api/organize/preview/{plan}/discard").status, 200)
                     self.assertFalse(user.get("/api/counters").json()["organize"])
 
-    def test_home_and_history_use_identical_operations_in_each_scope(self):
+    def test_home_uses_current_sources_while_history_retains_outside_operations(self):
         with tempfile.TemporaryDirectory() as tmp:
             for params in backends(tmp):
                 with self.subTest(backend=params["type"]), instance(params) as inst:
@@ -97,16 +97,22 @@ class Rc18Progress(unittest.TestCase):
                         db.execute("INSERT INTO manifest (job_id,owner_id,action,orig_path,new_path,created_at) VALUES (?,?,?,?,?,?)",
                                    (job, owner, "dup_move", str(inst.data / folder / "a.jpg"),
                                     str(inst.data / folder / "Duplicates" / "a.jpg"), "2026-12-01T10:00:00Z"))
-                    for scope, expected in (("all", 2), ("user", 1)):
+                    for scope, expected, historical in (("all", 2, 2), ("user", 0, 1)):
                         home = admin.get("/api/dashboard?scope=" + scope).json()
                         history = admin.get("/api/report?scope=" + scope).json()
                         self.assertEqual(len(home["operations"]), expected)
+                        self.assertEqual(len(history["operations"]), historical)
                         for item, operation in zip(home["operations"], history["operations"]):
                             self.assertEqual((item["job_id"], item["n"], item["user"]),
                                              (operation["id"], operation["count"], operation["user"]))
                     self.assertEqual(admin.post("/api/me/preferences", {"key": "scope", "value": "user"}).status, 200)
                     self.assertEqual(admin.get("/api/dashboard").json()["scope"], "user")
                     self.assertEqual(len(admin.get("/api/report").json()["operations"]), 1)
+                    (inst.data / "removed").mkdir()
+                    self.assertEqual(admin.patch("/api/admin/users/" + own_id,
+                                                 {"sources": [{"path": "removed"}]}).status, 200)
+                    self.assertEqual(len(admin.get("/api/dashboard?scope=user").json()["operations"]), 1)
+                    self.assertEqual(len(admin.get("/api/dashboard?scope=all").json()["operations"]), 2)
 
     def test_verify_breakdown_excludes_orphans_and_checks_current_manifest_destinations(self):
         with tempfile.TemporaryDirectory() as tmp:
