@@ -40,7 +40,7 @@ export function renderSystem(data) {
       card('header.cpu', [
         h('div', { class: 'system-gauges' }, [1, 5, 15].map((minutes, index) =>
           gauge(data.cpu?.load?.[index], data.cpu?.cores, t('system.load', { minutes })))),
-        h('p', {}, t('system.process_cpu'), ': ', fmt.percent(data.cpu?.process)),
+        h('p', {}, t('system.process_cpu'), ': ', data.cpu?.process == null ? t('system.measuring') : fmt.percent(data.cpu.process)),
       ]),
       card('header.memory', [bar(t('header.host'), memory.host || {}),
         bar(t(container.source === 'process' ? 'system.process_memory' : 'system.container'), container),

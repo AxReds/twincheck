@@ -39,6 +39,8 @@ def main():
                             sign_in(page, base, username, password)
                             if username == "admin":
                                 scope = page.locator("main .library-scope")
+                                assert scope.input_value() == "all"
+                                scope.select_option("user")
                                 assert scope.input_value() == "user"
                                 scope.select_option("all")
                                 page.locator(".dashboard-scope").first.wait_for()
@@ -46,7 +48,8 @@ def main():
                                     page.locator(f'.mainnav a[href="#/{route}"]').click()
                                     page.locator("main .library-scope").wait_for()
                                     assert page.locator("main .library-scope").input_value() == "all", route
-                                    assert page.locator("main .step-guide .done").count() == 0, route
+                                    assert page.locator("main .step-guide").count() == 0, route
+                                    assert page.locator(".mainnav a").count() == 7, route
                                 page.goto(base + "/#/metadata?scope=all&status=decided&search=synthetic")
                                 page.locator(".review-queue tbody tr").first.wait_for()
                                 page.get_by_role("link", name="Open", exact=True).first.click()
@@ -92,7 +95,7 @@ def main():
                             assert page.evaluate("window.loginNavigations") == 1
                             assert len(documents) == document_count, "Logout reloaded the document"
                             assert page.evaluate("document.documentElement.dataset.theme") == theme
-                            expected = "rgb(13, 17, 23)" if theme == "dark" else "rgb(246, 248, 250)"
+                            expected = "rgb(13, 17, 23)" if theme == "dark" else "rgb(233, 237, 241)"
                             assert page.evaluate("window.firstPaintTheme") == expected
                             assert not errors, errors
                             scenarios += 2

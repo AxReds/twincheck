@@ -1,7 +1,7 @@
 import { h, mount, table, instant, dataView, svg, field } from './dom.js';
 import { t, fmt } from './i18n.js';
 import { get } from './api.js';
-import { poll, kv, refreshBlocked, libraryScope } from './components.js';
+import { poll, kv, libraryScope } from './components.js';
 import { icon } from './icons.js';
 import { renderSystem } from './system.js';
 
@@ -65,7 +65,7 @@ function yearChart(rows, undated, availableWidth) {
   return h('div', {}, h('div', { class: 'chart-scroll', tabindex: '0', role: 'region', 'aria-label': t('dashboard.years') }, chart),
     h('p', { class: 'chart-legend' }, h('span', { class: 'legend-image' }, t('dashboard.photos')), ' · ',
       h('span', { class: 'legend-video' }, t('dashboard.videos'))),
-    h('details', {}, h('summary', {}, t('dashboard.chart_data')),
+    h('details', { class: 'year-chart-data' }, h('summary', {}, t('dashboard.chart_data')),
       table(['dashboard.year', 'report.col_kind', 'report.col_count'], rows.map((row) => h('tr', {},
         h('td', {}, row.year), h('td', {}, t('file.kind.' + row.media_kind)), h('td', {}, fmt.number(row.n)))))),
     h('p', { class: 'hint' }, t('dashboard.undated', { count: undated })));
@@ -103,9 +103,15 @@ export async function renderDashboard(main, state, noSources) {
   let previousReady = null;
   let latestData = null;
   let requestId = 0;
+  const disclosures = new Map();
+  const disclosureSelectors = ['.year-chart-data', '.library-details', '.how-it-works'];
   mount(main, scopeSelect ? h('div', { class: 'filters scope-controls' }, field('library.scope', scopeSelect)) : null, content);
   const draw = (data) => {
-    if (!content.isConnected || [...content.querySelectorAll('.dashboard-card')].some((card) => refreshBlocked(card))) return;
+    if (!content.isConnected) return;
+    for (const selector of disclosureSelectors) {
+      const details = content.querySelector(selector);
+      if (details) disclosures.set(selector, details.open);
+    }
     const columns = innerWidth > 1100 ? 4 : innerWidth > 600 ? 2 : 1;
     const chartWidth = Math.floor((content.clientWidth - (columns - 1) * 16) / columns - 25);
     update([data, content.clientWidth], () => {
@@ -114,7 +120,7 @@ export async function renderDashboard(main, state, noSources) {
       const guideOpen = previousReady === ready ? content.querySelector('.how-it-works')?.open : !ready;
       previousReady = ready;
       const scope = data.scope === 'all' ? h('p', { class: 'dashboard-scope' }, t('dashboard.all_libraries')) : null;
-      const scopeQuery = '?scope=' + selectedScope();
+      const scopeQuery = '?scope=' + data.scope;
       const panel = (key, body, href = null, linkKey = 'dashboard.details', scoped = true) => h('section', { class: 'card dashboard-card' },
         h('h2', {}, t(key)), scoped ? scope?.cloneNode(true) : null, body, href ? h('a', { href }, t(linkKey)) : null);
       const tile = (key, value, detail, color, name, href, linkKey) => h('section', { class: 'dashboard-kpi ' + color },
@@ -163,7 +169,7 @@ export async function renderDashboard(main, state, noSources) {
           tile('dashboard.metadata', fmt.number(data.metadata?.pending), t('dashboard.decisions', { decided: data.metadata?.decided || 0, flagged: data.metadata?.needs_recheck || 0 }),
             'amber', 'file-text', '#/metadata' + scopeQuery, 'dashboard.review_metadata'),
           tile('dashboard.ready', data.preview ? fmt.number(data.preview.count) : '—', data.preview ? t('dashboard.preview_ready') : t('dashboard.no_preview'),
-            'green', 'folder-tree', data.preview ? '#/plans/' + data.preview.id + '?status=planned&scope=' + selectedScope()
+            'green', 'folder-tree', data.preview ? '#/plans/' + data.preview.id + '?status=planned&scope=' + data.scope
               : '#/organize' + scopeQuery, 'dashboard.open_preview')),
         h('div', { class: 'dashboard-four dashboard-statistics' },
           panel('dashboard.years', ready ? yearChart(data.years, data.undated, chartWidth) : emptyState()),
@@ -185,6 +191,10 @@ export async function renderDashboard(main, state, noSources) {
             h('li', {}, h('a', { href: '#/' + (step === 'scan' ? 'analyze' : step) + scopeQuery }, t('nav.' + step)), h('p', {}, t('home.step_' + step)))))),
       ];
     });
+    for (const selector of disclosureSelectors) {
+      const details = content.querySelector(selector);
+      if (details && disclosures.has(selector)) details.open = disclosures.get(selector);
+    }
   };
   const load = async () => {
     if (Date.now() - refreshedAt < 30000) return;
@@ -197,6 +207,7 @@ export async function renderDashboard(main, state, noSources) {
   };
   scopeSelect?.addEventListener('change', () => {
     history.replaceState(null, '', '#/home?scope=' + selectedScope());
+    latestData = null;
     refreshedAt = -Infinity;
     load();
   });
