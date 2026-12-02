@@ -1,8 +1,8 @@
 // Tool pages: home, scan, duplicates, metadata, organise, plans, report & undo, jobs, logs, personal settings.
-import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability } from '../dom.js';
+import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability, bindFieldValidation, validateFields, fieldError } from '../dom.js';
 import { t, fmt, has } from '../i18n.js';
 import { get, post } from '../api.js';
-import { jobList, jobCard, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope } from '../components.js';
+import { jobList, jobCard, jobLabel, verificationBreakdown, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope } from '../components.js';
 import { list as reviewQueue, listReturnLink, detailNavigation, restoreListScroll, trackListScroll } from './review.js';
 import { renderDashboard, analysisNotice as missingAnalysisNotice } from '../dashboard.js';
 import { pickPath } from '../picker.js';
@@ -18,6 +18,8 @@ async function startJob(url, body, then, control = null) {
   if (control) {
     control.disabled = true;
     control.dataset.pending = '1';
+    control.title = t('job.waiting_for_job');
+    control.setAttribute('aria-description', control.title);
   }
   let jobId = null;
   try {
@@ -113,7 +115,8 @@ export async function scan(main, state) {
   const flowStatus = await analysisState(selectedSource()?.id || '');
   const allLibraries = allScope ? await get('/api/dashboard?scope=all') : null;
   page(main, 'scan.title', 'scan.intro',
-    stepGuide(1, flowStatus), flowStatus.exists ? analysisNotice(flowStatus, true) : null,
+    stepGuide(1, flowStatus), flowStatus.exists ? analysisNotice(flowStatus, true) :
+      sources.length ? h('p', { class: 'notice warn analysis-needed', role: 'status' }, t('progress.analyze_needed')) : null,
     allLibraries ? h('section', { class: 'notice' }, h('strong', {}, t('dashboard.all_libraries')), h('p', {},
       t('dashboard.files'), ': ', fmt.number(allLibraries.files.total), ' · ', t('dashboard.media', allLibraries.files)),
       table(['dashboard.library', 'admin.col_user', 'dashboard.indexed_size'], allLibraries.libraries.map((library) =>
@@ -138,7 +141,7 @@ export async function scan(main, state) {
           null, event.currentTarget);
       }, 'primary')),
     h('h2', {}, t('scan.jobs')));
-  const jl = jobList(main, 'kind=analyze_library&limit=3', { onData: (items) => {
+  const jl = jobList(main, 'kind=analyze_library' + (allScope ? '' : '&owner=' + encodeURIComponent(state.user.id)), { onData: (items) => {
     activeJob = items.some((j) => ['queued', 'running'].includes(j.status));
     updateAvailability();
   }});
@@ -177,8 +180,10 @@ export async function duplicates(main, state) {
   const actions = h('div', { class: 'actions' }, previewButton, csvLink);
   const pagination = tablePaging(state.user.id, 'duplicates', (o) => { offset = o; filters.save({ offset }); refresh(); });
   const load = async () => {
-    previewButton.disabled = true;
+    actionAvailability(previewButton, false, t('common.loading'));
     csvLink.setAttribute('aria-disabled', 'true');
+    csvLink.title = t('common.loading');
+    csvLink.setAttribute('aria-description', csvLink.title);
     const generation = ++loadGeneration;
     const requestedScope = scope();
     const d = await get('/api/duplicates?' + new URLSearchParams({ scope: requestedScope, offset, limit: pagination.query(), search: appliedSearch }));
@@ -399,7 +404,7 @@ export async function plan(main, state, [id]) {
         it.restore.length ? h('div', { class: 'small' }, t('plan.restore_tags'), ' ', h('code', {}, it.restore.join(', '))) : null),
       h('td', {}, badge(t('plan.status.' + it.status), it.status === 'done' ? 'ok' : it.status === 'planned' ? 'info' : 'warn'), it.note ? h('div', { class: 'small muted' }, t('plan.note.' + it.note)) : null)));
     return [
-      h('div', { class: 'job-head' }, h('strong', {}, t('job.kind.' + d.job.kind)), ' #' + d.job.id, ' ', jobBadge(d.job.status)),
+      h('div', { class: 'job-head' }, h('strong', {}, jobLabel(d.job)), ' ', jobBadge(d.job.status)),
       d.job.result && ['metadata_analyze', 'analyze_library'].includes(d.job.kind)
         ? h('p', { class: 'summary' }, t('meta.summary', d.job.result.metadata || d.job.result))
         : null,
@@ -415,7 +420,7 @@ export async function plan(main, state, [id]) {
       (d.can_confirm || d.can_write === false || d.job.can_write === false) && (counts.planned || 0) > 0
         ? h('div', { class: 'actions sticky' }, actionAvailability(button('plan.confirm', () => confirmPlan(d, counts.planned), 'primary'),
           d.can_confirm && d.can_write !== false && d.job.can_write !== false, t('error.library_owner_only'))) : null,
-      d.apply_jobs.length ? h('p', {}, t('plan.apply_jobs'), ' ', d.apply_jobs.map((a) => h('span', {}, '#' + a.id + ' ', jobBadge(a.status), ' '))) : null];
+      d.apply_jobs.length ? h('p', {}, t('plan.apply_jobs'), ' ', d.apply_jobs.map((a) => h('span', {}, jobLabel({ ...a, kind: d.job.apply_kind }), ' ', jobBadge(a.status), ' '))) : null];
     });
   };
   const confirmPlan = async (d, n) => {
@@ -426,6 +431,7 @@ export async function plan(main, state, [id]) {
       const r = await post(`/api/plans/${id}/confirm`, { confirm: true });
       toast(t('job.started', { id: r.job_id }), 'ok');
       if (stopApply) stopApply();
+      mount(applyBox);
       stopApply = jobList(applyBox, 'kind=' + d.job.apply_kind + '&limit=3').stop;
     } catch (e) { toast(e.message, 'error'); }
   };
@@ -473,7 +479,8 @@ export async function report(main, state) {
   };
   const operationRows = (items, outside = false) => items.map((op) => h('tr', { id: 'operation-' + op.id,
     class: String(op.id) === selected ? 'operation-selected' : '' },
-    h('td', {}, instant(op.date)), h('td', {}, t('report.operation.' + op.type), ' #' + op.id,
+    h('td', {}, instant(op.date)), h('td', {}, jobLabel({ id: op.id,
+      kind: { move: 'organize_apply', dup_move: 'dedupe_apply', metadata: 'metadata_apply' }[op.type] }),
       op.path ? h('div', {}, h('code', {}, op.path)) : null),
     h('td', {}, fmt.number(op.count)), h('td', {}, op.user),
     h('td', {}, fmt.number(op.undone)), h('td', {}, h('div', { class: 'actions' },
@@ -516,22 +523,26 @@ export async function report(main, state) {
       available(button('report.undo_metadata', (event) => startJob('/api/undo/metadata/plan', {}, openPlanWhenReady, event.currentTarget)), true)),
     (r.operations || []).length ? h('p', { class: 'summary' }, t('report.operation_counts', {
       done: counts.done || 0, undone: counts.undone || 0, failed: counts.failed || 0, in_progress: counts.in_progress || 0 })) : null,
+    (r.operations || []).length ? h('p', { class: 'operation-units' }, t('progress.operation_units', {
+      operations: r.operations.length, files: r.operations.reduce((count, operation) => count + operation.count, 0) })) : null,
     (r.operations || []).length ? h('div', { class: 'filters' }, field('review.filter_status', status), field('filters.search', search), clear) : null,
     operations,
     state.user.role === 'admin' && r.outside_sources?.count > 0 ? h('section', { class: 'outside-sources library-list' },
-      h('h3', {}, t('report.outside_sources'), ' · ', fmt.number(r.outside_sources.count)),
+      h('h3', {}, t('report.outside_sources'), ' · ', t('progress.operation_units', {
+        operations: (r.outside_sources.operations || []).length, files: r.outside_sources.count })),
       table(columns, operationRows(r.outside_sources.operations || [], true))) : null,
     r.missing > 0 ? h('p', { class: 'notice warn' }, t('report.missing', { count: r.missing })) : null,
     h('p', { class: 'hint' }, t('report.undo_db_note')),
     h('h2', {}, t('report.verify')), h('p', { class: 'hint' }, t('report.verify_help')),
-    verification ? h('p', { class: 'verification-summary' }, t('report.last_verification', {
-      date: fmt.date(verification.date), ok: Math.max(0, verification.checked - verification.mismatches), total: verification.checked }), ' · ',
-      h('a', { href: '#/jobs?status=all&job_id=' + encodeURIComponent(verification.id) }, '#' + verification.id)) : null,
+    verification ? h('p', { class: 'verification-summary' }, t('progress.last_verification', { date: fmt.date(verification.date) }),
+      ' · ', verificationBreakdown(verification), ' · ',
+      h('a', { href: '#/jobs?status=all&job_id=' + encodeURIComponent(verification.id) }, jobLabel({ ...verification, kind: 'verify' }))) : null,
     h('div', { class: 'actions' }, available(button('report.verify_start', (event) => startJob(
       '/api/verify', { scope: scopeSelect.value }, null, event.currentTarget), 'primary'))));
   await renderOperations();
   restoreListScroll();
-  const jl = jobList(main, 'kind=verify&limit=3');
+  const jl = jobList(main, 'kind=verify&scope=' + scopeSelect.value +
+    (scopeSelect.value === 'user' ? '&owner=' + encodeURIComponent(state.user.id) : ''));
   const stopScroll = trackListScroll();
   return { destroy: () => { jl.stop(); stopScroll(); } };
 }
@@ -549,14 +560,18 @@ export async function jobs(main, state) {
   const update = dataView(box);
   const filters = filterControls({ status: sel }, () => { offset = 0; pageFilters().save({ offset: '', scroll: '' }); return load(); }, { status: kind ? 'all' : 'open' });
   page(main, 'jobs.title', 'jobs.intro', stepGuide(0, await analysisState()), navigation?.el,
+    h('p', { class: 'hint job-numbering' }, t('progress.global_numbers')),
     jobId ? null : h('div', { class: 'filters log-filters' }, field('jobs.filter', sel), filters.clear), box, pagingBox);
   let offset = Math.max(0, Number(pageFilters().get('offset')) || 0);
   const pagination = tablePaging(state.user.id, 'jobs', (o) => { offset = o; pageFilters().save({ offset }); load(); });
   const load = async (automatic = false) => {
     const q = new URLSearchParams({ offset, limit: pagination.query() });
     if (kind) q.set('kind', kind);
+    if (query.get('owner')) q.set('owner', query.get('owner'));
     if (filters.get('status') !== 'all') q.set('status', filters.get('status'));
     const d = jobId ? { items: [await get('/api/jobs/' + jobId)], total: 1 } : await get('/api/jobs?' + q);
+    observeJobs(d.items);
+    if (navigation && d.items[0]) navigation.el.querySelector('span').textContent = '› ' + jobLabel(d.items[0]);
     if (!box.isConnected || !await pagination.check(d.total, d.items.length)) return;
     if (automatic && refreshBlocked(main)) return;
     update(d.items, () => d.items.length ? d.items.map((j) => {
@@ -644,7 +659,9 @@ export async function logs(main, state) {
       d.users.map((user) => h('option', { value: user.id, selected: selectedOwner === user.id }, user.username)));
     mount(box, d.items.length ? table(['logs.col_time', 'logs.col_level', 'logs.col_event', 'logs.col_message', 'logs.col_job', ...(owner ? ['admin.col_user'] : [])],
       d.items.map((r) => h('tr', {}, h('td', {}, instant(r.ts)), h('td', {}, r.level), h('td', { class: 'event-code' }, h('code', {}, r.event)),
-        h('td', { lang: 'en', dir: 'ltr' }, r.message), h('td', {}, r.job_id ? '#' + r.job_id : ''),
+        h('td', { lang: 'en', dir: 'ltr' }, r.message,
+          r.event === 'FILE_UNREADABLE' ? h('p', { class: 'hint unreadable-help', lang: document.documentElement.lang }, t('progress.unreadable_help')) : null),
+        h('td', {}, r.job_id ? r.job_kind ? jobLabel({ id: r.job_id, kind: r.job_kind }) : t('progress.job_number', { id: r.job_id }) : ''),
         owner ? h('td', {}, r.user || t('logs.system')) : null))) :
       h('div', { class: 'empty-state notice' }, h('p', {}, t(filters.get('job_id') ? 'logs.no_job_events' : selectedEvent ? 'logs.no_code_events' : 'logs.empty', { code: selectedEvent, id: filters.get('job_id') })),
         button('logs.clear', clearFilters)),
@@ -727,22 +744,28 @@ export async function me(main, state) {
   const cur = h('input', { type: 'password', autocomplete: 'current-password' });
   const p1 = h('input', { type: 'password', autocomplete: 'new-password' });
   const p2 = h('input', { type: 'password', autocomplete: 'new-password' });
+  bindFieldValidation(cur, (value) => !value ? t('validation.required') : '');
+  bindFieldValidation(p1, (value) => !value ? t('validation.required') : '');
+  bindFieldValidation(p2, (value) => !value ? t('validation.required') : value !== p1.value ? t('error.password_mismatch') : '');
   page(main, 'me.title', null,
     state.user.must_change_password ? h('p', { class: 'notice warn' }, t('me.must_change')) : null,
     kv([['me.username', state.user.username], ['me.role', t('role.' + state.user.role)]]),
     h('form', { class: 'form', onsubmit: async (e) => {
       e.preventDefault();
+      if (!validateFields(cur, p1, p2)) return;
       const submit = e.submitter;
-      if (submit) submit.disabled = true;
+      if (submit) actionAvailability(submit, false, t('validation.pending'));
       try {
         await post('/api/me/password', { current: cur.value, password: p1.value, password_confirm: p2.value });
         toast(t('me.password_changed'), 'ok');
         cur.value = p1.value = p2.value = '';
         window.dispatchEvent(new CustomEvent('po:password-changed'));
       } catch (err) {
-        toast(err.message, 'error');
+        const input = { bad_current_password: cur, password_mismatch: p2, weak_password: p1 }[err.code];
+        if (input) fieldError(input, err.message, { clear: input === cur, focus: true });
+        else toast(err.message, 'error');
       } finally {
-        if (submit?.isConnected) submit.disabled = false;
+        if (submit?.isConnected) actionAvailability(submit, true, '');
       }
     } }, h('h2', {}, t('user.change_password')), field('me.current', cur), field('me.new', p1, 'setup.password_rules'), field('me.confirm', p2),
     h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn primary' }, t('common.save')))));

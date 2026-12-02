@@ -2,7 +2,7 @@
 import { h, mount, clear, toast, dataView } from './dom.js';
 import { t, fmt, setLanguage, listLocales, browserLanguage, onLanguage } from './i18n.js';
 import { get, post, setCsrf, cancelReads, setDatabaseNamespace } from './api.js';
-import { poll, stopPolling, resumePolling, databaseNotice, refreshBlocked, langSelect, setWorkflow } from './components.js';
+import { poll, stopPolling, resumePolling, databaseNotice, refreshBlocked, langSelect, setPreferenceUser, observeJobs, resetJobProgress, resetPageFilters, restorePageFilters } from './components.js';
 import { setThemeUser, themeSelect, themeToggle } from './theme.js';
 import { icon } from './icons.js';
 import { renderSetup } from './views/setup.js';
@@ -46,6 +46,7 @@ async function boot() {
   setCsrf(b.csrf);
   if (!state.user || state.user.id !== b.user.id) state.scanPath = null;
   state.user = b.user;
+  setPreferenceUser(state.user);
   state.perms = b.permissions;
   await renderShell();
 }
@@ -67,9 +68,14 @@ function clearSession() {
   setCsrf('');
   setDatabaseNamespace(null);
   state.user = null;
+  setPreferenceUser(null);
+  resetJobProgress();
+  counterSnapshots.clear();
+  progressCursor = null;
   setThemeUser(null);
   state.perms = {};
   state.scanPath = null;
+  pendingLiveRefresh = false;
   lastMetrics = null;
 }
 
@@ -90,7 +96,10 @@ async function renderShell() {
     brand('#/home'),
     metrics, h('div', { class: 'header-actions' }, themeToggle(), userMenu()));
   const nav = h('nav', { class: 'mainnav', 'aria-label': t('nav.label') },
-    NAV.map(([href, key, name]) => h('a', { href, title: t(key), 'aria-label': t(key) }, icon(name), h('span', { class: 'nav-label' }, t(key)))));
+    NAV.map(([href, key, name]) => h('a', { href, title: t(key), 'aria-label': t(key), onclick: () => {
+      resetPageFilters(href.slice(2));
+      if (location.hash === href) route();
+    } }, icon(name), h('span', { class: 'nav-label' }, t(key)))));
   const databaseBanner = databaseNotice(state);
   databaseBanner.classList.add('content');
   databaseBanner.hidden = state.boot.db?.connected !== false;
@@ -103,7 +112,7 @@ async function renderShell() {
         h('a', { href: '#/security-activity?' + new URLSearchParams({
           event: 'LOGIN_FAILED', ...(security.since ? { since: security.since } : {}), until: security.until,
         }) }, t('security.review'))) : null,
-      h('button', { type: 'button', class: 'link banner-close', 'aria-label': t('security.close_banner'), onclick: async () => {
+      h('button', { type: 'button', class: 'icon banner-close', 'aria-label': t('security.close_banner'), onclick: async () => {
         try {
           await post('/api/me/security-banner/dismiss');
           security.dismissed = true;
@@ -113,7 +122,10 @@ async function renderShell() {
   mount(root, header, state.boot.recovery_mode ? null : nav, databaseBanner, securityBanner, main);
   stopMetrics();
   resumePolling();
-  if (!state.boot.recovery_mode) state.stopMetrics = poll(refreshMetrics, 5000, header);
+  if (!state.boot.recovery_mode) {
+    const stops = [poll(refreshMetrics, 5000, header), poll(refreshCounters, 60000), poll(refreshProgress, 1500)];
+    state.stopMetrics = () => stops.forEach((stop) => stop());
+  }
   await route();
   if (restoreMenuFocus) header.querySelector('.user-btn').focus({ preventScroll: true });
 }
@@ -196,6 +208,7 @@ function closeUserMenu(restoreFocus = false) {
   panel.hidden = true;
   btn.setAttribute('aria-expanded', 'false');
   if (restoreFocus && wasOpen) btn.focus({ preventScroll: true });
+  if (wasOpen && pendingLiveRefresh) queueMicrotask(() => refreshCurrentView().catch(() => {}));
   return wasOpen;
 }
 
@@ -222,6 +235,102 @@ async function logout() {
 }
 
 let lastMetrics = null;
+let counterGeneration = 0;
+const counterSnapshots = new Map();
+let progressCursor = null;
+function currentScope() {
+  const query = new URLSearchParams(location.hash.split('?')[1] || '');
+  return state.perms.see_all_sources ? query.get('scope') || state.user?.preferences?.scope || 'all' : 'user';
+}
+
+export async function refreshCounters() {
+  if (!shell?.nav || !state.user || document.hidden || state.boot.recovery_mode) return;
+  const generation = ++counterGeneration, scope = currentScope(), activeShell = shell;
+  const data = await get('/api/counters?scope=' + scope);
+  if (generation !== counterGeneration || shell !== activeShell || scope !== currentScope() || document.hidden) return;
+  const storageKey = `tc-counters:${state.boot.database_namespace || ''}:${state.user.id}:${scope}`;
+  if (!counterSnapshots.has(scope)) {
+    try { const saved = JSON.parse(localStorage.getItem(storageKey)); if (saved) counterSnapshots.set(scope, saved); }
+    catch { /* Counts can still refresh when browser storage is unavailable. */ }
+  }
+  if (!data.analyzing) {
+    counterSnapshots.set(scope, data);
+    try { localStorage.setItem(storageKey, JSON.stringify(data)); }
+    catch { /* This snapshot is only a fallback during an analysis. */ }
+  }
+  const snapshot = data.analyzing ? counterSnapshots.get(scope) : data;
+  for (const [section, key, color] of [
+    ['duplicates', 'duplicates', 'error'], ['metadata', 'metadata', 'warn'], ['organize', 'organize', 'ok'], ['jobs', 'jobs', 'info'],
+  ]) {
+    const link = shell.nav.querySelector(`a[href="#/${section}"]`);
+    if (!link) continue;
+    link.querySelector('.nav-counter')?.remove();
+    const count = key === 'jobs' ? (data.analysed ? data.jobs : 0) : snapshot?.analysed ? snapshot[key] : 0;
+    link.setAttribute('aria-label', t(NAV.find(([href]) => href === '#/' + section)[1]));
+    if (!count) continue;
+    const label = t('progress.counter_' + key, { count: Number(count) });
+    link.setAttribute('aria-label', label);
+    link.appendChild(h('span', { class: 'badge nav-counter ' + color, 'aria-hidden': 'true', title: label },
+      key === 'organize' ? '●' : count > 999 ? '999+' : fmt.number(count)));
+  }
+}
+
+async function refreshProgress() {
+  if (!state.user || document.hidden) return;
+  const since = progressCursor;
+  const data = await get('/api/progress' + (since ? '?since=' + encodeURIComponent(since) : ''));
+  if (!state.user || document.hidden) return;
+  progressCursor = data.cursor;
+  observeJobs(data.jobs || [], since);
+}
+
+let pendingLiveRefresh = false;
+let refreshingView = false;
+async function refreshCurrentView() {
+  if (!pendingLiveRefresh || refreshingView || !shell || document.hidden) return;
+  const main = shell.main;
+  if (document.querySelector('.modal-overlay, .menu-panel:not([hidden])') || main.contains(document.activeElement) &&
+      document.activeElement.matches('input,textarea,select,[contenteditable="true"]')) return;
+  const section = location.hash.split('?')[0];
+  if (!['#/analyze', '#/duplicates', '#/metadata', '#/metadata/review', '#/organize', '#/report', '#/jobs', '#/logs'].includes(section)) {
+    pendingLiveRefresh = false;
+    return;
+  }
+  pendingLiveRefresh = false;
+  refreshingView = true;
+  const activeShell = shell, activeHash = location.hash;
+  const open = [...main.querySelectorAll('details')].map((node) => node.open);
+  const scroll = window.scrollY;
+  try {
+    await route();
+    if (shell === activeShell && location.hash === activeHash) {
+      [...main.querySelectorAll('details')].forEach((node, i) => { if (i < open.length) node.open = open[i]; });
+      window.scrollTo(0, scroll);
+    }
+  } finally {
+    refreshingView = false;
+    if (pendingLiveRefresh) queueMicrotask(() => refreshCurrentView().catch(() => {}));
+  }
+}
+
+function requestLiveRefresh() {
+  if (!state.user) return;
+  refreshCounters().catch(() => {});
+  pendingLiveRefresh = true;
+  queueMicrotask(() => refreshCurrentView().catch(() => {}));
+}
+window.addEventListener('po:job-completed', requestLiveRefresh);
+window.addEventListener('po:data-changed', (event) => {
+  refreshCounters().catch(() => {});
+  if (/\/api\/(?:organize\/preview|review\/\d+|duplicates\/\d+\/keeper)/.test(event.detail.url)) return;
+  requestLiveRefresh();
+});
+window.addEventListener('po:scope-changed', () => { refreshCounters().catch(() => {}); });
+window.addEventListener('focus', () => { refreshCounters().catch(() => {}); refreshCurrentView().catch(() => {}); });
+document.addEventListener('focusout', () => { setTimeout(() => refreshCurrentView().catch(() => {}), 0); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { refreshCounters().catch(() => {}); refreshCurrentView().catch(() => {}); }
+});
 async function refreshMetrics() {
   const m = await get('/api/sysinfo');
   if (shell && refreshBlocked(shell.header)) return;
@@ -252,6 +361,7 @@ export async function route() {
   const menuClosed = closeUserMenu(true);
   if (state.view && state.view.destroy) state.view.destroy();
   state.view = null;
+  restorePageFilters();
   let hash = location.hash || '#/home';
   if (state.boot.recovery_mode && hash !== '#/admin/database') {
     history.replaceState(null, '', '#/admin/database');
@@ -284,7 +394,7 @@ export async function route() {
   if (!found) { mount(main, h('p', {}, t('error.not_found'))); return; }
   const m = hash.match(found[0]);
   try {
-    if (!state.boot.recovery_mode) setWorkflow(await get('/api/library/workflow'));
+    if (!state.boot.recovery_mode) refreshCounters().catch(() => {});
     const view = (await found[1]()(main, state, m.slice(1))) || null;
     if (generation !== routeGeneration || shell !== activeShell) { if (view?.destroy) view.destroy(); return; }
     state.view = view;

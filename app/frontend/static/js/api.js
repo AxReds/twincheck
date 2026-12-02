@@ -56,6 +56,8 @@ export async function api(method, url, body, opts = {}) {
     if (r.status === 403 && err.code === 'password_change_required') window.dispatchEvent(new CustomEvent('po:password-required'));
     throw err;
   }
+  if (method !== 'GET' && !/^\/api\/(?:me(?:\/|$)|login|logout|setup)/.test(url))
+    window.dispatchEvent(new CustomEvent('po:data-changed', { detail: { url, method, data } }));
   return data;
 }
 

@@ -5,7 +5,7 @@ export async function runRc17LibraryRegressions(page) {
     const tool = await import('/static/js/views/tool.js');
     const review = await import('/static/js/views/review.js');
     const { setLanguage, t } = await import('/static/js/i18n.js');
-    const { stopPolling } = await import('/static/js/components.js');
+    const { stopPolling, resetPageFilters } = await import('/static/js/components.js');
     await setLanguage('en');
     const assert = (value, message) => { if (!value) throw new Error(message); };
     const sleep = () => new Promise((resolve) => setTimeout(resolve, 30));
@@ -203,7 +203,7 @@ export async function runRc17LibraryRegressions(page) {
         returnHash.includes('scope=user') && returnHash.includes('limit=10') &&
         new URLSearchParams(returnHash.split('?')[1]).get('scroll') === String(savedScroll), 'Detail return URL loses list filters, rows or scroll');
       await render(review.item, detailHash, ['1']);
-      assert(main.querySelector('.detail-header button')?.textContent === '← ' + t('nav.metadata') &&
+      assert(main.querySelector('.detail-header button')?.textContent === '← ' + t('review.list') &&
         main.querySelector('.detail-header').textContent.includes(file(1).name), 'Detail header lacks the list button or item name');
       assert(main.querySelectorAll('.review-actions > button').length === 2 &&
         main.querySelectorAll('.review-actions > details').length === 1 && !main.querySelector('.review-more').open,
@@ -218,6 +218,7 @@ export async function runRc17LibraryRegressions(page) {
       assert(main.querySelector('.review-queue select').value === 'decided' &&
         main.querySelector('.review-queue input[type="search"]').value === 'changed' &&
         main.querySelector('.rows-per-page').value === '10' && window.scrollY === savedScroll, 'Open/Back loses committed filters, rows or scroll');
+      resetPageFilters('metadata');
       await render(tool.metadata, '#/metadata?scope=user');
       assert(main.querySelector('.review-queue select').value === 'pending' &&
         main.querySelector('.review-queue input[type="search"]').value === '', 'Top menu entry does not reset filters');
@@ -284,7 +285,8 @@ export async function runRc17LibraryRegressions(page) {
       const jobHash = location.hash;
       const historyReturn = new URLSearchParams(jobHash.split('?')[1]).get('return');
       await render(tool.jobs, jobHash);
-      assert(main.querySelector('.detail-header button').textContent === '← ' + t('nav.report'), 'History operation Open lacks its contextual list button');
+      assert(main.querySelector('.detail-header button').textContent === '← ' + t('review.list') &&
+        main.querySelector('.detail-header button').title === t('review.back_to_list'), 'History operation Open lacks its contextual list button');
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       assert(location.hash === historyReturn && location.hash.includes('status=done') && location.hash.includes('search=fixture'),
         'History operation Open/Back loses committed filters');

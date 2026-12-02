@@ -6,6 +6,25 @@ import { get, post, ApiError } from './api.js';
 const pollers = new Set();
 let pollingEnabled = false;
 let pollingGeneration = 0;
+let preferenceUser = null;
+export function setPreferenceUser(user) { preferenceUser = user; }
+export function savePreference(key, value) {
+  if (!preferenceUser) return Promise.resolve();
+  preferenceUser.preferences ||= {};
+  preferenceUser.preferences[key] = value;
+  return post('/api/me/preferences', { key, value }).catch((error) => toast(error.message, 'error'));
+}
+export function resetPageFilters(table) { return savePreference('filters:' + table, {}); }
+export function restorePageFilters() {
+  const [route, query = ''] = location.hash.split('?');
+  if (!/^#\/(?:duplicates|metadata|jobs|logs|report|security-activity)$/.test(route)) return;
+  const saved = preferenceUser?.preferences?.['filters:' + route.split('/')[1].replace(/-/g, '_')] || {};
+  const params = new URLSearchParams(query);
+  for (const [key, value] of Object.entries(saved)) {
+    if (!params.has(key) && value !== '' && !['scope', 'return', 'job_id', 'operation'].includes(key)) params.set(key, value);
+  }
+  if (params.size) history.replaceState(null, '', route + '?' + params);
+}
 export function resumePolling() { pollingEnabled = true; }
 export function stopPolling() {
   pollingEnabled = false;
@@ -36,7 +55,7 @@ export function comboBox({ options, value = '', onChange = () => {}, searchKey =
   const search = h('input', { type: 'search', role: 'combobox', autocomplete: 'off', placeholder: t(searchKey),
     'aria-label': t(searchKey), 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': id });
   const list = h('div', { id, role: 'listbox', class: 'combo-list' });
-  const clearSearch = h('button', { type: 'button', class: 'link combo-clear', 'aria-label': t('common.clear_search'),
+  const clearSearch = h('button', { type: 'button', class: 'icon combo-clear', 'aria-label': t('common.clear_search'),
     onclick: () => { search.value = ''; render(); search.focus(); } }, '✕');
   const popup = h('div', { class: 'combo-popup', hidden: true },
     h('div', { class: 'combo-search' }, h('span', { 'aria-hidden': 'true' }, '⌕'), search, clearSearch), list);
@@ -143,9 +162,11 @@ export function analysisSummary(population) {
   const unreadable = population.analysis_unreadable !== undefined
     ? ' ' + t('meta.unreadable_scope', { analysis: population.analysis_unreadable, current: population.unreadable }) : '';
   return h('div', { class: 'analysis-population' },
-    h('p', { class: 'summary' }, t('meta.compact_summary', counters), ' ',
+    h('p', { class: 'summary' }, t('progress.metadata_summary', { ...counters,
+      current: counters.current ?? counters.analysed ?? 0, review_files: counters.review_files ?? counters.pending ?? 0 }), ' ',
       h('span', { tabindex: '0', role: 'note', title: t('meta.latest_population', counters) + ' ' + t('meta.current_population', population) + ' ' + t('meta.flagged_help') + unreadable,
-        'aria-label': t('meta.latest_population', counters) + ' ' + t('meta.current_population', population) + ' ' + t('meta.flagged_help') + unreadable }, 'ⓘ')));
+        'aria-label': t('meta.latest_population', counters) + ' ' + t('meta.current_population', population) + ' ' + t('meta.flagged_help') + unreadable }, 'ⓘ')),
+    population.unreadable > 0 ? h('p', { class: 'hint unreadable-help' }, t('progress.unreadable_help')) : null);
 }
 
 export function tablePaging(userId, name, go) {
@@ -153,6 +174,7 @@ export function tablePaging(userId, name, go) {
   let choice = '50';
   try { choice = localStorage.getItem(key) || choice; }
   catch (error) { toast(t('common.rows_storage_unavailable'), 'warn'); }
+  if (preferenceUser?.id === userId) choice = preferenceUser.preferences?.['rows:' + name] || choice;
   const requested = new URLSearchParams(location.hash.split('?')[1] || '').get('limit');
   if (requested) choice = requested;
   if (!['10', '50', '100', 'all'].includes(choice)) choice = '50';
@@ -178,6 +200,7 @@ export function tablePaging(userId, name, go) {
     if (!await approve()) { choice = previous; select.value = choice; return; }
     try { localStorage.setItem(key, choice); }
     catch (error) { toast(t('common.rows_storage_unavailable'), 'warn'); }
+    savePreference('rows:' + name, choice);
     pageFilters().save({ limit: choice, offset: '', scroll: '' });
     go(0);
   });
@@ -205,20 +228,23 @@ export function tablePaging(userId, name, go) {
 
 export function jobBadge(status) { return badge(t('job.status.' + status), STATUS_CLASS[status] || ''); }
 
-export function libraryScope(state, name, fallback = 'user') {
+export function libraryScope(state, name, fallback = 'all') {
+  setPreferenceUser(state.user);
   const key = `tc-scope:${state.user.id}`;
-  let stored = 'user';
+  let stored = state.perms.see_all_sources ? fallback : 'user';
   try { stored = localStorage.getItem(key) || stored; }
   catch (error) { toast(t('common.rows_storage_unavailable'), 'warn'); }
   const query = new URLSearchParams(location.hash.split('?')[1] || '');
   const select = h('select', { class: 'library-scope', hidden: !state.perms.see_all_sources },
     h('option', { value: 'user' }, t('dup.scope_user')),
     state.perms.see_all_sources ? h('option', { value: 'all' }, t('dashboard.all_libraries')) : null);
-  select.value = query.get('scope') || stored;
+  select.value = state.perms.see_all_sources ? query.get('scope') || state.user.preferences?.scope || stored : 'user';
   if (!select.value) select.value = 'user';
   const remember = () => {
     try { localStorage.setItem(key, select.value); }
     catch (error) { toast(t('common.rows_storage_unavailable'), 'warn'); }
+    savePreference('scope', select.value);
+    window.dispatchEvent(new CustomEvent('po:scope-changed', { detail: { scope: select.value } }));
   };
   select.addEventListener('change', remember);
   select.addEventListener('tc:scope-save', remember);
@@ -230,23 +256,7 @@ let ownWorkflow = null;
 export function setWorkflow(status) { ownWorkflow = status; }
 
 export function stepGuide(current, status) {
-  const workflow = ownWorkflow || status;
-  const done = workflow?.completed_steps || (workflow?.exists ? [1] : []);
-  const steps = [
-    [1, 'analysis.step_analyze', '#/analyze'],
-    [2, 'analysis.step_review', '#/duplicates'],
-    [3, 'analysis.step_organize', '#/organize'],
-    [4, 'analysis.step_report', '#/report'],
-  ];
-  return h('ol', { class: 'step-guide', 'aria-label': t('analysis.steps') },
-    steps.map(([number, label, href]) => h('li', {
-      class: number === current ? 'current' : (done.includes(number) ? 'done' : ''),
-      'aria-current': number === current ? 'step' : undefined,
-    }, h(number === current ? 'span' : 'a', {
-      href: number === current ? undefined : href,
-      title: done.includes(number) && workflow?.completed_dates?.[number]
-        ? t('analysis.done_on', { date: fmt.date(workflow.completed_dates[number]) }) : undefined,
-    }, done.includes(number) ? '\u2713 ' + t(label) : t(label)))));
+  return null;
 }
 
 export function databaseNotice(state) {
@@ -258,14 +268,15 @@ export function databaseNotice(state) {
 
 export function jobCard(job, onChange) {
   const actions = [];
+  const wizardJob = ['reset_analysis', 'remove_orphan_analysis'].includes(job.kind);
   if (job.status === 'completed' && ['organize_apply', 'dedupe_apply'].includes(job.kind) && job.result)
     actions.push(h('a', { class: 'history-result', href: '#/report?operation=' + job.id },
       t('report.moved_link', { count: job.result.moved || 0 })));
-  if (job.kind !== 'reset_analysis' && (job.status === 'running' || job.status === 'queued')) actions.push(button('job.pause', () => act(job, 'pause', onChange)));
-  if (['paused', 'interrupted', 'failed'].includes(job.status) && !['export', 'import', 'migrate', 'reset_analysis'].includes(job.kind)) {
+  if (!wizardJob && (job.status === 'running' || job.status === 'queued')) actions.push(button('job.pause', () => act(job, 'pause', onChange)));
+  if (['paused', 'interrupted', 'failed'].includes(job.status) && !wizardJob && !['export', 'import', 'migrate'].includes(job.kind)) {
     actions.push(button('job.resume', () => act(job, 'resume', onChange), 'primary'));
   }
-  if (job.kind !== 'reset_analysis' && ['running', 'queued', 'paused', 'interrupted'].includes(job.status)) actions.push(button('job.cancel', () => act(job, 'cancel', onChange), 'danger-outline'));
+  if (!wizardJob && ['running', 'queued', 'paused', 'interrupted'].includes(job.status)) actions.push(button('job.cancel', () => act(job, 'cancel', onChange), 'danger-outline'));
   if (job.status === 'completed' && job.apply_kind && (job.kind !== 'analyze_library' || job.result?.metadata?.fills > 0))
     actions.push(h('a', { class: 'btn primary', href: '#/plans/' + job.id }, t('job.open_plan')));
   const count = job.progress_total > 0
@@ -278,7 +289,8 @@ export function jobCard(job, onChange) {
     t('job.library_result', { found: pipeline.found ?? pipeline.indexed, changed: (pipeline.new || 0) + (pipeline.changed || 0),
       unchanged: pipeline.unchanged ?? pipeline.reused, hashed: pipeline.hashed }),
     ' · ', pipeline.unreadable > 0
-      ? h('a', { href: `#/logs?job_id=${job.id}&level=WARNING&event=FILE_UNREADABLE` }, t('job.unreadable', { count: pipeline.unreadable }))
+      ? h('span', {}, h('a', { href: `#/logs?job_id=${job.id}&level=WARNING&event=FILE_UNREADABLE` }, t('job.unreadable', { count: pipeline.unreadable })),
+        ' ', h('span', { class: 'hint' }, t('progress.unreadable_help')))
       : t('job.unreadable', { count: 0 }),
   ] : null;
   const phaseMatch = String(job.phase || '').match(/^([1-5])\/5\s+(.+)$/);
@@ -290,16 +302,44 @@ export function jobCard(job, onChange) {
       actionAvailability(control, false, t('error.library_owner_only'));
   }
   return h('div', { class: 'job-card' },
-    h('div', { class: 'job-head' }, h('strong', {}, t('job.kind.' + job.kind)), ' ', h('span', { class: 'muted' }, '#' + job.id), ' ', jobBadge(job.status),
+    h('div', { class: 'job-head' }, h('strong', {}, jobLabel(job)), ' ', jobBadge(job.status),
       job.owner ? h('span', { class: 'muted' }, ' · ' + job.owner) : null),
     job.status === 'running' || job.status === 'queued' ? progress(job.progress_done, job.progress_total) : null,
     job.message === 'waiting_for_job' ? h('p', { class: 'hint', role: 'status' }, t('job.waiting_for_job')) : null,
-    h('div', { class: 'job-meta' }, pipelineResult || scanResult || [(phaseText ? phaseText + ' · ' : ''), count].join(''),
+    h('div', { class: 'job-meta' }, job.kind === 'verify' && job.status === 'completed' && job.result
+      ? verificationBreakdown(job.result) : pipelineResult || scanResult || [(phaseText ? phaseText + ' · ' : ''), count].join(''),
       job.updated_at ? [' · ', instant(job.updated_at)] : ''),
     job.status === 'interrupted' && !['scan', 'verify', 'reconcile'].includes(job.kind) ? h('p', { class: 'notice warn' }, t('job.needs_confirmation')) : null,
     job.error ? h('p', { class: 'notice error' }, h('code', {}, job.error)) : null,
     actions.length ? h('div', { class: 'actions' }, actions) : null);
 }
+
+export function jobLabel(job) {
+  return t('progress.job_label', { id: job.id, kind: t('job.kind.' + job.kind) }) +
+    (job.params?.target_username ? ' · ' + job.params.target_username : '');
+}
+
+export function verificationBreakdown(result) {
+  return t('progress.verify_breakdown', { ok: result.ok ?? Math.max(0, (result.checked || 0) - (result.mismatches || 0)),
+    moved: result.moved || 0, missing: result.missing || 0, changed: result.changed ?? result.mismatches ?? 0 });
+}
+
+const jobStates = new Map();
+const announced = new Map();
+export function observeJobs(jobs, completedSince = null) {
+  for (const job of jobs) {
+    const previous = jobStates.get(job.id);
+    jobStates.set(job.id, job.status);
+    if (!['completed', 'failed', 'cancelled'].includes(job.status)) announced.delete(job.id);
+    if (['completed', 'failed', 'cancelled'].includes(job.status) && announced.get(job.id) !== job.status &&
+      (previous && previous !== job.status || completedSince && job.finished_at >= completedSince)) {
+      announced.set(job.id, job.status);
+      window.dispatchEvent(new CustomEvent('po:job-completed', { detail: { job } }));
+    }
+  }
+}
+
+export function resetJobProgress() { jobStates.clear(); announced.clear(); }
 
 async function act(job, action, onChange) {
   try { await post(`/api/jobs/${job.id}/${action}`); if (onChange) onChange(); } catch (e) { toast(e.message, 'error'); }
@@ -340,19 +380,35 @@ export function jobList(container, query, opts = {}) {
   const box = h('div', { class: 'jobs' });
   const update = dataView(box);
   container.appendChild(box);
+  let generation = 0;
   const refresh = async (automatic = false) => {
-    const data = await get('/api/jobs?' + query);
-    if (!box.isConnected || automatic && refreshBlocked(container)) return;
-    update(data.items, () => data.items.length ? data.items.map((j) => jobCard(j, refresh)) : h('p', { class: 'muted' }, t(opts.emptyKey || 'job.none')));
+    const request = ++generation;
+    const params = new URLSearchParams(query);
+    params.delete('limit');
+    params.set('card', '1');
+    const data = await get('/api/jobs?' + params);
+    if (!box.isConnected || request !== generation) return;
+    observeJobs(data.items);
+    const job = data.items.find((job) => ['running', 'queued'].includes(job.status)) || data.items[0];
+    const total = data.total ?? data.items.length;
+    const linkParams = new URLSearchParams(params);
+    linkParams.delete('card'); linkParams.set('status', 'all');
+    update([job, total], () => [
+      job ? jobCard(job, refresh) : h('p', { class: 'muted' }, t(opts.emptyKey || 'job.none')),
+      h('p', { class: 'job-history-link' }, h('a', { href: '#/jobs?' + linkParams }, t('progress.all_jobs')),
+        total > 1 ? ' · ' + t('progress.more_jobs', { count: total - 1 }) : ''),
+    ]);
     if (opts.onData) opts.onData(data.items);
   };
-  return { refresh, stop: poll(() => refresh(true), opts.interval || 1500, container) };
+  return { refresh, stop: poll(() => refresh(true), opts.interval || 1500) };
 }
 
 export function pageFilters(defaults = {}) {
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
+  const table = (location.hash.split('?')[0].split('/')[1] || 'home').replace(/-/g, '_');
+  const saved = preferenceUser?.preferences?.['filters:' + table] || {};
   return {
-    get: (key) => params.get(key) ?? defaults[key] ?? '',
+    get: (key) => params.get(key) ?? saved[key] ?? defaults[key] ?? '',
     save(values) {
       const params = new URLSearchParams(location.hash.split('?')[1] || '');
       for (const [key, value] of Object.entries(values)) {
@@ -362,6 +418,10 @@ export function pageFilters(defaults = {}) {
 
       const query = params.toString();
       history.replaceState(null, '', location.hash.split('?')[0] + (query ? '?' + query : ''));
+      const filters = Object.fromEntries([...params].filter(([key]) => !['scope', 'offset', 'scroll', 'return', 'job_id', 'operation', 'limit'].includes(key)));
+      const changed = Object.fromEntries(Object.entries(values)
+        .filter(([key]) => !['scope', 'offset', 'scroll', 'return', 'job_id', 'operation', 'limit'].includes(key)));
+      if (Object.keys(changed).length) savePreference('filters:' + table, { ...saved, ...filters, ...changed });
     },
   };
 }
@@ -421,7 +481,18 @@ export async function waitForJob(id, onUpdate) {
   const generation = pollingGeneration;
   for (;;) {
     if (!pollingEnabled || generation !== pollingGeneration) throw new ApiError(401, 'unauthenticated');
+    if (document.hidden) {
+      await new Promise((resolve) => {
+        const visible = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', visible); pollers.delete(stop); resolve(); } };
+        document.addEventListener('visibilitychange', visible);
+        const stop = () => { document.removeEventListener('visibilitychange', visible); pollers.delete(stop); resolve(); };
+        pollers.add(stop);
+      });
+      continue;
+    }
     const j = await get('/api/jobs/' + id);
+    if (!jobStates.has(id)) jobStates.set(id, 'queued');
+    observeJobs([j]);
     if (onUpdate) onUpdate(j);
     if (['completed', 'failed', 'cancelled', 'paused', 'interrupted'].includes(j.status)) return j;
     await new Promise((resolve, reject) => {
@@ -478,7 +549,9 @@ export function kv(pairs) {
 export function pager(total, offset, limit, go) {
   if (total <= limit) return null;
   return h('div', { class: 'pager' },
-    h('button', { type: 'button', class: 'btn small', disabled: offset <= 0, onclick: () => go(Math.max(0, offset - limit)) }, t('common.previous')),
+    actionAvailability(h('button', { type: 'button', class: 'btn small', onclick: () => go(Math.max(0, offset - limit)) }, t('common.previous')),
+      offset > 0, t('progress.first_page')),
     h('span', {}, t('common.page_range', { from: offset + 1, to: Math.min(total, offset + limit), total })),
-    h('button', { type: 'button', class: 'btn small', disabled: offset + limit >= total, onclick: () => go(offset + limit) }, t('common.next')));
+    actionAvailability(h('button', { type: 'button', class: 'btn small', onclick: () => go(offset + limit) }, t('common.next')),
+      offset + limit < total, t('progress.last_page')));
 }
