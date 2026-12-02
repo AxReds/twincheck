@@ -1,5 +1,6 @@
 // Administration: users, groups, sources, settings, database, audit, security.
-import { h, mount, button, field, table, modal, toast, badge, instant, actionAvailability } from '../dom.js';
+import { h, mount, button, field, table, modal, toast, badge, instant, actionAvailability,
+  bindFieldValidation, fieldError, clearFieldError, validateFields } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post, patch, del } from '../api.js';
 import { kv, pager, comboBox, filterControls } from '../components.js';
@@ -135,33 +136,63 @@ async function showPassword(pw) {
 }
 
 // --- sources editor -----------------------------------------------------------------------------
-function sourcesEditor(initial) {
+function sourcesEditor(initial, { ownerId = '', assignments = [] } = {}) {
   const list = initial.map((s) => ({ ...s }));
   const box = h('div', { class: 'sources-editor settings-rc17-sources' });
   const sourcePath = (path) => path.startsWith('/') ? path : '/data/' + path;
+  const value = () => list.map((s) => ({ id: s.id, path: s.path, dest: s.dest || '', label: s.label || '' }));
+  const overlapMessage = (error) => error.code === 'source_overlap_other_user' && error.params?.path && error.params?.owner
+    ? t('admin.source_overlap', error.params) : error.message;
+  const validate = async (changed = null) => {
+    const snapshot = JSON.stringify(value());
+    try {
+      await post('/api/admin/sources/validate', { owner_id: ownerId, sources: value() });
+      if (snapshot !== JSON.stringify(value())) return false;
+      for (const source of list) {
+        source.error = '';
+        if (source.errorNode) { source.errorNode.hidden = true; source.errorNode.textContent = ''; }
+      }
+      return true;
+    } catch (error) {
+      if (snapshot !== JSON.stringify(value())) return false;
+      const source = changed || list.find((item) => item.path === error.params?.path || item.dest === error.params?.path) || list.at(-1);
+      if (!source) throw error;
+      source.error = overlapMessage(error);
+      if (source.errorNode) { source.errorNode.textContent = '⊗ ' + source.error; source.errorNode.hidden = false; }
+      return false;
+    }
+  };
+  const pickerOptions = { ownerId, ownedSources: assignments };
   const render = () => mount(box,
     list.length ? table(['admin.src_path', 'admin.src_dest', 'admin.src_label', ''], list.map((s, i) => {
       const dest = h('input', { type: 'text', value: s.dest === s.path ? '' : (s.dest || ''), placeholder: t('admin.src_dest_same'),
         'aria-label': t('admin.src_dest') + ' · ' + sourcePath(s.path) });
       dest.addEventListener('input', () => { s.dest = dest.value; });
+      dest.addEventListener('blur', () => { if (dest.value.trim()) validate(s); });
       const label = h('input', { type: 'text', value: s.label || '', 'aria-label': t('admin.src_label') + ' · ' + sourcePath(s.path) });
       label.addEventListener('input', () => { s.label = label.value; });
       const browseDest = button('picker.browse', async () => {
-        const selected = await pickPath({ purpose: 'folder', mode: 'folder',
+        const selected = await pickPath({ ...pickerOptions, purpose: 'folder', mode: 'folder',
           titleKey: 'settings_rc17.select_destination_folder', helpKey: 'settings_rc17.source_picker_help', confirmKey: 'settings_rc17.choose_folder' });
-        if (selected) { s.dest = selected.path; dest.value = selected.path; }
+        if (selected) { s.dest = selected.path; dest.value = selected.path; await validate(s); }
       });
-      return h('tr', {}, h('td', {}, h('code', {}, sourcePath(s.path))), h('td', {}, dest, browseDest), h('td', {}, label),
+      const errorId = 'source-error-' + Math.random().toString(36).slice(2);
+      s.errorNode = h('small', { id: errorId, class: 'field-error', role: 'alert', hidden: !s.error }, s.error ? '⊗ ' + s.error : '');
+      dest.setAttribute('aria-describedby', errorId);
+      return h('tr', {}, h('td', {}, h('code', {}, sourcePath(s.path)), s.errorNode), h('td', {}, dest, browseDest), h('td', {}, label),
         h('td', {}, iconButton('common.remove', 'trash', s.label || s.path, () => { list.splice(i, 1); render(); }, true)));
     })) : h('p', { class: 'muted' }, t('admin.no_sources')),
     button('admin.add_source', async () => {
-      const selected = await pickPath({ purpose: 'folder', mode: 'folder',
+      const selected = await pickPath({ ...pickerOptions, purpose: 'folder', mode: 'folder',
         titleKey: 'settings_rc17.select_source_folder', helpKey: 'settings_rc17.source_picker_help', confirmKey: 'settings_rc17.choose_folder' });
-      if (selected) { list.push({ path: selected.path, dest: '', label: '' }); render(); }
+      if (selected) {
+        const source = { path: selected.path, dest: '', label: '' };
+        list.push(source); render(); await validate(source);
+      }
     }),
     h('p', { class: 'hint' }, t('admin.sources_rules')));
   render();
-  return { el: box, value: () => list.map((s) => ({ id: s.id, path: s.path, dest: s.dest || '', label: s.label || '' })) };
+  return { el: box, value, validate };
 }
 
 // --- users ------------------------------------------------------------------------------------------
@@ -172,7 +203,7 @@ export async function users(main, state) {
   const editable = (u) => state.user.role === 'admin' || u.role === 'user';
   const act = async (fn) => { try { await fn(); toast(t('common.saved'), 'ok'); users(main, state); } catch (e) { toast(e.message, 'error'); } };
   const editUser = async (u = null) => {
-    const username = h('input', { type: 'text', value: u?.username || '', autocomplete: 'off', readonly: !!u });
+    const username = h('input', { type: 'text', value: u?.username || '', autocomplete: 'off', readonly: !!u, required: true });
     if (u) {
       username.title = t(u.fixed ? 'settings_rc17.builtin_username_locked' : 'settings_rc17.username_locked');
       username.setAttribute('aria-description', username.title);
@@ -181,6 +212,48 @@ export async function users(main, state) {
     const role = h('select', {}, roles.map((value) => h('option', { value, selected: (u?.role || 'user') === value }, t('role.' + value))));
     if (u?.fixed || state.user.role !== 'admin') unavailable(role, u?.fixed ? 'settings_rc17.builtin_role_locked' : 'settings_rc17.admin_role_only');
     const password = h('input', { type: 'password', autocomplete: 'new-password', placeholder: t('admin.password_generate_hint') });
+    let availability = null, availabilityRequest = 0;
+    const usernameError = (value) => !value.trim() ? t('validation.required') :
+      !/^[A-Za-z0-9._-]{3,40}$/.test(value.trim()) ? t('error.invalid_username') :
+        value.trim().toLowerCase() === 'admin' && !u?.fixed ? t('error.reserved_admin_username') :
+          availability?.username === value.trim() && !availability.available ? t('error.username_taken') : '';
+    bindFieldValidation(username, usernameError);
+    const checkUsername = async (show = true) => {
+      const name = username.value.trim();
+      if (u || !name || usernameError(name) && availability?.username !== name) return !usernameError(name);
+      const request = ++availabilityRequest;
+      try {
+        const data = await get('/api/admin/users/available?' + new URLSearchParams({ username: name, ...(u ? { exclude_user: u.id } : {}) }));
+        if (request !== availabilityRequest || username.value.trim() !== name || !username.isConnected) return false;
+        availability = { username: name, ...data };
+        if (!data.available && show) fieldError(username, t('error.' + (data.reason || 'username_taken')));
+        else if (data.available) clearFieldError(username);
+        return data.available;
+      } catch (error) { if (show) toast(error.message, 'error'); return false; }
+    };
+    if (!u) {
+      username.addEventListener('blur', () => { if (username.value.trim() && !usernameError(username.value)) checkUsername(); });
+      username.addEventListener('input', () => { availabilityRequest++; if (username.getAttribute('aria-invalid') === 'true') checkUsername(false); });
+    }
+    const passwordRules = () => {
+      const value = password.value;
+      const classes = [/\p{Ll}/u, /\p{Lu}/u, /\p{Nd}/u, /[^\p{L}\p{N}]/u].filter((pattern) => pattern.test(value)).length;
+      return [
+        ['error.password_too_short', value.length >= (d.password_min_length || 12)],
+        ['error.password_too_simple', classes >= 3 || value.length >= 20],
+        ['error.password_contains_username', !username.value.trim() || !value.toLowerCase().includes(username.value.trim().toLowerCase())],
+      ];
+    };
+    const checklist = h('ul', { class: 'password-checklist', 'aria-label': t('admin.password_check.title') });
+    const updateChecklist = () => mount(checklist, passwordRules().map(([key, valid]) => h('li', {
+      class: valid ? 'ok' : 'muted' }, h('span', { 'aria-hidden': 'true' }, valid ? '✓ ' : '✗ '),
+    h('span', { class: 'sr-only' }, t(valid ? 'admin.password_check.met' : 'admin.password_check.unmet'), ' '),
+    t(key, { min_length: d.password_min_length || 12 }))));
+    bindFieldValidation(password, (value) => !value ? '' : passwordRules().filter(([, valid]) => !valid)
+      .map(([key]) => t(key, { min_length: d.password_min_length || 12 })).join(' '));
+    password.addEventListener('input', updateChecklist);
+    username.addEventListener('input', updateChecklist);
+    updateChecklist();
     const groups = h('div', { class: 'checks' }, d.groups.map((g) => h('label', {},
       h('input', { type: 'checkbox', value: g.id, checked: u?.groups?.includes(g.id) }), ' ', g.name)));
     const groupField = field('admin.groups', d.groups.length ? groups : h('div', {},
@@ -189,16 +262,21 @@ export async function users(main, state) {
     const updateGroups = () => { groupField.hidden = role.value !== 'user'; };
     role.addEventListener('change', updateGroups);
     updateGroups();
-    const src = sourcesEditor(u?.sources || []);
+    const src = sourcesEditor(u?.sources || [], { ownerId: u?.id || '', assignments: d.users.flatMap((owner) =>
+      owner.sources.map((source) => ({ path: source.path, owner: owner.username, owner_id: owner.id }))) });
     const error = h('p', { class: 'notice error settings-rc17-inline-error', role: 'alert', hidden: true, tabindex: '-1' });
+    const passwordField = field('admin.password', password);
+    passwordField.appendChild(checklist);
     const body = h('div', { class: 'form settings-rc17-user-dialog' }, field('admin.username', username, u ? undefined : 'admin.username_rules'),
       u ? h('small', { class: 'hint' }, username.title) : null, field('admin.role', role),
-      !u ? field('admin.password', password, 'setup.password_rules') : null, groupField,
+      !u ? passwordField : null, groupField,
       h('h3', {}, t('admin.sources')), src.el, error);
     let response;
     const pending = modal({ titleKey: u ? 'admin.edit_user' : 'admin.new_user', body, confirmKey: u ? 'common.save' : 'admin.create',
       onConfirm: async () => {
         error.hidden = true;
+        if (!validateFields(username, password)) return false;
+        if (!u && !await checkUsername()) { username.focus(); return false; }
         const payload = { groups: role.value === 'user' ? [...groups.querySelectorAll('input:checked')].map((input) => input.value) : [],
           sources: src.value() };
         if (!u?.fixed && state.user.role === 'admin') payload.role = role.value;
@@ -207,7 +285,10 @@ export async function users(main, state) {
             await post('/api/admin/users', { ...payload, role: role.value, username: username.value.trim(), password: password.value || undefined });
           return true;
         } catch (e) {
-          error.textContent = e.message; error.hidden = false; error.focus();
+          if (['invalid_username', 'reserved_admin_username', 'username_taken'].includes(e.code)) fieldError(username, e.message, { focus: true });
+          else if (e.code === 'weak_password') fieldError(password, e.message, { focus: true });
+          else if (e.code === 'source_overlap_other_user') await src.validate();
+          else { error.textContent = e.message; error.hidden = false; error.focus(); }
           return false;
         }
       } });
@@ -344,7 +425,7 @@ export async function groups(main, state) {
       return (!filters.get('search') || g.name.toLowerCase().includes(filters.get('search').toLowerCase())) &&
         (!filters.get('active') || String(Number(g.active)) === filters.get('active'));
     })) : h('div', { class: 'empty-state' }, h('p', {}, t('settings_rc17.empty_groups')),
-    newAction('settings_rc17.new_group', () => editGroup())));
+    button('settings_rc17.new_group', () => editGroup())));
   const filters = settingsFilters({ search, active }, load);
   shell(main, state, 'groups', 'admin.groups',
     h('div', { class: 'settings-rc17-heading-actions' }, newAction('settings_rc17.new_group', () => editGroup())),
@@ -554,6 +635,23 @@ export async function database(main, state) {
   const connection = h('section', { class: 'database-connection', role: 'tabpanel', id: 'database-connection' });
   const switching = h('section', { class: 'database-switch', role: 'tabpanel', id: 'database-switch', hidden: true });
   const maintenance = h('section', { class: 'database-maintenance', role: 'tabpanel', id: 'database-maintenance', hidden: true });
+  const inventory = h('div', { class: 'current-database-inventory' }, databaseInventory(d.info?.inventory));
+  const fileCount = h('span', {}, d.info ? String(d.info.files) : t('common.na'));
+  const openJobs = h('span', {}, d.info ? String(d.info.open_jobs) : t('common.na'));
+  let destroyed = false, refreshId = 0;
+  const refreshCurrent = async (event) => {
+    if (!['reset_analysis', 'remove_orphan_analysis', 'orphan_cleanup'].includes(event.detail?.job?.kind)) return;
+    const request = ++refreshId;
+    try {
+      const data = await get('/api/admin/db');
+      if (destroyed || request !== refreshId) return;
+      d.info = data.info;
+      mount(inventory, databaseInventory(d.info?.inventory));
+      mount(fileCount, d.info ? String(d.info.files) : t('common.na'));
+      mount(openJobs, d.info ? String(d.info.open_jobs) : t('common.na'));
+    } catch (error) { if (!destroyed && error.name !== 'AbortError') toast(error.message, 'error'); }
+  };
+  window.addEventListener('po:job-completed', refreshCurrent);
   mount(connection,
     d.error && d.error.code === 'needs_migration' ? h('div', { class: 'notice warn' }, t('db.current_needs_migration', { from: d.error.version, to: d.error.supported }),
       h('div', { class: 'actions' }, button('db.migrate', async () => {
@@ -567,11 +665,11 @@ export async function database(main, state) {
       ...(cur.type === 'mariadb' ? [['db.user', cur.user], ['db.password', '******** · ' + t('db.stored_vault')]] : []),
       ['db.schema_version', d.status.schema_version ? String(d.status.schema_version) : null],
       ['db.db_id', d.database_id], ['report.col_size', d.info?.size == null ? null : fmt.bytes(d.info.size)],
-      ...(!d.info?.inventory ? [['db.files', d.info ? String(d.info.files) : null]] : []), ['db.open_jobs', d.info ? String(d.info.open_jobs) : null],
+      ...(!d.info?.inventory ? [['db.files', fileCount]] : []), ['db.open_jobs', openJobs],
       ['reset.last_schema_change', d.info ? h('span', {}, instant(d.info.last_update),
         d.info.schema_change?.version != null && ['created', 'migration'].includes(d.info.schema_change.kind) ?
           ' · ' + t('db.schema_' + d.info.schema_change.kind, { version: d.info.schema_change.version }) : '') : null]]),
-    databaseInventory(d.info?.inventory),
+    inventory,
     d.info && d.info.provenance ? h('p', { class: 'hint', title: fmt.dateTooltip(d.info.provenance.date) }, t('db.provenance', { source: d.info.provenance.source_db_id, date: fmt.date(d.info.provenance.date) })) : null,
     button('db.check_current', async () => {
       try {
@@ -630,7 +728,7 @@ export async function database(main, state) {
     });
   invalidate();
   shell(main, state, 'database', 'admin.database', tabs, connection, switching, maintenance);
-  return { destroy: () => maintenanceView?.destroy() };
+  return { destroy: () => { destroyed = true; window.removeEventListener('po:job-completed', refreshCurrent); maintenanceView?.destroy(); } };
 }
 
 // --- audit ------------------------------------------------------------------------------------------------
@@ -653,7 +751,7 @@ export async function security(main, state) {
       field('security.paste_key', confirmInput),
       h('div', { class: 'actions' }, button('security.commit', async () => {
         try { await post('/api/admin/key/commit', { new_key: confirmInput.value.replace(/^APP_MASTER_KEY=/, '').trim() }); mount(area, h('p', { class: 'notice ok' }, t('security.rotated'))); } catch (e) { toast(e.message, 'error'); }
-      }, 'danger'))));
+      }, 'danger solid'))));
   };
   shell(main, state, 'security', 'admin.security',
     h('h3', {}, t('security.network')), h('p', {}, t('security.network_text')),

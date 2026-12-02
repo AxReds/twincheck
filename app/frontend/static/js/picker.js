@@ -1,4 +1,4 @@
-import { h, mount, button, field, table, instant } from './dom.js';
+import { h, mount, button, field, table, instant, bindFieldValidation, fieldError, clearFieldError, actionAvailability } from './dom.js';
 import { t, fmt } from './i18n.js';
 import { get, post } from './api.js';
 import { pager } from './components.js';
@@ -18,6 +18,15 @@ export function pickPath(options = 'folder') {
   const { titleKey, helpKey, mode, confirmKey, extensions } = { ...contexts[purpose], ...config };
   const creating = mode === 'new_file' || mode === 'new file';
   const database = purpose === 'database' || purpose === 'database_new';
+  const absoluteFolder = (value) => '/data/' + String(value || '').replace(/^\/data\/?/, '').replace(/^\/+|\/+$/g, '');
+  const sourceConflict = (value) => {
+    if (purpose !== 'folder') return null;
+    const path = absoluteFolder(value);
+    return (config.ownedSources || []).find((source) => source.owner_id !== config.ownerId && (
+      path === absoluteFolder(source.path) || path.startsWith(absoluteFolder(source.path) + '/') ||
+      absoluteFolder(source.path).startsWith(path + '/')));
+  };
+  const conflictReason = (conflict) => conflict ? t('admin.source_overlap', { path: absoluteFolder(conflict.path), owner: conflict.owner }) : '';
   return new Promise((resolve) => {
     const previous = document.activeElement;
     let path = '', selected = '', result = null, offset = 0, generation = 0, entries = [], busy = false, rejectedName = '';
@@ -43,22 +52,23 @@ export function pickPath(options = 'folder') {
       updateSelection();
       try {
         const validated = await post('/api/picker/validate', { purpose, path: creating ? path : selected || path,
-          new_name: creating ? normalizedName() : '' });
+          new_name: creating ? normalizedName() : '', ...(config.ownerId ? { owner_id: config.ownerId } : {}) });
         if (snapshot !== JSON.stringify([path, selected, name.value])) return;
         result = validated;
         dialog.close();
       } catch (failure) {
         if (failure.code === 'already_exists') rejectedName = normalizedName();
-        mount(error, failure.code === 'already_exists' ? t('picker.name_exists') : failure.message);
-        name.setAttribute('aria-invalid', 'true');
+        if (creating) fieldError(name, failure.code === 'already_exists' ? t('picker.name_exists') : failure.message, { focus: true });
+        else mount(error, failure.message);
       } finally { busy = false; updateSelection(); }
     }, 'primary');
     const updateSelection = () => {
       const invalid = creating ? nameError() : '';
-      const valid = creating ? !!normalizedName() && !invalid : mode === 'folder' ? !!(selected || path) : !!selected;
-      select.disabled = busy || !valid;
-      select.title = select.disabled ? t(busy ? 'picker.validating' : creating ? 'picker.enter_name' : mode === 'folder' ? 'picker.select_folder_first' : 'picker.select_file_first') : '';
-      select.setAttribute('aria-description', select.title);
+      const conflict = sourceConflict(selected || path);
+      const valid = creating ? !!normalizedName() && !invalid : mode === 'folder' ? !!(selected || path) && !conflict : !!selected;
+      const reason = busy ? t('picker.validating') : conflictReason(conflict) ||
+        t(creating ? 'picker.enter_name' : mode === 'folder' ? 'picker.select_folder_first' : 'picker.select_file_first');
+      actionAvailability(select, !busy && valid, reason);
       mount(selectedLabel, t('picker.selected', { name: creating ? normalizedName() || t('picker.no_selection') : (selected || path).split('/').pop() || t('picker.no_selection') }));
       content.querySelectorAll('tr[data-path]').forEach((row) => {
         const active = row.dataset.path === selected;
@@ -66,16 +76,14 @@ export function pickPath(options = 'folder') {
         row.setAttribute('aria-selected', String(active));
       });
     };
+    bindFieldValidation(name, () => !normalizedName() ? t('validation.required') : nameError());
     name.addEventListener('input', () => {
       selected = ''; rejectedName = '';
-      const invalid = nameError();
-      mount(error, invalid);
-      name.setAttribute('aria-invalid', String(!!invalid));
       updateSelection();
     });
     const navigate = (next) => {
       path = next; selected = ''; name.value = ''; rejectedName = ''; offset = 0;
-      mount(error); load();
+      mount(error); clearFieldError(name); load();
     };
     const choose = (entry) => {
       if (creating || !entry.selectable) return;
@@ -83,23 +91,37 @@ export function pickPath(options = 'folder') {
     };
     const load = async () => {
       const current = ++generation;
-      select.disabled = true;
+      actionAvailability(select, false, t('picker.validating'));
       try {
-        const data = await get('/api/picker?' + new URLSearchParams({ purpose, path, offset, limit: 200 }));
+        const data = await get('/api/picker?' + new URLSearchParams({ purpose, path, offset, limit: 200,
+          ...(config.ownerId ? { owner_id: config.ownerId } : {}) }));
         if (current !== generation || !dialog.isConnected) return;
         path = database ? '' : data.path;
         entries = data.entries.filter((entry) => database ?
           !entry.directory && !entry.name.startsWith('.') && /\.(sqlite3|db)$/i.test(entry.name) && !entry.path.includes('/') :
           entry.directory || !extensions?.length || extensions.some((suffix) => entry.name.toLowerCase().endsWith(suffix)));
         const pieces = path.split('/').filter(Boolean);
-        mount(crumbs, h('button', { type: 'button', class: 'link', onclick: () => navigate('') }, data.root),
-          pieces.map((piece, index) => [' / ', h('button', { type: 'button', class: 'link',
+        mount(crumbs, h('button', { type: 'button', class: 'btn secondary', onclick: () => navigate('') }, data.root),
+          pieces.map((piece, index) => [' / ', h('button', { type: 'button', class: 'btn secondary',
             onclick: () => navigate(pieces.slice(0, index + 1).join('/')) }, piece)]));
         mount(content, table(['picker.name', 'report.col_size', 'transfer.col_date'], entries.map((entry) => {
-          const selectable = !creating && entry.selectable && (mode === 'folder' ? entry.directory : !entry.directory &&
+          const conflict = entry.overlap || sourceConflict(entry.path);
+          const reason = conflictReason(conflict);
+          const selectable = !conflict && !creating && entry.selectable && (mode === 'folder' ? entry.directory : !entry.directory &&
             (!extensions?.length || extensions.some((suffix) => entry.name.toLowerCase().endsWith(suffix))));
           const item = { ...entry, selectable };
+          const open = entry.directory ? button('picker.open_folder', (event) => {
+            event.stopPropagation(); navigate(entry.path);
+          }, 'secondary rc17-picker-open') : null;
+          if (open && conflict && (absoluteFolder(entry.path) === absoluteFolder(conflict.path) ||
+            absoluteFolder(entry.path).startsWith(absoluteFolder(conflict.path) + '/'))) {
+            open.disabled = true;
+            open.title = reason;
+            open.setAttribute('aria-description', reason);
+          }
           return h('tr', { class: selectable ? 'rc17-picker-row' : 'muted', dataset: { path: entry.path },
+            'aria-disabled': conflict ? 'true' : undefined, title: reason || undefined,
+            'aria-label': conflict ? entry.name + ' · ' + reason : undefined,
             tabindex: selectable ? '0' : undefined,
             onclick: () => choose(item),
             ondblclick: () => { if (selectable) { choose(item); select.click(); } },
@@ -108,7 +130,7 @@ export function pickPath(options = 'folder') {
               event.preventDefault(); choose(item); if (event.key === 'Enter') select.click();
             } },
           h('td', {}, h('span', {}, entry.name, entry.directory ? '/' : ''),
-            entry.directory ? button('picker.open_folder', (event) => { event.stopPropagation(); navigate(entry.path); }, 'rc17-picker-open') : null),
+            conflict ? h('small', { class: 'picker-owner' }, reason) : null, open),
           h('td', {}, entry.size == null ? '—' : fmt.bytes(entry.size)), h('td', {}, entry.date ? instant(entry.date) : '—'));
         })), pager(data.total, offset, 200, (next) => { offset = next; load(); }));
         updateSelection();

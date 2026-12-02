@@ -48,6 +48,13 @@ export async function runRc17SettingsRegressions(page, base) {
       const response = (value, status = 200) => new Response(JSON.stringify(value), { status });
       if (path.startsWith('/api/locales/')) return fallback('../frontend/locales/' + path.split('/').at(-1) + '.json');
       if (path === '/api/admin/users' && method === 'GET') return response(data);
+      if (path === '/api/admin/users/available') return response({
+        available: !data.users.some((user) => user.username.toLowerCase() ===
+          new URL(String(url), location.href).searchParams.get('username').toLowerCase()),
+      });
+      if (path === '/api/admin/sources/validate') return harness.failSource
+        ? response({ error: 'source_overlap_other_user', params: { path: '/data/another-source', owner: 'another user' } }, 400)
+        : response({ sources: body.sources });
       if (path === '/api/admin/users' && method === 'POST') {
         const user = { ...body, id: 'created-user', active: true, fixed: false };
         data.users.push(user);
@@ -171,8 +178,9 @@ export async function runRc17SettingsRegressions(page, base) {
     await page.evaluate(() => { window.rc17Settings.failSource = true; });
     const before = await page.locator('.toast.error').count();
     await page.locator('.modal > .actions').getByRole('button', { name: 'Save', exact: true }).click();
-    await page.locator('.settings-rc17-user-dialog [role="alert"]').waitFor({ state: 'visible' });
-    assert.match(await page.locator('.settings-rc17-user-dialog [role="alert"]').innerText(), /another user/);
+    await page.locator('.settings-rc17-user-dialog .sources-editor .field-error').waitFor({ state: 'visible' });
+    assert.match(await page.locator('.settings-rc17-user-dialog .sources-editor .field-error').innerText(), /another user/);
+    assert.equal(await page.locator('.settings-rc17-user-dialog .settings-rc17-inline-error').isVisible(), false);
     assert.equal(await page.locator('.modal-overlay').count(), 1);
     assert.equal(await page.locator('.toast.error').count(), before);
     await page.evaluate(() => { window.rc17Settings.failSource = false; });

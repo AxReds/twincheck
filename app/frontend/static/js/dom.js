@@ -4,11 +4,27 @@ import { t, fmt } from './i18n.js';
 
 const listeners = new WeakMap();
 const availabilityGuards = new WeakSet();
+const validations = new WeakMap();
+const fieldErrors = new WeakMap();
+const intentClasses = ['primary', 'secondary', 'danger', 'icon'];
+
+function buttonClass(value = '') {
+  const classes = new Set(String(value).split(/\s+/).filter(Boolean));
+  if (classes.has('icon-button')) classes.add('icon');
+  if (classes.has('danger-outline')) classes.add('danger');
+  if (!intentClasses.some((name) => classes.has(name))) classes.add('secondary');
+  return [...classes].join(' ');
+}
+
+function styleProperty(name) {
+  return name.startsWith('--') ? name : name.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase());
+}
+
 export function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue;
-    if (k === 'class') el.className = v;
+    if (k === 'class') el.className = tag === 'button' ? buttonClass(v) : v;
     else if (k.startsWith('on') && typeof v === 'function') {
       const event = k.slice(2).toLowerCase();
       el.addEventListener(event, v);
@@ -18,9 +34,12 @@ export function h(tag, attrs, ...children) {
     else if (k === 'dataset') Object.assign(el.dataset, v);
     else if (k === 'value') el.value = v;
     else if (k === 'checked') el.checked = !!v;
-    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k === 'style' && typeof v === 'object') {
+      for (const [name, value] of Object.entries(v)) el.style.setProperty(styleProperty(name), value);
+    }
     else el.setAttribute(k, v === true ? '' : v);
   }
+  if (tag === 'button' && !el.className) el.className = 'secondary';
   append(el, children);
   return el;
 }
@@ -59,8 +78,12 @@ function reconcile(current, next) {
     if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
     return;
   }
-  for (const attr of [...current.attributes]) if (!next.hasAttribute(attr.name)) current.removeAttribute(attr.name);
-  for (const attr of next.attributes) if (current.getAttribute(attr.name) !== attr.value) current.setAttribute(attr.name, attr.value);
+  // CSSOM writes remain CSP-safe; copying a serialized style attribute does not.
+  for (const name of [...current.style]) if (!next.style.getPropertyValue(name)) current.style.removeProperty(name);
+  for (const name of next.style) current.style.setProperty(name, next.style.getPropertyValue(name), next.style.getPropertyPriority(name));
+  const runtimeAttribute = (name) => name === 'style' || (name === 'open' && current.tagName === 'DETAILS');
+  for (const attr of [...current.attributes]) if (!runtimeAttribute(attr.name) && !next.hasAttribute(attr.name)) current.removeAttribute(attr.name);
+  for (const attr of next.attributes) if (!runtimeAttribute(attr.name) && current.getAttribute(attr.name) !== attr.value) current.setAttribute(attr.name, attr.value);
   const oldEvents = listeners.get(current) || {};
   const newEvents = listeners.get(next) || {};
   for (const [event, fn] of Object.entries(oldEvents)) current.removeEventListener(event, fn);
@@ -106,8 +129,12 @@ export function dataView(container) {
 
 export function field(labelKey, input, hintKey) {
   const id = 'f' + Math.random().toString(36).slice(2, 9);
-  const control = input.querySelector('[role="combobox"]') || input;
+  const control = input.querySelector('[role="combobox"], input:not([type="checkbox"]):not([type="radio"]), select, textarea') || input;
   control.id = control.id || id;
+  if (control.matches('input:not([type="checkbox"]):not([type="radio"]), select, textarea') && !validations.has(control)) {
+    bindFieldValidation(control, (value) => control.required && !value.trim() ? t('validation.required') :
+      control.validity && !control.validity.valid ? t('validation.invalid') : '');
+  }
   if (input.matches('input[type="checkbox"]')) {
     return h('div', { class: 'field checkbox-field' },
       h('label', { for: input.id }, input, t(labelKey)),
@@ -118,7 +145,72 @@ export function field(labelKey, input, hintKey) {
     input, hintKey ? h('small', { class: 'hint' }, t(hintKey)) : null);
 }
 
-export function button(labelKey, onClick, cls = '', params) {
+export function clearFieldError(input) {
+  const error = fieldErrors.get(input);
+  if (!error) return;
+  error.remove();
+  const described = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter((id) => id && id !== error.id);
+  if (described.length) input.setAttribute('aria-describedby', described.join(' '));
+  else input.removeAttribute('aria-describedby');
+  input.removeAttribute('aria-invalid');
+  fieldErrors.delete(input);
+}
+
+export function fieldError(input, message, { clear = false, focus = false } = {}) {
+  clearFieldError(input);
+  if (clear) input.value = '';
+  if (!message) return;
+  const error = h('small', { class: 'field-error', id: 'error-' + Math.random().toString(36).slice(2), role: 'alert' },
+    h('span', { class: 'field-error-icon', 'aria-hidden': 'true' }, '⊗'), ' ', message);
+  input.setAttribute('aria-invalid', 'true');
+  input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), error.id].filter(Boolean).join(' '));
+  const wrapper = input.closest('.field');
+  if (wrapper) wrapper.appendChild(error);
+  else input.after(error);
+  fieldErrors.set(input, error);
+  if (focus) input.focus();
+}
+
+export function bindFieldValidation(input, validate) {
+  validations.set(input, validate);
+  if (!input.dataset.fieldValidation) {
+    input.dataset.fieldValidation = 'true';
+    input.addEventListener('blur', () => {
+      if (!input.value) { clearFieldError(input); return; }
+      const message = validations.get(input)(input.value, input);
+      if (message) fieldError(input, message);
+      else clearFieldError(input);
+    });
+    input.addEventListener('input', () => {
+      if (fieldErrors.has(input) && !validations.get(input)(input.value, input)) clearFieldError(input);
+    });
+  }
+  return {
+    validate: ({ submit = false } = {}) => {
+      if (!submit && !input.value) return true;
+      const message = validations.get(input)(input.value, input);
+      if (message) fieldError(input, message);
+      else clearFieldError(input);
+      return !message;
+    },
+    clear: () => clearFieldError(input),
+    error: (message, options) => fieldError(input, message, options),
+  };
+}
+
+export function validateFields(...inputs) {
+  let first = null;
+  for (const input of inputs.flat(Infinity)) {
+    if (!input || input.disabled || input.readOnly || !validations.has(input)) continue;
+    const message = validations.get(input)(input.value, input);
+    if (message) { fieldError(input, message); first ||= input; }
+    else clearFieldError(input);
+  }
+  first?.focus();
+  return !first;
+}
+
+export function button(labelKey, onClick, cls = 'secondary', params) {
   return h('button', { type: 'button', class: 'btn ' + cls, onclick: onClick }, t(labelKey, params));
 }
 
@@ -126,7 +218,7 @@ export function actionAvailability(control, enabled, reason) {
   control.setAttribute('aria-disabled', String(!enabled));
   control.title = enabled ? '' : reason;
   control.setAttribute('aria-description', control.title);
-  if (control.tagName === 'BUTTON') control.disabled = !enabled;
+  if ('disabled' in control) control.disabled = !enabled;
   else {
     control.setAttribute('role', 'button');
     control.tabIndex = 0;
@@ -170,22 +262,34 @@ export function modal({ titleKey, body, confirmKey = 'common.confirm', cancelKey
     const previous = document.activeElement;
     const titleId = 'dialog-' + Math.random().toString(36).slice(2);
     const check = requireCheckKey ? h('input', { type: 'checkbox' }) : null;
-    const ok = h('button', { type: 'button', class: 'btn ' + (danger ? 'danger' : 'primary'), disabled: !!check }, t(confirmKey));
+    const ok = h('button', { type: 'button', class: 'btn ' + (danger ? 'danger solid' : 'primary') }, t(confirmKey));
     const close = (v) => { overlay.remove(); if (previous?.isConnected) previous.focus(); resolve(v); };
-    if (check) check.addEventListener('change', () => { ok.disabled = !check.checked; });
+    const available = () => actionAvailability(ok, !check || check.checked, t(requireCheckKey || 'validation.pending'));
+    available();
+    if (check) check.addEventListener('change', available);
+    // Validate on submit, before blur errors can move the action under a pointer.
+    ok.addEventListener('mousedown', (event) => event.preventDefault());
     ok.addEventListener('click', async () => {
-      ok.disabled = true;
+      if (body.querySelectorAll && !validateFields(...body.querySelectorAll('input, select, textarea'))) return;
+      actionAvailability(ok, false, t('validation.pending'));
       try {
         if (!onConfirm || await onConfirm()) close(true);
       } catch (e) { toast(e.message, 'error'); }
-      finally { if (ok.isConnected) ok.disabled = check ? !check.checked : false; }
+      finally { if (ok.isConnected) available(); }
     });
     const overlay = h('div', { class: 'modal-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
       h('div', { class: 'modal' },
         h('h2', { id: titleId }, t(titleKey)),
         h('div', { class: 'modal-body' }, body),
         check ? h('label', { class: 'check' }, check, ' ', t(requireCheckKey)) : null,
-        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: () => close(false) }, t(cancelKey)), ok)));
+        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn secondary',
+          onmousedown: (event) => event.preventDefault(), onclick: () => close(false) }, t(cancelKey)), ok)));
+    overlay.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && event.target.matches('input:not([type="checkbox"]):not([type="radio"])')) {
+        event.preventDefault();
+        if (!ok.disabled) ok.click();
+      }
+    });
     overlay.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.preventDefault(); close(false); }
       if (e.key === 'Tab') {
@@ -202,8 +306,31 @@ export function modal({ titleKey, body, confirmKey = 'common.confirm', cancelKey
 
 let toastBox;
 export function toast(text, kind = 'info') {
-  if (!toastBox) { toastBox = h('div', { class: 'toasts', 'aria-live': 'polite' }); document.body.appendChild(toastBox); }
-  const el = h('div', { class: 'toast ' + kind }, text);
+  kind = ({ success: 'ok', warning: 'warn' })[kind] || kind;
+  if (!['ok', 'info', 'warn', 'error'].includes(kind)) kind = 'info';
+  if (!toastBox?.isConnected) { toastBox = h('div', { class: 'toasts' }); document.body.appendChild(toastBox); }
+  let timer = null, remaining = 6000, started = 0, hovered = false, focused = false;
+  const dismiss = () => { clearTimeout(timer); el.remove(); };
+  const pause = () => {
+    if (timer !== null) { clearTimeout(timer); timer = null; remaining = Math.max(0, remaining - (performance.now() - started)); }
+  };
+  const resume = () => {
+    if (hovered || focused || timer !== null || !['ok', 'info'].includes(kind)) return;
+    started = performance.now(); timer = setTimeout(dismiss, remaining);
+  };
+  const close = h('button', { type: 'button', class: 'icon toast-close', title: t('common.close'),
+    'aria-label': t('common.close'), onclick: dismiss }, h('span', { 'aria-hidden': 'true' }, '×'));
+  const el = h('div', { class: 'toast ' + kind, role: kind === 'error' ? 'alert' : 'status',
+    'aria-live': kind === 'error' ? 'assertive' : 'polite', 'aria-atomic': 'true' },
+    h('span', { class: 'toast-icon', 'aria-hidden': 'true' }, { ok: '✓', info: 'ⓘ', warn: '⚠', error: '⊗' }[kind]),
+    h('div', {}, h('strong', { class: 'toast-title' }, t('toast.' + kind)), h('div', { class: 'toast-message' }, text)), close);
+  el.addEventListener('mouseenter', () => { hovered = true; pause(); });
+  el.addEventListener('mouseleave', () => { hovered = false; resume(); });
+  el.addEventListener('focusin', () => { focused = true; pause(); });
+  el.addEventListener('focusout', (event) => { if (!el.contains(event.relatedTarget)) { focused = false; resume(); } });
+  el.addEventListener('toast-dismiss', dismiss);
+  while (toastBox.children.length >= 3) toastBox.firstElementChild.dispatchEvent(new Event('toast-dismiss'));
   toastBox.appendChild(el);
-  setTimeout(() => el.remove(), kind === 'error' ? 8000 : 4000);
+  resume();
+  return el;
 }

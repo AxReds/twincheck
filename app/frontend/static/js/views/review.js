@@ -1,5 +1,6 @@
 // Review queue and review screen (media on one side, all target fields on the other).
-import { h, mount, button, field, table, toast, badge, actionAvailability } from '../dom.js';
+import { h, mount, button, field, table, toast, badge, actionAvailability, modal,
+  bindFieldValidation, validateFields, fieldError } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post } from '../api.js';
 import { tablePaging, waitForJob, poll, stepGuide, analysisSummary, pageFilters } from '../components.js';
@@ -31,7 +32,7 @@ export function detailNavigation(label, fallback, item) {
   };
   document.addEventListener('keydown', escape);
   return { el: h('div', { class: 'detail-header' },
-    h('button', { type: 'button', class: 'btn secondary', onclick: back }, '← ', t(label)),
+    h('button', { type: 'button', class: 'btn secondary', title: t('review.back_to_list'), onclick: back }, '← ', t('review.list')),
     h('span', {}, '› ', item)), destroy: () => document.removeEventListener('keydown', escape), href };
 }
 
@@ -96,13 +97,13 @@ export async function list(main, state, options = {}) {
     ? (flowStatus.stale ? h('p', { class: 'notice warn' }, t('analysis.stale'), ' ',
       h('a', { href: '#/analyze' }, t('analysis.update'))) : null)
     : h('p', { class: 'notice warn' }, t('analysis.empty'), ' ',
-      h('a', { class: 'btn', href: '#/analyze' }, t('scan.analyze_library')));
+      h('a', { class: 'btn primary', href: '#/analyze' }, t('scan.analyze_library')));
   const counts = h('p', { class: 'summary' });
   const population = h('div', {});
   const start = h('a', { class: 'btn primary start-review' }, t('meta.start_review'));
   actionAvailability(start, false, t('analysis.no_results'));
   const pagination = tablePaging(state.user.id, 'review', (o) => { offset = o; filters.save({ offset }); refresh(); });
-  const open = (id) => listReturnLink(h('a', { class: 'btn small' }, t('review.open')), '#/metadata/review/' + id);
+  const open = (id) => listReturnLink(h('a', { class: 'btn secondary' }, t('review.open')), '#/metadata/review/' + id);
   const load = async () => {
     if (noSources || !flowStatus.exists || flowStatus.empty) {
       counts.hidden = true;
@@ -221,6 +222,29 @@ function wallDate(value) {
   return /^\d{4}-\d{2}-\d{2}[T ]/.test(String(value)) ? String(value).replace('T', ' ').slice(0, 19) : String(value);
 }
 
+function metadataError(name, value) {
+  const text = value.trim();
+  if (!text) return '';
+  if (['date', 'datetime_original', 'create_date'].includes(name)) {
+    const date = name !== 'date' && text.length <= 10 ? text + ' 00:00:00' : text;
+    const parts = /^(\d{4})[:-](\d{2})[:-](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?$/.exec(date);
+    if (!parts) return t('error.invalid_date');
+    const [year, month, day, hour, minute, second = 0] = parts.slice(1, 7).map((part) => part === undefined ? 0 : Number(part));
+    const days = [31, year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return year && month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1] && hour < 24 && minute < 60 && second < 60
+      ? '' : t('error.invalid_date');
+  }
+  if (name === 'gps') {
+    const parts = text.split(',').map((part) => part.trim());
+    const [latitude, longitude] = parts.map(Number);
+    return parts.length >= 2 && parts[0] && parts[1] && Number.isFinite(latitude) && Number.isFinite(longitude) &&
+      Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? '' : t('error.invalid_coordinates');
+  }
+  if (name === 'offset') return /^[+-](0\d|1[0-4]):[0-5]\d$/.test(text) ? '' : t('error.invalid_offset');
+  if (name === 'orientation') return /^[1-8]$/.test(text) ? '' : t('error.invalid_orientation');
+  return text.length > 2000 ? t('error.too_long') : '';
+}
+
 export async function item(main, state, [id]) {
   requestPreview(id).catch(() => {});
   const r = await get('/api/review/' + id);
@@ -234,15 +258,48 @@ export async function item(main, state, [id]) {
   const dateChoice = h('select', {}, h('option', { value: '' }, t('review.date_keep')));
   const organizingDate = h('input', { type: 'text', class: 'organizing-date', inputmode: 'text',
     placeholder: t('review.example_date'), 'aria-label': t('review.date_choice') });
+  bindFieldValidation(organizingDate, (value) => metadataError('date', value));
   organizingDate.value = r.decision?.date ? wallDate(r.decision.date) : '';
+  let committedDate = organizingDate.value;
+  let committedChoice = '';
+  let committedProposal = null;
   organizingDate.addEventListener('input', () => {
     dateChoice.value = '';
     selectedProposal = null;
-    selectedProposalField = null;
-    for (const key of ['datetime_original', 'create_date']) if (inputs[key]) inputs[key].value = '';
   });
   let selectedProposal = null;
-  let selectedProposalField = null;
+  const clearDateEdits = async () => {
+    const edits = ['datetime_original', 'create_date'].map((key) => inputs[key]).filter((input) => input?.value.trim());
+    if (!edits.length) return true;
+    if (!await modal({ titleKey: 'review.clear_unsaved_title', body: h('p', {}, t('review.clear_unsaved')),
+      confirmKey: 'common.continue' })) return false;
+    edits.forEach((input) => { input.value = ''; input.dispatchEvent(new Event('input')); });
+    return true;
+  };
+  const applyProposal = (proposal) => {
+    if (!proposal) return;
+    const apply = () => {
+      organizingDate.value = wallDate(proposal.value);
+      dateChoice.value = proposal.value;
+      selectedProposal = { source: proposal.source || proposal.origin, tag: proposal.tag };
+      committedDate = organizingDate.value;
+      committedChoice = dateChoice.value;
+      committedProposal = selectedProposal;
+    };
+    if (!['datetime_original', 'create_date'].some((key) => inputs[key]?.value.trim())) { apply(); return; }
+    return clearDateEdits().then((confirmed) => { if (confirmed) apply(); });
+  };
+  organizingDate.addEventListener('change', async () => {
+    if (organizingDate.value && !await clearDateEdits()) {
+      organizingDate.value = committedDate;
+      dateChoice.value = committedChoice;
+      selectedProposal = committedProposal;
+      return;
+    }
+    committedDate = organizingDate.value;
+    committedChoice = dateChoice.value;
+    committedProposal = selectedProposal;
+  });
   const allDates = [];
   if (r.date_candidates) {
     for (const c of r.date_candidates) allDates.push({ ...c, label: c.tag });
@@ -256,48 +313,41 @@ export async function item(main, state, [id]) {
     let editor = null;
     if (row.writable && !row.present) {
       const isDate = row.field === 'datetime_original' || row.field === 'create_date';
-      const inp = h('input', { type: 'text', class: isDate ? 'date-input' : '', 'aria-label': t('field.' + row.field),
+      const inp = h('input', { type: 'text', class: 'metadata-new-value' + (isDate ? ' date-input' : ''), 'aria-label': t('field.' + row.field),
         placeholder: t('review.example_' + (isDate ? 'date' : row.field)) });
+      bindFieldValidation(inp, (value) => metadataError(row.field, value));
       const prop = r.proposals.find((p) => p.field === row.field);
       if (prop) inp.dataset.proposal = prop.value;
       inputs[row.field] = inp;
-      inp.addEventListener('input', () => {
-        if (selectedProposalField === row.field) {
-          selectedProposal = null;
-          selectedProposalField = null;
-        }
-      });
       editor = inp;
     }
     const proposals = r.proposals.filter((p) => p.field === row.field).map((p) => h('div', { class: 'proposal small' },
       badge(t('review.proposal'), 'info'), ' ', h('code', {}, wallDate(p.value)), ' ', t('review.origin.' + p.origin),
       p.timezone ? ' · ' + p.timezone : '', ' ',
-      inputs[row.field] ? h('button', { type: 'button', class: 'link', title: writable ? t('review.effect.proposal') : ownerReason,
-        disabled: !writable, 'aria-description': writable ? t('review.effect.proposal') : ownerReason, onclick: () => {
-        inputs[row.field].value = wallDate(p.value);
-        dateChoice.value = '';
-        organizingDate.value = '';
-        selectedProposal = { source: p.source || p.origin, tag: p.tag };
-        selectedProposalField = row.field;
-      } }, t('review.use_proposal')) : null));
+      inputs[row.field] ? h('button', { type: 'button', class: 'btn secondary', title: writable ? t('review.effect.proposal') : ownerReason,
+        disabled: !writable, 'aria-description': writable ? t('review.effect.proposal') : ownerReason,
+        onclick: () => applyProposal(p) }, t('review.use_proposal')) : null));
     return h('tr', { class: row.present ? '' : 'is-missing' }, h('th', { scope: 'row' }, t('field.' + row.field)),
       h('td', {}, candidateList(row.candidates, row.field), row.fill ? h('div', { class: 'small' }, badge(t('review.auto_fill'), 'ok'), ' ', h('code', {}, String(row.fill.value)), ' ← ', row.fill.from) : null, proposals),
       h('td', {}, editor || (row.present ? h('span', { class: 'muted small' }, t('review.present_readonly')) : h('span', { class: 'muted small' }, t('review.not_writable')))));
   });
-  dateChoice.addEventListener('change', () => {
+  dateChoice.addEventListener('change', async () => {
     const choice = allDates[dateChoice.selectedIndex - 1];
-    selectedProposal = choice ? { source: choice.source, tag: choice.tag } : null;
-    selectedProposalField = null;
-    organizingDate.value = choice ? wallDate(choice.value) : '';
-    if (!dateChoice.value) return;
-    for (const key of ['datetime_original', 'create_date']) {
-      if (inputs[key]) inputs[key].value = '';
+    if (choice) {
+      await applyProposal(choice);
+      dateChoice.value = committedChoice;
+    } else {
+      selectedProposal = null;
+      committedProposal = null;
+      organizingDate.value = committedDate = '';
+      committedChoice = '';
     }
   });
   const scope = h('select', {}, ['item', 'folder', 'group'].map((s) => h('option', { value: s }, t('review.scope.' + s))));
   let saving = false;
   const decide = async (action, next = false, dateOverride = null, proposalOverride = null) => {
     if (saving || !writable) return;
+    if (action === 'save' && !validateFields(organizingDate, ...Object.values(inputs))) return;
     saving = true;
     const fields = {};
     if (!dateOverride) for (const [k, el] of Object.entries(inputs)) if (el.value) fields[k] = el.value;
@@ -305,6 +355,7 @@ export async function item(main, state, [id]) {
       const date = dateOverride || organizingDate.value || dateChoice.value;
       const res = await post('/api/review/' + id, { action, fields, date: date ? date.replace(' ', 'T') : undefined,
         proposal: dateOverride ? proposalOverride : selectedProposal, scope: scope.value });
+      window.dispatchEvent(new CustomEvent('po:data-changed'));
       toast(t(action === 'skip' ? 'review.postponed' : 'review.saved', { count: res.updated }), 'ok');
       if (next) location.hash = nextLink(res.next_id);
       else {
@@ -312,7 +363,11 @@ export async function item(main, state, [id]) {
         if (media) { media.stop(); media.destroy(); }
         state.view = await item(main, state, [id]);
       }
-    } catch (e) { toast(e.message, 'error'); }
+    } catch (e) {
+      const input = e.params?.field === 'date' ? organizingDate : inputs[e.params?.field];
+      if (input) fieldError(input, e.message, { focus: true });
+      else toast(e.message, 'error');
+    }
     finally { saving = false; }
   };
   const action = (label, effect, callback, cls = '') => {
@@ -326,19 +381,16 @@ export async function item(main, state, [id]) {
   const useProposal = action('review.use_proposal', 'review.effect.proposal', () => {
     const proposal = allDates[dateChoice.selectedIndex - 1] || topProposal;
     if (!proposal) return;
-    organizingDate.value = wallDate(proposal.value);
-    selectedProposal = { source: proposal.source || proposal.origin, tag: proposal.tag };
-    dateChoice.value = proposal.value;
-    for (const key of ['datetime_original', 'create_date']) if (inputs[key]) inputs[key].value = '';
+    return applyProposal(proposal);
   });
   if (writable && !topProposal) actionAvailability(useProposal, false, t('review.no_proposal'));
   const more = h('details', { class: 'review-more' },
-    h('summary', { class: 'btn', title: t('review.more_actions'), 'aria-label': t('review.more_actions') }, '⋯'),
+    h('summary', { class: 'btn secondary', title: t('review.more_actions'), 'aria-label': t('review.more_actions') }, '⋯'),
     h('div', { class: 'review-more-menu' },
       action('common.save', 'review.effect.save', () => decide('save')),
       action('review.leave_next', 'review.effect.leave', () => decide('keep', true)),
       r.status === 'decided' && !r.applied ? action('review.reopen', 'review.effect.reopen', async () => {
-        try { await post(`/api/review/${id}/reopen`); navigation.destroy(); media?.stop(); media?.destroy(); state.view = await item(main, state, [id]); }
+        try { await post(`/api/review/${id}/reopen`); window.dispatchEvent(new CustomEvent('po:data-changed')); navigation.destroy(); media?.stop(); media?.destroy(); state.view = await item(main, state, [id]); }
         catch (e) { toast(e.message, 'error'); }
       }) : null));
   const media = f ? mediaView(Number(id), f) : null;
@@ -355,15 +407,15 @@ export async function item(main, state, [id]) {
         !writable ? h('p', { class: 'notice' }, ownerReason) : null,
         h('div', { class: 'review-controls' },
           field('review.date_choice', organizingDate, 'review.date_format'),
-          h('div', { class: 'review-proposal' }, field('review.proposal', dateChoice),
+          h('div', { class: 'review-proposal' }, field('review.decision_label', dateChoice),
             topProposal ? h('p', { class: 'proposal-summary' }, badge(t('review.proposal'), 'info'), ' ',
               h('code', {}, wallDate(topProposal.value)), topProposal.timezone ? ' · ' + topProposal.timezone : '') : null, useProposal),
           field('review.apply_scope', scope),
           h('div', { class: 'actions review-actions' },
             action('review.save_next', 'review.effect.save_next', () => decide('save', true), 'primary'),
             action('review.skip', 'review.effect.postpone', () => decide('skip', true)), more),
-          h('p', { class: 'hint' }, t('review.empty_stays_empty')),
-          h('p', { class: 'hint' }, t('review.date_choice_hint'))),
+          h('p', { class: 'hint' }, t('review.organizing_help')),
+          h('p', { class: 'hint' }, t('review.writing_help'))),
         f ? h('dl', { class: 'kv' }, h('dt', {}, t('review.file_name')), h('dd', {}, h('code', {}, f.name)),
           h('dt', {}, t('review.file_path')), h('dd', {}, h('code', {}, f.path)),
           f.origin && f.origin !== f.path ? [h('dt', {}, t('review.file_origin')), h('dd', {}, h('code', {}, f.origin))] : null,

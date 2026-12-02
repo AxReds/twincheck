@@ -1,36 +1,34 @@
-import { h, mount, field, toast } from '../dom.js';
+import { h, mount, field, toast, fieldError, validateFields, actionAvailability } from '../dom.js';
 import { t } from '../i18n.js';
 import { post } from '../api.js';
 import { langSelect } from '../components.js';
-import { themeToggle } from '../theme.js';
+import { themeToggle, loginThemePreference } from '../theme.js';
 
 export function renderLogin(root, state, reboot) {
   const render = () => {
     const user = h('input', { type: 'text', autocomplete: 'username', required: true });
     const pass = h('input', { type: 'password', autocomplete: 'current-password', required: true });
-    const msg = h('p', { class: 'notice error', hidden: true, role: 'alert' });
     let submitting = false;
-    const form = h('form', { class: 'form', onsubmit: async (e) => {
+    const form = h('form', { class: 'form', novalidate: true, onsubmit: async (e) => {
       e.preventDefault();
-      if (submitting) return;
+      if (submitting || !validateFields(user, pass)) return;
       submitting = true;
       const submit = form.querySelector('[type="submit"]');
-      submit.disabled = true;
-      msg.hidden = true;
+      actionAvailability(submit, false, t('validation.pending'));
       try {
-        await post('/api/login', { username: user.value, password: pass.value }, { allow401: true });
+        const theme = loginThemePreference();
+        await post('/api/login', { username: user.value, password: pass.value, ...(theme ? { theme } : {}) }, { allow401: true });
         location.hash = '#/home';
         await reboot();
       } catch (err) {
-        msg.textContent = err.code === 'too_many_attempts' ? t('error.too_many_attempts', { seconds: err.params.retry_after }) : err.message;
-        msg.hidden = false;
-        if (err.code === 'network') toast(err.message, 'error');
+        if (['invalid_credentials', 'bad_credentials'].includes(err.code)) fieldError(pass, t('error.bad_credentials'), { clear: true, focus: true });
+        else toast(err.code === 'too_many_attempts' ? t('error.too_many_attempts', { seconds: err.params.retry_after }) : err.message, 'error');
       } finally {
         submitting = false;
-        if (submit.isConnected) submit.disabled = false;
+        if (submit.isConnected) actionAvailability(submit, true, '');
       }
     } },
-    field('login.username', user), field('login.password', pass), msg,
+    field('login.username', user), field('login.password', pass),
     h('div', { class: 'actions' }, h('button', { type: 'submit', class: 'btn primary' }, t('login.submit'))));
     mount(root, h('div', { class: 'auth-page' }, h('div', { class: 'auth-card' },
       h('div', { class: 'auth-head' }, h('img', { src: '/static/img/logo.svg', alt: '', class: 'logo' }),

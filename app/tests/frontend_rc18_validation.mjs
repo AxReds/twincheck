@@ -1,0 +1,588 @@
+// Native-DOM validation, notification, theme and metadata regressions under the production CSP.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile, mkdir, rm } from 'node:fs/promises';
+import { resolve, extname, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'";
+
+export async function runRc18ValidationRegressions(page, base, theme = 'light') {
+  const checks = [];
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  const check = async (name, callback) => {
+    await callback();
+    assert.deepEqual(pageErrors, [], name + ': uncaught page errors');
+    assert.deepEqual(await page.evaluate(() => window.cspViolations), [], name + ': CSP violations');
+    checks.push(name);
+  };
+  await page.addInitScript(() => {
+    window.cspViolations = [];
+    document.addEventListener('securitypolicyviolation', (event) => {
+      window.cspViolations.push({ directive: event.violatedDirective, blocked: event.blockedURI });
+    });
+  });
+  await page.route(base + '/tests/rc18-validation-fixture', (route) => route.fulfill({
+    contentType: 'text/html', headers: { 'Content-Security-Policy': policy },
+    body: '<!doctype html><html lang="en"><link rel="stylesheet" href="../frontend/static/css/app.css"><body><main class="content"></main></body></html>',
+  }));
+  await page.goto(base + '/tests/rc18-validation-fixture');
+  await page.evaluate(async (theme) => {
+    localStorage.setItem('tc_theme', theme);
+    document.cookie = `tc_theme=${theme}; Path=/; SameSite=Strict`;
+    const dom = await import('../frontend/static/js/dom.js');
+    const i18n = await import('../frontend/static/js/i18n.js');
+    const themeModule = await import('../frontend/static/js/theme.js');
+    const admin = await import('../frontend/static/js/views/admin.js');
+    const review = await import('../frontend/static/js/views/review.js');
+    const login = await import('../frontend/static/js/views/login.js');
+    const components = await import('../frontend/static/js/components.js');
+    const users = [
+      { id: 'admin-fixture', username: 'admin', role: 'admin', active: true, fixed: true, groups: [], sources: [] },
+      { id: 'pippo-fixture', username: 'pippo', role: 'user', active: true, fixed: false, groups: [],
+        sources: [{ id: 'pippo-source', path: 'pippo', dest: '', label: '' }] },
+    ];
+    const harness = window.rc18Validation = {
+      dom, i18n, theme: themeModule, admin, review, login, components, users, requests: [],
+      rejectLogin: true, failSource: false, failPassword: false, accountTheme: theme,
+      databaseInventory: { files: { total: 168, inside_sources: 59, outside_sources: 109 },
+        duplicate_groups: { total: 42, inside_sources: 5, outside_sources: 37 } },
+      state: { user: users[0], perms: { manage_users: true, security_settings: true }, locales: [{ code: 'en', name: 'English' }] },
+      main: document.querySelector('main'), handle: null,
+      async renderUsers() {
+        this.handle?.destroy(); this.handle = null;
+        history.replaceState(null, '', '#/admin/users');
+        await admin.users(this.main, this.state);
+      },
+      async renderReview() {
+        this.handle?.destroy();
+        history.replaceState(null, '', '#/metadata/review/1');
+        this.handle = await review.item(this.main, this.state, ['1']);
+      },
+      renderLogin() {
+        this.handle?.destroy(); this.handle = null;
+        history.replaceState(null, '', '#/login');
+        themeModule.setThemeUser(null);
+        login.renderLogin(this.main, this.state, async () => {
+          themeModule.setThemeUser({ id: 'signed-in-fixture', theme: this.loginTheme || this.accountTheme });
+        });
+      },
+    };
+    const fallback = window.fetch.bind(window);
+    window.fetch = async (input, options = {}) => {
+      const url = new URL(String(input), location.href);
+      const body = options.body ? JSON.parse(options.body) : null;
+      const method = options.method || 'GET';
+      harness.requests.push({ path: url.pathname, query: Object.fromEntries(url.searchParams), method, body });
+      const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
+      if (url.pathname.startsWith('/api/locales/')) return fallback('../frontend/locales/' + url.pathname.split('/').at(-1) + '.json');
+      if (url.pathname === '/api/admin/users/available') {
+        const available = !['taken-user', 'admin'].includes(url.searchParams.get('username').toLowerCase());
+        return response({ available, ...(available ? {} : { reason: 'username_taken' }) });
+      }
+      if (url.pathname === '/api/admin/sources/validate') return harness.failSource
+        ? response({ error: 'source_overlap_other_user', params: { path: '/data/pippo', owner: 'pippo' } }, 400)
+        : response({ sources: body.sources });
+      if (url.pathname === '/api/admin/users' && method === 'GET') return response({ users, groups: [], password_min_length: 12 });
+      if (url.pathname === '/api/admin/users' && method === 'POST') return harness.failPassword
+        ? response({ error: 'weak_password', params: { reasons: ['common'] } }, 400) : response({ id: 'created-fixture' }, 201);
+      if (/^\/api\/admin\/users\/[^/]+$/.test(url.pathname)) return response({ ok: true });
+      if (url.pathname === '/api/admin/db') return response({
+        current: { type: 'sqlite', path: '/state/fixture.sqlite3' }, status: { connected: true, schema_version: 6 },
+        previous: [], info: { size: 30, files: harness.databaseInventory.files.total, open_jobs: 0,
+          last_update: '2026-11-25T10:00:00Z', inventory: harness.databaseInventory },
+      });
+      if (url.pathname === '/api/picker') return response({ root: '/data', path: '', total: 2, entries: [
+        { name: 'pippo', path: 'pippo', directory: true, selectable: true },
+        { name: 'free', path: 'free', directory: true, selectable: true },
+      ] });
+      if (url.pathname === '/api/picker/validate') return response({ path: body.path, absolute_path: '/data/' + body.path });
+      if (url.pathname === '/api/me/theme') return response({ ok: true });
+      if (url.pathname === '/api/login') {
+        if (harness.rejectLogin) return response({ error: 'invalid_credentials' }, 401);
+        harness.loginTheme = body.theme;
+        return response({ ok: true });
+      }
+      if (url.pathname === '/api/review/1/preview') return new Response(
+        new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'], { type: 'image/svg+xml' }));
+      if (url.pathname === '/api/review/1' && method === 'POST') return harness.rejectReviewField
+        ? response({ error: 'invalid_date', params: { field: harness.rejectReviewField } }, 400)
+        : response({ updated: 1 });
+      if (url.pathname === '/api/review/1') return response({
+        id: 1, kind: 'no_date', status: 'pending', can_write: true, details: {}, proposals: [
+          { field: 'datetime_original', value: '2020-01-02T03:04:05', origin: 'mtime_utc', source: 'filesystem_mtime' },
+        ],
+        fields: ['datetime_original', 'create_date', 'title'].map((field) => ({ field, writable: true, present: false, candidates: [] })),
+        file: { name: '00110001.jpg', path: 'library/00110001.jpg', media_kind: 'image', chosen_date: null },
+      });
+      return fallback(input, options);
+    };
+    await i18n.setLanguage('en');
+    themeModule.setThemeUser(null);
+    document.documentElement.dataset.theme = theme;
+  }, theme);
+  const cancel = async () => page.locator('.modal > .actions button').first().click();
+  const newUser = async () => {
+    await page.evaluate(() => window.rc18Validation.renderUsers());
+    await page.getByRole('button', { name: 'New User', exact: true }).click();
+  };
+  const username = () => page.locator('.settings-rc17-user-dialog input[autocomplete="off"]').first();
+  const password = () => page.locator('.settings-rc17-user-dialog input[type="password"]');
+  const submitUser = () => page.locator('.modal > .actions').getByRole('button', { name: 'Create', exact: true });
+
+  await check('B63/B61 CSSOM reconciliation clears styles and preserves runtime collapsibles', async () => {
+    assert.deepEqual(await page.evaluate(() => {
+      const { dom, main } = window.rc18Validation;
+      const update = dom.dataView(main);
+      const render = (data) => dom.h('details', {}, dom.h('summary', {}, 'Fixture'),
+        dom.h('div', { class: 'bar', style: data.styled ? { inlineSize: data.width + '%' } : {} }));
+      update({ styled: true, width: 10 }, render);
+      main.querySelector('details').open = true;
+      update({ styled: true, width: 40 }, render);
+      const open = main.querySelector('details').open;
+      const width = main.querySelector('.bar').style.inlineSize;
+      update({ styled: false }, render);
+      return { open, width, cleared: main.querySelector('.bar').style.length === 0 };
+    }), { open: true, width: '40%', cleared: true });
+  });
+
+  await check('P102 blur skips empty, typing never adds an error and submit focuses the first invalid field', async () => {
+    await page.evaluate(() => {
+      const { dom, main } = window.rc18Validation;
+      const token = dom.h('input', { id: 'fixture-token' });
+      const secret = dom.h('input', { id: 'fixture-secret', type: 'password', required: true });
+      dom.mount(main, dom.field('common.confirm', token), dom.field('login.password', secret));
+      dom.bindFieldValidation(token, (value) => value === 'RESET' ? '' : value ? 'Type RESET in capital letters' : 'Required');
+      window.rc18Validation.validate = () => dom.validateFields(token, secret);
+    });
+    const token = page.locator('#fixture-token');
+    await token.focus(); await token.blur();
+    assert.equal(await page.locator('.field-error').count(), 0);
+    await token.pressSequentially('RES');
+    assert.equal(await page.locator('.field-error').count(), 0);
+    await token.blur();
+    assert.equal(await token.getAttribute('aria-invalid'), 'true');
+    const errorId = await token.getAttribute('aria-describedby');
+    assert.equal(await page.locator('#' + errorId).innerText(), '⊗ Type RESET in capital letters');
+    await token.fill(''); await token.blur();
+    assert.equal(await token.getAttribute('aria-invalid'), null);
+    await token.fill(' '); await token.blur();
+    assert.equal(await token.getAttribute('aria-invalid'), 'true');
+    await token.fill('RES'); await token.blur();
+    assert.equal(await token.getAttribute('aria-invalid'), 'true');
+    await token.fill('RESET');
+    assert.equal(await token.getAttribute('aria-invalid'), null);
+    await token.fill('reset');
+    assert.equal(await page.locator('.field-error').count(), 0);
+    assert.equal(await page.evaluate(() => window.rc18Validation.validate()), false);
+    assert.equal(await token.evaluate((input) => input === document.activeElement), true);
+    await token.fill('RESET');
+    assert.equal(await page.evaluate(() => window.rc18Validation.validate()), false);
+    assert.equal(await page.locator('#fixture-secret').evaluate((input) => input === document.activeElement), true);
+  });
+
+  await check('P85 username format and reserved admin validate on blur, not while typing', async () => {
+    await newUser();
+    await username().focus(); await username().blur();
+    assert.equal(await username().getAttribute('aria-invalid'), null);
+    await username().fill('a!');
+    assert.equal(await username().getAttribute('aria-invalid'), null);
+    await username().blur();
+    assert.equal(await username().getAttribute('aria-invalid'), 'true');
+    await username().fill('AdMiN');
+    await username().blur();
+    assert.match(await page.locator('.modal .field-error').innerText(), /reserved/);
+    await username().fill('valid-user');
+    assert.equal(await username().getAttribute('aria-invalid'), null);
+    await cancel();
+  });
+
+  await check('P85 asynchronous username availability appears under the field and has no toast', async () => {
+    await newUser();
+    await username().fill('taken-user'); await username().blur();
+    await page.waitForFunction(() => document.querySelector('.settings-rc17-user-dialog input')?.getAttribute('aria-invalid') === 'true');
+    assert.match(await page.locator('.modal .field-error').innerText(), /already exists/);
+    assert.equal(await page.locator('.toast').count(), 0);
+    await username().fill('available-user');
+    assert.equal(await username().getAttribute('aria-invalid'), null);
+    await cancel();
+  });
+
+  await check('P85 password checklist is live but its border changes only on blur', async () => {
+    await newUser();
+    await username().fill('password-owner');
+    await password().fill('weak');
+    assert.equal(await password().getAttribute('aria-invalid'), null);
+    assert.ok((await page.locator('.password-checklist').innerText()).includes('✗'));
+    await password().blur();
+    assert.equal(await password().getAttribute('aria-invalid'), 'true');
+    await password().fill('Strong-Fixture-123!');
+    assert.equal(await password().getAttribute('aria-invalid'), null);
+    assert.equal(await page.locator('.password-checklist li.ok').count(), 3);
+    await password().fill('weak');
+    assert.equal(await password().getAttribute('aria-invalid'), null);
+    await cancel();
+  });
+
+  await check('P85 submit validates every field and focuses username before sending anything', async () => {
+    await newUser();
+    const before = await page.evaluate(() => window.rc18Validation.requests.filter((r) => r.path === '/api/admin/users' && r.method === 'POST').length);
+    await password().fill('weak');
+    await submitUser().click();
+    assert.equal(await username().evaluate((input) => input === document.activeElement), true);
+    assert.equal(await page.locator('.modal .field-error').count(), 2);
+    await password().press('Enter');
+    assert.equal(await username().evaluate((input) => input === document.activeElement), true);
+    assert.equal(await page.evaluate(() => window.rc18Validation.requests.filter((r) => r.path === '/api/admin/users' && r.method === 'POST').length), before);
+    await cancel();
+  });
+
+  await check('P85 server password rejection stays under the password, not in a bottom box or toast', async () => {
+    await newUser();
+    await username().fill('valid-user');
+    await password().fill('Strong-Fixture-123!');
+    await page.evaluate(() => { window.rc18Validation.failPassword = true; });
+    await submitUser().click();
+    await page.waitForFunction(() => document.querySelector('.settings-rc17-user-dialog input[type="password"]')?.getAttribute('aria-invalid') === 'true');
+    assert.equal(await password().evaluate((input) => input === document.activeElement), true);
+    assert.equal(await page.locator('.settings-rc17-inline-error').isVisible(), false);
+    assert.equal(await page.locator('.toast.error').count(), 0);
+    await page.evaluate(() => { window.rc18Validation.failPassword = false; });
+    await cancel();
+  });
+
+  await check('P86 Browse disables other owners with their names and immediately validates the new row', async () => {
+    await newUser();
+    await page.locator('.sources-editor > button').click();
+    const owned = page.locator('.picker-dialog tr[data-path="pippo"]');
+    assert.equal(await owned.getAttribute('aria-disabled'), 'true');
+    assert.equal(await owned.getAttribute('title'), 'Overlaps /data/pippo (pippo)');
+    assert.equal(await owned.getByRole('button').isDisabled(), true);
+    assert.ok(await owned.getByRole('button').getAttribute('aria-description'));
+    await page.evaluate(() => { window.rc18Validation.failSource = true; });
+    await page.locator('.picker-dialog tr[data-path="free"]').click();
+    await page.locator('.picker-dialog .actions .primary').click();
+    await page.locator('.picker-dialog').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.querySelector('.sources-editor .field-error')?.hidden === false);
+    assert.equal(await page.locator('.sources-editor .field-error').innerText(), '⊗ Overlaps /data/pippo (pippo)');
+    assert.equal(await page.locator('.settings-rc17-inline-error').isVisible(), false);
+    assert.equal(await page.evaluate(() => window.rc18Validation.requests.some((r) => r.path === '/api/admin/sources/validate')), true);
+    await page.evaluate(() => { window.rc18Validation.failSource = false; });
+    await cancel();
+  });
+
+  await check('P86 editing a user does not disable that user’s own source folder', async () => {
+    await page.evaluate(() => window.rc18Validation.renderUsers());
+    await page.locator('tbody tr').filter({ has: page.locator('strong', { hasText: /^pippo$/ }) })
+      .locator('.settings-rc17-row-actions > button').first().click();
+    await page.locator('.sources-editor > button').click();
+    assert.equal(await page.locator('.picker-dialog tr[data-path="pippo"]').getAttribute('aria-disabled'), null);
+    await page.locator('.picker-dialog .actions').getByRole('button', { name: 'Cancel', exact: true }).click();
+    await cancel();
+  });
+
+  await check('B72 Current Database refreshes on reset and orphan completion without replacing the active form', async () => {
+    await page.evaluate(async () => {
+      const fixture = window.rc18Validation;
+      fixture.handle = await fixture.admin.database(fixture.main, fixture.state);
+      fixture.databaseForm = fixture.main.querySelector('#database-switch .rc17-db-form');
+    });
+    await page.getByRole('tab', { name: 'Switch Database', exact: true }).click();
+    await page.locator('#database-switch input[value="mariadb"]').check();
+    for (const [kind, total] of [['reset_analysis', 74], ['remove_orphan_analysis', 20]]) {
+      await page.evaluate(([kind, total]) => {
+        const fixture = window.rc18Validation;
+        fixture.databaseInventory.files = { total, inside_sources: 0, outside_sources: total };
+        window.dispatchEvent(new CustomEvent('po:job-completed', { detail: { job: { kind, status: 'completed' } } }));
+      }, [kind, total]);
+      await page.waitForFunction((total) => document.querySelector('.current-database-inventory tbody tr td:nth-child(2)')?.textContent === String(total), total);
+      assert.equal(await page.locator('#database-switch').isVisible(), true);
+      assert.equal(await page.locator('#database-switch input[value="mariadb"]').isChecked(), true);
+      assert.equal(await page.evaluate(() => window.rc18Validation.databaseForm === document.querySelector('#database-switch .rc17-db-form')), true);
+    }
+  });
+
+  await check('P107 Decision label, concise help and consistent New Value input widths', async () => {
+    await page.evaluate(() => window.rc18Validation.renderReview());
+    const decision = page.getByLabel('Decision', { exact: true });
+    assert.equal(await decision.evaluate((input) => input.tagName), 'SELECT');
+    assert.equal(await page.getByLabel('Proposal', { exact: true }).count(), 0);
+    assert.equal(await page.getByText('The date above is used only to organize the file; the file is not changed.', { exact: true }).count(), 1);
+    assert.equal(await page.getByText('To write a date into the file, fill a Missing field below and press Preview Writing.', { exact: true }).count(), 1);
+    const widths = await page.locator('.metadata-new-value').evaluateAll((inputs) => inputs.map((input) => input.getBoundingClientRect().width));
+    assert.equal(widths.length, 3);
+    assert.ok(widths.every((width) => Math.abs(width - widths[0]) < 1));
+    assert.equal(await page.locator('.review-actions > button.secondary').count(), 1);
+    assert.equal(await page.locator('.review-more > summary.secondary').count(), 1);
+  });
+
+  await check('P107 both Use Proposal actions do the same organizing-only action without needless confirmation', async () => {
+    const top = page.locator('.review-proposal button');
+    const row = page.locator('tbody button').first();
+    await top.click();
+    assert.equal(await page.locator('.organizing-date').inputValue(), '2020-01-02 03:04:05');
+    assert.equal(await page.locator('.metadata-new-value').first().inputValue(), '');
+    assert.equal(await page.locator('.modal-overlay').count(), 0);
+    await page.locator('.organizing-date').fill('');
+    await page.locator('.organizing-date').blur();
+    await row.click();
+    assert.equal(await page.locator('.organizing-date').inputValue(), '2020-01-02 03:04:05');
+    assert.equal(await page.locator('.metadata-new-value').first().inputValue(), '');
+    assert.equal(await page.locator('.modal-overlay').count(), 0);
+    assert.equal(await row.evaluate((button) => button.classList.contains('secondary')), true);
+  });
+
+  await check('P107 cancel preserves date edits; confirm clears only unsaved date edits for either proposal action', async () => {
+    for (const selector of ['.review-proposal button', 'tbody button']) {
+      await page.locator('.metadata-new-value').nth(0).fill('2001-02-03 04:05:06');
+      await page.locator('.metadata-new-value').nth(1).fill('2002-03-04 05:06:07');
+      await page.locator('.metadata-new-value').nth(2).fill('Keep this title');
+      await page.locator(selector).first().click();
+      await page.locator('.modal-overlay').waitFor();
+      await cancel();
+      assert.equal(await page.locator('.metadata-new-value').nth(0).inputValue(), '2001-02-03 04:05:06');
+      assert.equal(await page.locator('.metadata-new-value').nth(1).inputValue(), '2002-03-04 05:06:07');
+      await page.locator(selector).first().click();
+      await page.locator('.modal > .actions .primary').click();
+      await page.locator('.modal-overlay').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('.metadata-new-value').nth(0).inputValue(), '');
+      assert.equal(await page.locator('.metadata-new-value').nth(1).inputValue(), '');
+      assert.equal(await page.locator('.metadata-new-value').nth(2).inputValue(), 'Keep this title');
+    }
+  });
+
+  await check('P102 metadata errors use the same blur timing, calendar validation and server field focus', async () => {
+    const taken = page.locator('.metadata-new-value').nth(0);
+    await taken.fill('2021-02-29 03:04:05');
+    assert.equal(await taken.getAttribute('aria-invalid'), null);
+    await taken.blur();
+    assert.equal(await taken.getAttribute('aria-invalid'), 'true');
+    await taken.fill('2020:02:29 03:04:05');
+    assert.equal(await taken.getAttribute('aria-invalid'), null);
+    await taken.blur();
+    assert.equal(await taken.getAttribute('aria-invalid'), null);
+    await page.locator('.metadata-new-value').nth(1).fill('2020-01-02');
+    await page.evaluate(() => { window.rc18Validation.rejectReviewField = 'create_date'; });
+    await page.getByRole('button', { name: 'Save and Next', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.metadata-new-value')[1]?.getAttribute('aria-invalid') === 'true');
+    assert.equal(await page.locator('.metadata-new-value').nth(1).evaluate((input) => input === document.activeElement), true);
+    assert.equal(await page.locator('.toast.error').count(), 0);
+    await page.locator('.metadata-new-value').nth(1).fill('');
+    await taken.fill('');
+    await page.evaluate(() => { window.rc18Validation.rejectReviewField = null; });
+  });
+
+  await check('P83 secondary List, breadcrumb and Escape return to the same list', async () => {
+    assert.equal(await page.locator('.detail-header .secondary').innerText(), '← List');
+    assert.match(await page.locator('.detail-header').innerText(), /› 00110001.jpg/);
+    await page.keyboard.press('Escape');
+    assert.ok(page.url().endsWith('#/metadata/review'));
+    await page.evaluate(() => { window.rc18Validation.handle?.destroy(); window.rc18Validation.handle = null; });
+  });
+
+  await check('P102 login validation focuses the first field; wrong password clears and focuses its own field', async () => {
+    await page.evaluate(() => window.rc18Validation.renderLogin());
+    await page.getByRole('button', { name: 'Sign In', exact: true }).click();
+    assert.equal(await page.locator('input[autocomplete="username"]').evaluate((input) => input === document.activeElement), true);
+    await page.locator('input[autocomplete="username"]').fill('fixture-user');
+    await page.locator('input[autocomplete="current-password"]').fill('wrong-password');
+    await page.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('input[type="password"]')?.value === '');
+    assert.equal(await page.locator('input[type="password"]').getAttribute('aria-invalid'), 'true');
+    assert.equal(await page.locator('input[type="password"]').evaluate((input) => input === document.activeElement), true);
+    assert.equal(await page.locator('.toast.error').count(), 0);
+  });
+
+  await check('B68 last explicit login theme is immediate and included in login, then kept on logout', async () => {
+    const before = await page.locator('html').getAttribute('data-theme');
+    await page.locator('.theme-toggle').click();
+    const chosen = before === 'dark' ? 'light' : 'dark';
+    assert.equal(await page.locator('html').getAttribute('data-theme'), chosen);
+    assert.equal(await page.evaluate(() => window.rc18Validation.theme.loginThemePreference()), chosen);
+    await page.evaluate(() => { window.rc18Validation.rejectLogin = false; });
+    await page.locator('input[type="password"]').fill('fixture-password');
+    await page.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await page.waitForFunction(() => location.hash === '#/home');
+    assert.equal(await page.locator('html').getAttribute('data-theme'), chosen);
+    assert.equal(await page.evaluate(() => window.rc18Validation.requests.filter((r) => r.path === '/api/login').at(-1).body.theme), chosen);
+    assert.equal(await page.evaluate(() => window.rc18Validation.theme.loginThemePreference()), undefined);
+    await page.evaluate(() => window.rc18Validation.renderLogin());
+    assert.equal(await page.locator('html').getAttribute('data-theme'), chosen);
+  });
+
+  await check('B68 without a new explicit prelogin choice another user keeps their stored preference', async () => {
+    const stored = await page.locator('html').getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    await page.evaluate((stored) => {
+      window.rc18Validation.accountTheme = stored;
+      window.rc18Validation.loginTheme = undefined;
+    }, stored);
+    await page.locator('input[autocomplete="username"]').fill('another-fixture-user');
+    await page.locator('input[type="password"]').fill('fixture-password');
+    await page.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await page.waitForFunction(() => location.hash === '#/home');
+    assert.equal(await page.locator('html').getAttribute('data-theme'), stored);
+    assert.equal(await page.evaluate(() => 'theme' in window.rc18Validation.requests.filter((r) => r.path === '/api/login').at(-1).body), false);
+  });
+
+  await check('P99/P98 theme icon hit area, contrast, light cards and unchanged dark palette', async () => {
+    const values = await page.evaluate(() => {
+      const { theme, dom, main } = window.rc18Validation;
+      const result = {};
+      const rgb = (color) => color.match(/[\d.]+/g).slice(0, 3).map(Number);
+      const contrast = (one, two) => {
+        const luminance = (color) => rgb(color).map((value) => value / 255).map((value) =>
+          value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+          .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+        const [a, b] = [luminance(one), luminance(two)].sort((a, b) => b - a);
+        return (a + 0.05) / (b + 0.05);
+      };
+      for (const name of ['light', 'dark']) {
+        theme.setThemeUser({ id: 'contrast-fixture', theme: name });
+        dom.mount(main, dom.h('header', { class: 'topbar' }, theme.themeToggle()), dom.h('div', { class: 'card' }, dom.h('span', { class: 'muted' }, 'Fixture')));
+        const control = main.querySelector('button'), header = main.querySelector('header'), muted = main.querySelector('.muted');
+        const style = getComputedStyle(control), rect = control.getBoundingClientRect();
+        const card = getComputedStyle(main.querySelector('.card'));
+        result[name] = { iconContrast: contrast(style.color, getComputedStyle(header).backgroundColor),
+          mutedContrast: contrast(getComputedStyle(muted).color, card.backgroundColor),
+          pageMutedContrast: contrast(getComputedStyle(muted).color, getComputedStyle(document.body).backgroundColor),
+          width: rect.width, height: rect.height, background: style.backgroundColor, card: card.backgroundColor,
+          page: getComputedStyle(document.body).backgroundColor, tooltip: control.title, svg: !!control.querySelector('svg.nav-icon') };
+      }
+      return result;
+    });
+    for (const [name, value] of Object.entries(values)) {
+      assert.ok(value.iconContrast >= 3, name);
+      assert.ok(value.mutedContrast >= 4.5, name);
+      assert.ok(value.pageMutedContrast >= 4.5, name);
+      assert.ok(value.width >= 32 && value.height >= 32, name);
+      assert.equal(value.background, 'rgba(0, 0, 0, 0)');
+      assert.ok(value.svg);
+      assert.equal(value.tooltip, name === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+    }
+    assert.equal(values.light.page, 'rgb(233, 237, 241)');
+    assert.equal(values.light.card, 'rgb(255, 255, 255)');
+    assert.equal(values.dark.page, 'rgb(13, 17, 23)');
+    await page.evaluate((theme) => window.rc18Validation.theme.setThemeUser({ id: 'fixture', theme }), theme);
+  });
+
+  await check('P94 helper classifies buttons and only the final destructive confirmation is solid', async () => {
+    await page.evaluate(() => {
+      const { dom, main } = window.rc18Validation;
+      dom.mount(main, dom.button('common.cancel', () => {}), dom.h('button', { class: 'btn icon-button' }, '⋯'));
+      dom.modal({ titleKey: 'common.confirm', body: dom.h('p', {}, 'Fixture'), danger: true, requireCheckKey: 'common.confirm' });
+    });
+    assert.equal(await page.locator('.modal > .actions .danger.solid').count(), 1);
+    assert.equal(await page.locator('.modal > .actions .danger.solid').isDisabled(), true);
+    assert.ok(await page.locator('.modal > .actions .danger.solid').getAttribute('title'));
+    assert.ok(await page.locator('.modal > .actions .danger.solid').getAttribute('aria-description'));
+    assert.equal(await page.locator('button:not(.primary):not(.secondary):not(.danger):not(.icon)').count(), 0);
+    await cancel();
+  });
+
+  await check('P102 filled toasts have icon, title, close, ARIA and a maximum of three with oldest removed', async () => {
+    await page.clock.install();
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.evaluate(() => {
+      const { dom } = window.rc18Validation;
+      dom.toast('Oldest', 'warn'); dom.toast('Failure', 'error'); dom.toast('Information', 'info'); dom.toast('Saved', 'ok');
+    });
+    assert.equal(await page.locator('.toast').count(), 3);
+    assert.equal(await page.getByText('Oldest', { exact: true }).count(), 0);
+    assert.equal(await page.locator('.toast.error').getAttribute('aria-live'), 'assertive');
+    assert.equal(await page.locator('.toast.ok').getAttribute('aria-live'), 'polite');
+    assert.equal(await page.locator('.toast.ok .toast-title').innerText(), 'Success');
+    assert.equal(await page.locator('.toast .toast-icon').count(), 3);
+    assert.equal(await page.locator('.toast .toast-close').count(), 3);
+    assert.notEqual(await page.locator('.toast.ok').evaluate((node) => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+    const position = await page.locator('.toasts').boundingBox();
+    assert.ok(position.x > (await page.viewportSize()).width / 2);
+  });
+
+  await check('P102 success timer lasts six seconds and pauses on hover; errors and warnings stay until closed', async () => {
+    await page.locator('.toast.ok').hover();
+    await page.clock.runFor(10000);
+    assert.equal(await page.locator('.toast.ok').count(), 1);
+    await page.mouse.move(0, 0);
+    await page.clock.runFor(5900);
+    assert.equal(await page.locator('.toast.ok').count(), 1);
+    await page.clock.runFor(101);
+    assert.equal(await page.locator('.toast.ok').count(), 0);
+    assert.equal(await page.locator('.toast.error').count(), 1);
+    await page.evaluate(() => window.rc18Validation.dom.toast('Warning fixture', 'warn'));
+    await page.clock.runFor(20000);
+    assert.equal(await page.locator('.toast.warn').count(), 1);
+    await page.locator('.toast.error .toast-close').click();
+    assert.equal(await page.locator('.toast.error').count(), 0);
+  });
+
+  await check('P102 success timer pauses on keyboard focus and reduced motion removes its animation', async () => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.evaluate(() => window.rc18Validation.dom.toast('Keyboard fixture', 'ok'));
+    await page.locator('.toast.ok .toast-close').focus();
+    await page.clock.runFor(10000);
+    assert.equal(await page.locator('.toast.ok').count(), 1);
+    assert.equal(await page.locator('.toast.ok').evaluate((node) => getComputedStyle(node).animationName), 'none');
+    await page.locator('main > button').first().focus();
+    await page.clock.runFor(6001);
+    assert.equal(await page.locator('.toast.ok').count(), 0);
+    await page.locator('.toast.warn .toast-close').click();
+  });
+
+  await check('P102/P107 all ten locales resolve new user-facing messages without placeholders', async () => {
+    for (const code of ['en', 'it', 'es', 'fr', 'de', 'pt-BR', 'zh-Hans', 'ja', 'ru', 'ar']) {
+      const texts = await page.evaluate(async (code) => {
+        const { i18n } = window.rc18Validation;
+        await i18n.setLanguage(code);
+        return ['validation.required', 'validation.invalid', 'validation.pending', 'toast.ok', 'toast.info', 'toast.warn', 'toast.error',
+          'admin.password_check.title', 'admin.password_check.met', 'admin.password_check.unmet',
+          'review.list', 'review.back_to_list', 'review.decision_label', 'review.organizing_help', 'review.writing_help',
+          'review.clear_unsaved_title', 'review.clear_unsaved'].map((key) => i18n.t(key)).concat(
+          i18n.t('validation.confirm_token', { token: 'RESET' }), i18n.t('admin.source_overlap', { path: '/data/pippo', owner: 'pippo' }));
+      }, code);
+      assert.ok(texts.every((text) => text && !/\{\w+\}|^…$/.test(text)), code);
+      assert.ok(texts.at(-2).includes('RESET'), code);
+      assert.ok(texts.at(-1).includes('/data/pippo') && texts.at(-1).includes('pippo'), code);
+    }
+  });
+  await page.evaluate(() => { window.rc18Validation.handle?.destroy(); window.rc18Validation.components.stopPolling(); });
+  return { checks: checks.length, passed: checks };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const root = resolve(fileURLToPath(new URL('../', import.meta.url)));
+  const runtime = resolve('.rc18-validation-runtime-' + process.pid);
+  await mkdir(runtime, { recursive: true });
+  process.env.TMPDIR = runtime;
+  const mime = { '.js': 'application/javascript', '.mjs': 'application/javascript', '.css': 'text/css',
+    '.html': 'text/html', '.json': 'application/json', '.svg': 'image/svg+xml' };
+  const server = createServer(async (req, res) => {
+    const path = resolve(root, '.' + new URL(req.url, 'http://localhost').pathname);
+    if (!path.startsWith(root + sep)) { res.writeHead(403); res.end(); return; }
+    try { res.setHeader('Content-Type', mime[extname(path)] || 'application/octet-stream'); res.end(await readFile(path)); }
+    catch { res.writeHead(404); res.end(); }
+  });
+  let browser;
+  try {
+    assert.ok(process.env.PLAYWRIGHT_ENTRY, 'Set PLAYWRIGHT_ENTRY to the existing Playwright index.mjs');
+    const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_ENTRY));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true });
+    const base = 'http://127.0.0.1:' + server.address().port;
+    let scenarios = 0;
+    for (const theme of ['light', 'dark']) {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: theme });
+      try {
+        const result = await runRc18ValidationRegressions(await context.newPage(), base, theme);
+        scenarios += result.checks;
+        console.log(JSON.stringify({ theme, ...result }));
+      } finally { await context.close(); }
+    }
+    console.log(JSON.stringify({ validation_dom_scenarios: scenarios }));
+  } finally {
+    await browser?.close();
+    await new Promise((resolve) => server.close(resolve));
+    await rm(runtime, { recursive: true, force: true });
+  }
+}
