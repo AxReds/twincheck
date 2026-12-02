@@ -1,4 +1,4 @@
-import { h, mount, field, button, table, toast, modal, bindFieldValidation, validateFields, fieldError, actionAvailability } from './dom.js';
+import { h, mount, field, button, table, toast, modal, bindFieldValidation, validateFields, fieldError, actionAvailability, primaryAvailability } from './dom.js';
 import { t, fmt } from './i18n.js';
 import { get, post } from './api.js';
 import { jobList, poll, waitForJob, inlineNote } from './components.js';
@@ -32,8 +32,8 @@ export async function maintenancePanel(container) {
   const lockNote = inlineNote(t('reset.other_wizard'));
   lockNote.hidden = true;
   container.closest('main')?.querySelector('.header-note-slot')?.appendChild(lockNote);
-  const resetBody = h('fieldset', { class: 'rc17-maintenance-body' });
-  const orphanBody = h('fieldset', { class: 'rc17-maintenance-body' });
+  const resetBody = h('fieldset', { class: 'rc17-maintenance-body wizard-step' });
+  const orphanBody = h('fieldset', { class: 'rc17-maintenance-body wizard-step' });
   const jobs = h('section', { class: 'maintenance-jobs' });
   mount(reset, resetBody); mount(orphans, orphanBody);
   mount(container, reset, orphans, jobs);
@@ -109,9 +109,11 @@ export async function maintenancePanel(container) {
     const text = h('input', { type: 'text', autocomplete: 'off', placeholder: 'RESET' });
     const password = h('input', { type: 'password', autocomplete: 'current-password' });
     const target = result.target_username || t('reset.all_users');
+    let pending = false;
     const confirm = button('reset.run', async () => {
-      if (!validateFields(text, password)) return;
-      actionAvailability(confirm, false, t('validation.pending'));
+      if (pending || !validateFields(text, password)) return;
+      pending = true;
+      primaryAvailability(confirm, false, t('validation.pending'));
       try {
         const response = await post('/api/admin/db/reset/confirm', { ...result.options, fingerprint: result.fingerprint,
           confirm: text.value, password: password.value });
@@ -125,27 +127,31 @@ export async function maintenancePanel(container) {
           await loadOrphans();
         });
       } catch (error) {
+        pending = false;
         if (error.code === 'wrong_password') fieldError(password, error.message, { clear: true, focus: true });
         else toast(error.message, 'error');
         validate();
       }
     }, 'danger solid');
-    const validate = () => actionAvailability(confirm, text.value === 'RESET' && Boolean(password.value), t('reset.confirm_required'));
+    const validate = () => primaryAvailability(confirm, !pending && text.value === 'RESET' && Boolean(password.value),
+      t(pending ? 'validation.pending' : 'reset.confirm_required'), () => { if (!pending) validateFields(text, password); });
     mount(wizard, h('h3', {}, t('reset.step3')),
       h('p', { class: 'context-message' }, t('reset.confirm_summary', { user: target, summary: resetSummary(result) })),
       resetPreview(result), historyWarning(result),
       field('reset.type_reset', text), field('reset.password', password),
-      h('div', { class: 'actions' }, button('common.back', showPreview), button('common.cancel', cancelReset), confirm));
+      h('div', { class: 'actions' }, confirm, button('common.back', showPreview), button('common.cancel', cancelReset)));
     bindFieldValidation(text, (value) => value === 'RESET' ? '' : t(value ? 'validation.confirm_token' : 'validation.required', { token: 'RESET' }));
     bindFieldValidation(password, (value) => value ? '' : t('validation.required'));
     text.addEventListener('input', validate); password.addEventListener('input', validate);
     wizard.onkeydown = (event) => {
       if (event.key === 'Enter' && event.target.matches('input')) {
         event.preventDefault();
-        if (validateFields(text, password) && !confirm.disabled) confirm.click();
+        confirm.click();
       }
+      if (event.key === 'Escape') { event.preventDefault(); cancelReset(); }
     };
     validate();
+    text.focus();
   };
   const renderReset = () => {
     active = null; lockOther();
@@ -156,6 +162,7 @@ export async function maintenancePanel(container) {
     const checks = Object.fromEntries(['history', 'diagnostics', 'security'].map((key) => [key, h('input', { type: 'checkbox', checked: choices[key] })]));
     const warning = h('p', { class: 'context-message error', hidden: !choices.history }, t('reset.history_warning', { count: 0 }));
     const wizard = h('div', { class: 'reset-wizard dialog-message-slot' });
+    wizard.onkeydown = (event) => { if (event.key === 'Escape') { event.preventDefault(); cancelReset(); } };
     const options = () => ({ owner: owner.value === '__all__' ? null : owner.value,
       ...Object.fromEntries(Object.entries(checks).map(([key, input]) => [key, input.checked])) });
     let warningRequest = 0;
@@ -200,8 +207,9 @@ export async function maintenancePanel(container) {
             resetPreview(result), historyWarning(result), h('h4', {}, t('reset.kept')), h('p', {}, t('reset.kept_list')),
             button('reset.export_first', () => exportFirst(wizard, refreshPreview)),
             h('p', { class: 'hint' }, t('reset.export_all_users')),
-            h('div', { class: 'actions' }, button('common.back', renderReset), button('common.cancel', cancelReset),
-              button('common.continue', () => showConfirmation(result, wizard, showPreview), 'primary')));
+            h('div', { class: 'actions' }, button('common.continue', () => showConfirmation(result, wizard, showPreview), 'primary'),
+              button('common.back', renderReset), button('common.cancel', cancelReset)));
+          wizard.onkeydown = (event) => { if (event.key === 'Escape') { event.preventDefault(); cancelReset(); } };
         };
         showPreview();
       } catch (error) { toast(error.message, 'error'); active = null; lockOther(); actionAvailability(preview, true, ''); }
@@ -209,7 +217,7 @@ export async function maintenancePanel(container) {
     mount(resetBody, h('legend', {}, t('reset.title')), h('p', {}, t('reset.intro')), wizard);
     mount(wizard, h('h3', {}, t('reset.step1')), field('reset.scope', owner),
       h('div', { class: 'rc17-reset-options' }, Object.entries(checks).map(([key, input]) => field('reset.' + key, input, 'reset.' + key + '_hint'))),
-      warning, h('div', { class: 'actions' }, button('common.cancel', cancelReset), preview));
+      warning, h('div', { class: 'actions' }, preview, button('common.cancel', cancelReset)));
     bindFieldValidation(owner, (value) => value ? '' : t('reset.choose_user'));
     if (choices.history) remember();
   };
@@ -229,33 +237,40 @@ export async function maintenancePanel(container) {
       try {
         const result = await post('/api/admin/db/orphans/preview');
         const password = h('input', { type: 'password', autocomplete: 'current-password' });
+        let pending = false;
         const confirm = button('common.confirm', async () => {
-          if (!validateFields(password)) return;
-          actionAvailability(confirm, false, t('validation.pending'));
+          if (pending || !validateFields(password)) return;
+          pending = true;
+          primaryAvailability(confirm, false, t('validation.pending'));
           try {
             const response = await post('/api/admin/db/orphans/confirm', { fingerprint: result.fingerprint, confirm: true, password: password.value });
             password.value = '';
             watchJob(response.job_id, orphanBody, async () => { toast(t('orphan.done'), 'ok'); await loadOrphans(); });
           } catch (error) {
+            pending = false;
             if (error.code === 'wrong_password') fieldError(password, error.message, { clear: true, focus: true });
             else toast(error.message, 'error');
             available();
           }
         }, 'danger solid');
-        const available = () => actionAvailability(confirm, Boolean(password.value), t('reset.password_required'));
+        const available = () => primaryAvailability(confirm, !pending && Boolean(password.value),
+          t(pending ? 'validation.pending' : 'reset.password_required'), () => { if (!pending) validateFields(password); });
         const cancel = () => { active = null; lockOther(); loadOrphans().catch((error) => toast(error.message, 'error')); };
         mount(orphanBody, h('legend', {}, t('orphan.remove')), databaseInventory(result.inventory), orphanRows(result),
           h('p', { class: 'context-message' }, t('orphan.no_files')), field('reset.password', password),
-          h('div', { class: 'actions' }, button('common.back', cancel), button('common.cancel', cancel), confirm));
+          h('div', { class: 'actions' }, confirm, button('common.back', cancel), button('common.cancel', cancel)));
         bindFieldValidation(password, (value) => value ? '' : t('validation.required'));
         password.addEventListener('input', available);
         password.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter') { event.preventDefault(); if (validateFields(password) && !confirm.disabled) confirm.click(); }
+          if (event.key === 'Enter') { event.preventDefault(); confirm.click(); }
         });
+        orphanBody.onkeydown = (event) => { if (event.key === 'Escape') { event.preventDefault(); cancel(); } };
         available();
+        password.focus();
       } catch (error) { active = null; lockOther(); toast(error.message, 'error'); }
     };
     const remove = button('orphan.remove', showPreview, 'danger-outline');
+    orphanBody.onkeydown = null;
     const any = Object.values(preview.counts).some((count) => count > 0);
     actionAvailability(remove, any, t('common.empty_list'));
     if (any) remove.title = t('orphan.help');

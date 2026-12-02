@@ -1,5 +1,5 @@
 // Export / import / direct migration between databases (admin only).
-import { h, mount, button, field, table, modal, toast, instant, bindFieldValidation, validateFields, fieldError } from '../dom.js';
+import { h, mount, button, field, table, modal, toast, instant, bindFieldValidation, validateFields, fieldError, clearFieldError } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post, del, uploadFile } from '../api.js';
 import { jobList, jobLabel, kv, poll, pageHeader, inlineNote } from '../components.js';
@@ -45,6 +45,7 @@ export async function transfer(main, state) {
   const preview = async (payload, controls) => {
     try {
       const p = await post('/api/admin/transfer/preview', payload);
+      if (controls?.pass) clearFieldError(controls.pass);
       const src = p.source;
       const el = h('div', { class: 'preview', dataset: (p.errors || []).length ? { blocked: '1' } : {} }, h('h3', {}, t('transfer.preview')),
         src ? [kv([['db.db_id', src.db_id], ['db.schema_version', String(src.schema_version)], ['transfer.rows', fmt.number(src.rows)],

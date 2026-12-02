@@ -1742,7 +1742,7 @@
     "reset.kept": "ما يتم الاحتفاظ به",
     "reset.export_first": "تنزيل التصدير أولًا",
     "reset.preview": "معاينة إعادة التعيين",
-    "reset.run": "إعادة تعيين بيانات التحليل",
+    "reset.run": "تأكيد إعادة التعيين",
     "reset.type_reset": "اكتب RESET",
     "reset.password": "كلمة مرور admin",
     "reset.last_schema_change": "آخر تغيير للمخطط",

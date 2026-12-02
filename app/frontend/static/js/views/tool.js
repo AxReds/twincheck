@@ -1,5 +1,5 @@
 // Tool pages: home, scan, duplicates, metadata, organise, plans, report & undo, jobs, logs, personal settings.
-import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability, bindFieldValidation, validateFields, fieldError } from '../dom.js';
+import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability, bindFieldValidation, validateFields, fieldError, clearFieldError } from '../dom.js';
 import { t, fmt, has } from '../i18n.js';
 import { get, post } from '../api.js';
 import { jobList, jobCard, jobLabel, verificationBreakdown, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope, inlineNote, pageHeader } from '../components.js';
@@ -763,6 +763,7 @@ export async function me(main, state) {
       if (submit) actionAvailability(submit, false, t('validation.pending'));
       try {
         await post('/api/me/password', { current: cur.value, password: p1.value, password_confirm: p2.value });
+        [cur, p1, p2].forEach(clearFieldError);
         toast(t('me.password_changed'), 'ok');
         cur.value = p1.value = p2.value = '';
         window.dispatchEvent(new CustomEvent('po:password-changed'));

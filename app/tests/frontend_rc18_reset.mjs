@@ -7,7 +7,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export async function runRc18ResetRegressions(page, base) {
   const checks = [];
-  const check = async (name, fn) => { await fn(); checks.push(name); };
+  const check = async (name, fn) => {
+    try { await fn(); }
+    catch (error) { console.error(JSON.stringify({ scenario: name, visible: (await page.locator('main').innerText()).slice(0, 1800) })); throw error; }
+    checks.push(name);
+  };
   await page.route(base + '/tests/rc18-reset-fixture', (route) => route.fulfill({
     contentType: 'text/html',
     headers: { 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'" },
@@ -158,10 +162,36 @@ export async function runRc18ResetRegressions(page, base) {
       await buttons(wizard(), 'Continue').click();
       assert.match(await wizard().locator('.context-message').innerText(), /Reset analysis data of pippo: 94 files · 5 duplicate groups · 33 jobs · 107 plan items · 68 review items will be deleted\. No library file is touched\./);
       assert.equal(await buttons(wizard(), 'Cancel').count(), 1);
-      assert.equal(await buttons(wizard(), 'Reset Analysis Data').isDisabled(), true);
-      assert.ok(await buttons(wizard(), 'Reset Analysis Data').getAttribute('title'));
+      assert.equal(await buttons(wizard(), 'Confirm Reset').isDisabled(), true);
+      assert.ok(await buttons(wizard(), 'Confirm Reset').getAttribute('title'));
       await buttons(wizard(), 'Back').click();
       await buttons(wizard(), 'Continue').click();
+    });
+    await check(`${theme}: B76 Reset fields tab to Confirm Reset, Back, Cancel and unavailable activation cannot submit`, async () => {
+      const text = wizard().locator('input[type="text"]');
+      const password = wizard().locator('input[type="password"]');
+      const primary = buttons(wizard(), 'Confirm Reset');
+      assert.deepEqual(await wizard().locator('.actions button').allTextContents(), ['Confirm Reset', 'Back', 'Cancel']);
+      assert.equal(await primary.getAttribute('disabled'), null);
+      assert.equal(await primary.getAttribute('aria-disabled'), 'true');
+      assert.equal(await text.evaluate((node) => node === document.activeElement), true);
+      const before = await page.evaluate(() => window.rc18Reset.requests.filter((r) => r.path.endsWith('/reset/confirm')).length);
+      await password.focus();
+      for (const label of ['Confirm Reset', 'Back', 'Cancel']) {
+        await page.keyboard.press('Tab');
+        assert.equal(await buttons(wizard(), label).evaluate((node) => node === document.activeElement), true);
+      }
+      await page.keyboard.press('Shift+Tab');
+      assert.equal(await buttons(wizard(), 'Back').evaluate((node) => node === document.activeElement), true);
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Space');
+      assert.equal(await text.getAttribute('aria-invalid'), 'true');
+      assert.equal(await password.getAttribute('aria-invalid'), 'true');
+      assert.equal(await page.evaluate(() => window.rc18Reset.requests.filter((r) => r.path.endsWith('/reset/confirm')).length), before);
+      await buttons(wizard(), 'Back').click();
+      await buttons(wizard(), 'Continue').click();
+      assert.equal(await text.inputValue(), '');
+      assert.equal(await password.inputValue(), '');
     });
     await check(`${theme}: P102 typed confirmation validates on blur, removes errors while typing, and Enter focuses invalid`, async () => {
       const text = wizard().locator('input[type="text"]');
@@ -180,21 +210,22 @@ export async function runRc18ResetRegressions(page, base) {
       assert.equal(await password.evaluate((input) => document.activeElement === input), true);
       await password.fill('wrong');
       assert.notEqual(await password.getAttribute('aria-invalid'), 'true');
-      assert.equal(await buttons(wizard(), 'Reset Analysis Data').isDisabled(), false);
+      assert.equal(await buttons(wizard(), 'Confirm Reset').isDisabled(), false);
     });
     await check(`${theme}: B69 B70 P102 wrong password is a cleared focused field error, successful reset names pippo`, async () => {
       await page.evaluate(() => { window.rc18Reset.rejectPassword = true; });
-      await buttons(wizard(), 'Reset Analysis Data').click();
+      await buttons(wizard(), 'Confirm Reset').click();
       const password = wizard().locator('input[type="password"]');
       await page.waitForFunction(() => document.querySelector('.reset-wizard input[type="password"]')?.getAttribute('aria-invalid') === 'true');
       assert.equal(await password.inputValue(), '');
       assert.equal(await password.evaluate((input) => document.activeElement === input), true);
       assert.ok(await password.getAttribute('aria-describedby'));
-      assert.equal(await page.locator('.toast').count(), 0);
-      assert.equal(await buttons(wizard(), 'Reset Analysis Data').isDisabled(), true);
+      assert.equal(await page.locator('.toast.error').count(), 0);
+      assert.equal(await buttons(wizard(), 'Confirm Reset').isDisabled(), true);
       await page.evaluate(() => { window.rc18Reset.rejectPassword = false; });
       await password.fill('Correct-Horse-Battery-9');
-      await buttons(wizard(), 'Reset Analysis Data').click();
+      assert.equal(await password.getAttribute('aria-invalid'), 'true', 'Server error must survive retyping');
+      await buttons(wizard(), 'Confirm Reset').click();
       await wizard().getByText('pippo must run Analyze Library.', { exact: true }).waitFor();
       assert.match(await page.locator('.maintenance-jobs').innerText(), /Job #\d+ · Reset Analysis Data · pippo/);
       assert.equal(await wizard().locator('a[href="#/analyze"]').count(), 0);
@@ -224,7 +255,7 @@ export async function runRc18ResetRegressions(page, base) {
       assert.match(await page.locator('.maintenance-jobs').innerText(), /\+\d+ more in Jobs/);
       assert.equal(await page.locator('.maintenance-jobs a[href*="kind=maintenance"]').count(), 1);
       // The success notification is general, unlike a wrong-password field error.
-      await page.locator('.toast button').click();
+      while (await page.locator('.toast .toast-close').count()) await page.locator('.toast .toast-close').first().click();
     });
     await check(`${theme}: B72 maintenance index refreshes after another maintenance job ends`, async () => {
       await page.evaluate(() => window.rc18Reset.complete('remove_orphan_analysis', 19));
@@ -239,7 +270,7 @@ export async function runRc18ResetRegressions(page, base) {
       await page.waitForFunction(() => document.querySelector('.orphan-maintenance .rc17-db-inventory tbody tr td:nth-child(2)')?.textContent === '13');
       assert.equal(await wizard().locator('select').inputValue(), 'pippo-id');
       assert.equal(await wizard().locator('input[type="checkbox"]').first().isChecked(), true);
-      assert.equal(await buttons(wizard(), 'Reset Analysis Data').count(), 0);
+      assert.equal(await buttons(wizard(), 'Confirm Reset').count(), 0);
       assert.match(await page.locator('.rc17-maintenance-section').first().locator('.context-message.warn').innerText(), /Data changed since the preview/);
       await buttons(wizard(), 'Preview Reset').click();
       await wizard().getByRole('heading', { name: '2. Preview', exact: true }).waitFor();

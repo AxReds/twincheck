@@ -1451,7 +1451,7 @@
     "reset.kept": "What Is Kept",
     "reset.export_first": "Download Export First",
     "reset.preview": "Preview Reset",
-    "reset.run": "Reset Analysis Data",
+    "reset.run": "Confirm Reset",
     "reset.type_reset": "Type RESET",
     "reset.password": "Admin password",
     "reset.last_schema_change": "Last schema change",

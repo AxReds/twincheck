@@ -1377,7 +1377,7 @@
     "reset.kept": "保留内容",
     "reset.export_first": "先下载导出文件",
     "reset.preview": "预览重置",
-    "reset.run": "重置分析数据",
+    "reset.run": "确认重置",
     "reset.type_reset": "输入 RESET",
     "reset.password": "admin 密码",
     "reset.last_schema_change": "上次架构更改",

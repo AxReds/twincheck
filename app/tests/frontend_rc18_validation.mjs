@@ -12,7 +12,12 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   const check = async (name, callback) => {
-    await callback();
+    try { await callback(); }
+    catch (error) {
+      console.error(JSON.stringify({ scenario: name, pageErrors,
+        visible: (await page.locator('main').innerText()).slice(0, 1200) }));
+      throw error;
+    }
     assert.deepEqual(pageErrors, [], name + ': uncaught page errors');
     assert.deepEqual(await page.evaluate(() => window.cspViolations), [], name + ': CSP violations');
     checks.push(name);
@@ -135,7 +140,7 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     themeModule.setThemeUser(null);
     document.documentElement.dataset.theme = theme;
   }, theme);
-  const cancel = async () => page.locator('.modal > .actions button').first().click();
+  const cancel = async () => page.locator('.modal > .actions').getByRole('button', { name: 'Cancel', exact: true }).click();
   const newUser = async () => {
     await page.evaluate(() => window.rc18Validation.renderUsers());
     await page.getByRole('button', { name: 'New User', exact: true }).click();
@@ -166,7 +171,7 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await filename.fill('fresh.sqlite3');
     await page.getByRole('button', { name: 'Test Connection', exact: true }).click();
     const next = page.getByRole('button', { name: 'Next', exact: true });
-    await page.locator('main button.primary:not(:disabled)').waitFor();
+    await page.locator('main button.primary:not([aria-disabled="true"])').waitFor();
     assert.equal(await next.isEnabled(), true);
     await page.locator('main input[type="text"]').fill('changed.sqlite3');
     assert.equal(await next.isDisabled(), true);
@@ -176,7 +181,7 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     const passwords = page.locator('main input[type="password"]');
     await passwords.nth(0).fill('short');
     await passwords.nth(1).fill('short');
-    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await page.getByRole('button', { name: 'Next', exact: true }).click({ force: true });
     assert.equal(await passwords.nth(0).getAttribute('aria-invalid'), 'true');
     await passwords.nth(0).fill('Synthetic-Long-Password-9');
     await passwords.nth(1).fill('Synthetic-Long-Password-9');
@@ -279,9 +284,9 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await token.blur();
     assert.equal(await token.getAttribute('aria-invalid'), 'true');
     const errorId = await token.getAttribute('aria-describedby');
-    assert.equal(await page.locator('#' + errorId).innerText(), '⊗ Type RESET in capital letters');
+    assert.equal(await page.locator('#' + errorId).innerText(), '⚠ Type RESET in capital letters');
     await token.fill(''); await token.blur();
-    assert.equal(await token.getAttribute('aria-invalid'), null);
+    assert.equal(await token.getAttribute('aria-invalid'), 'true');
     await token.fill(' '); await token.blur();
     assert.equal(await token.getAttribute('aria-invalid'), 'true');
     await token.fill('RES'); await token.blur();
@@ -344,13 +349,115 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await newUser();
     const before = await page.evaluate(() => window.rc18Validation.requests.filter((r) => r.path === '/api/admin/users' && r.method === 'POST').length);
     await password().fill('weak');
-    await submitUser().click();
+    await submitUser().click({ force: true });
     assert.equal(await username().evaluate((input) => input === document.activeElement), true);
     assert.equal(await page.locator('.modal .field-error').count(), 2);
     await password().press('Enter');
     assert.equal(await username().evaluate((input) => input === document.activeElement), true);
     assert.equal(await page.evaluate(() => window.rc18Validation.requests.filter((r) => r.path === '/api/admin/users' && r.method === 'POST').length), before);
     await cancel();
+  });
+
+  await check('B76/P116 New User primary is first, tabbable while unavailable, and Enter uses the same guarded submit', async () => {
+    await newUser();
+    const primary = submitUser();
+    assert.deepEqual(await page.locator('.modal > .actions button').allTextContents(), ['Create', 'Cancel']);
+    assert.equal(await primary.getAttribute('aria-disabled'), 'true');
+    assert.equal(await primary.getAttribute('disabled'), null);
+    assert.ok(await primary.getAttribute('title'));
+    await password().focus();
+    await page.keyboard.press('Tab');
+    assert.equal(await primary.evaluate((node) => node === document.activeElement), true);
+    const before = await page.evaluate(() => window.rc18Validation.requests.filter((r) =>
+      r.path === '/api/admin/users' && r.method === 'POST').length);
+    await page.keyboard.press('Enter');
+    assert.equal(await username().getAttribute('aria-invalid'), 'true');
+    assert.equal(await page.evaluate(() => window.rc18Validation.requests.filter((r) =>
+      r.path === '/api/admin/users' && r.method === 'POST').length), before);
+    await username().fill('keyboard-fixture');
+    await password().fill('Strong-Fixture-123!');
+    await password().press('Enter');
+    await page.locator('.modal-overlay').waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => window.rc18Validation.requests.filter((r) =>
+      r.path === '/api/admin/users' && r.method === 'POST').length), before + 1);
+  });
+
+  await check('B77 invalid fields retain normal borders and blue focus with a readable shared error fill', async () => {
+    await newUser();
+    await username().fill('ab'); await username().blur();
+    const values = await username().evaluate((node) => {
+      const peer = document.createElement('input');
+      node.after(peer);
+      const normal = getComputedStyle(peer);
+      const border = normal.borderColor;
+      peer.style.background = 'var(--field-error-bg)';
+      const expected = getComputedStyle(peer).backgroundColor;
+      node.focus();
+      const error = getComputedStyle(node);
+      const result = { border, invalidBorder: error.borderColor, background: error.backgroundColor, expected,
+        outline: error.outlineColor, outlineWidth: error.outlineWidth, color: error.color };
+      peer.focus();
+      result.normalOutline = getComputedStyle(peer).outlineColor;
+      peer.remove();
+      return result;
+    });
+    assert.equal(values.background, values.expected);
+    assert.equal(values.border, values.invalidBorder);
+    assert.equal(values.outline, values.normalOutline);
+    assert.equal(values.outlineWidth, '2px');
+    const contrast = (one, two) => {
+      const luminance = (color) => color.match(/[\d.]+/g).slice(0, 3).map(Number).map((value) => value / 255)
+        .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+        .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+      const [high, low] = [luminance(one), luminance(two)].sort((a, b) => b - a);
+      return (high + 0.05) / (low + 0.05);
+    };
+    assert.ok(contrast(values.color, values.background) >= 4.5);
+    const violations = await page.evaluate(() => {
+      const walk = (rules, forced = false) => [...rules].flatMap((rule) => rule.cssRules
+        ? walk(rule.cssRules, forced || /forced-colors/.test(rule.conditionText || ''))
+        : !forced && /aria-invalid/.test(rule.selectorText || '') &&
+          [...rule.style].some((property) => /border|box-shadow/.test(property)) ? [rule.cssText] : []);
+      return [...document.styleSheets].flatMap((sheet) => walk(sheet.cssRules));
+    });
+    assert.deepEqual(violations, []);
+    await page.emulateMedia({ forcedColors: 'active' });
+    assert.equal(await username().evaluate((node) => getComputedStyle(node).borderTopWidth), '3px');
+    await page.emulateMedia({ forcedColors: 'none' });
+    await cancel();
+  });
+
+  await check('B76 shared destructive/check dialogs focus fields, guard Space/Enter and cancel with Escape', async () => {
+    await page.evaluate(() => {
+      const { dom } = window.rc18Validation;
+      window.rc18Validation.confirmed = 0;
+      const secret = dom.h('input', { type: 'password', required: true });
+      dom.modal({ titleKey: 'db.switch_title', danger: true, requireCheckKey: 'db.switch_check',
+        body: dom.field('reset.password', secret), onConfirm: () => { window.rc18Validation.confirmed++; return true; } });
+    });
+    const secret = page.locator('.modal input[type="password"]');
+    const check = page.locator('.modal input[type="checkbox"]');
+    const primary = page.locator('.modal > .actions button').first();
+    assert.equal(await secret.evaluate((node) => node === document.activeElement), true);
+    await check.focus(); await page.keyboard.press('Tab');
+    assert.equal(await primary.evaluate((node) => node === document.activeElement), true);
+    await page.keyboard.press('Space');
+    assert.equal(await secret.evaluate((node) => node === document.activeElement), true);
+    assert.equal(await page.evaluate(() => window.rc18Validation.confirmed), 0);
+    await secret.fill('Synthetic-password');
+    await check.check();
+    await secret.press('Enter');
+    await page.locator('.modal-overlay').waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => window.rc18Validation.confirmed), 1);
+    await page.evaluate(() => {
+      const { dom } = window.rc18Validation;
+      dom.modal({ titleKey: 'admin.delete_user', danger: true, body: dom.h('p', {}, 'Synthetic deletion'),
+        onConfirm: () => { window.rc18Validation.confirmed++; return true; } });
+    });
+    assert.equal(await page.locator('.modal .danger').evaluate((node) => node === document.activeElement), false);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.modal-overlay').count(), 0);
+    assert.equal(await page.evaluate(() => window.rc18Validation.confirmed), 1);
   });
 
   await check('P85 server password rejection stays under the password, not in a bottom box or toast', async () => {
@@ -507,6 +614,10 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     assert.equal(await page.locator('input[type="password"]').getAttribute('aria-invalid'), 'true');
     assert.equal(await page.locator('input[type="password"]').evaluate((input) => input === document.activeElement), true);
     assert.equal(await page.locator('.toast.error').count(), 0);
+    await page.locator('input[type="password"]').fill('retry-password');
+    await page.locator('input[type="password"]').blur();
+    assert.equal(await page.locator('input[type="password"]').getAttribute('aria-invalid'), 'true');
+    assert.ok(await page.locator('input[type="password"]').getAttribute('aria-describedby'));
   });
 
   await check('B68 last explicit login theme is immediate and included in login, then kept on logout', async () => {
@@ -519,6 +630,7 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await page.locator('input[type="password"]').fill('fixture-password');
     await page.getByRole('button', { name: 'Sign In', exact: true }).click();
     await page.waitForFunction(() => location.hash === '#/home');
+    assert.equal(await page.locator('input[type="password"]').getAttribute('aria-invalid'), null);
     assert.equal(await page.locator('html').getAttribute('data-theme'), chosen);
     assert.equal(await page.evaluate(() => window.rc18Validation.requests.filter((r) => r.path === '/api/login').at(-1).body.theme), chosen);
     assert.equal(await page.evaluate(() => window.rc18Validation.theme.loginThemePreference()), undefined);

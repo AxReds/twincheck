@@ -1523,7 +1523,7 @@
     "reset.kept": "Cosa viene conservato",
     "reset.export_first": "Scarica prima un’esportazione",
     "reset.preview": "Anteprima azzeramento",
-    "reset.run": "Azzera dati di analisi",
+    "reset.run": "Conferma azzeramento",
     "reset.type_reset": "Digita RESET",
     "reset.password": "Password admin",
     "reset.last_schema_change": "Ultima modifica dello schema",

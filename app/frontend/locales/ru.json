@@ -1596,7 +1596,7 @@
     "reset.kept": "Что сохраняется",
     "reset.export_first": "Сначала скачать экспорт",
     "reset.preview": "Предпросмотр сброса",
-    "reset.run": "Сбросить данные анализа",
+    "reset.run": "Подтвердить сброс",
     "reset.type_reset": "Введите RESET",
     "reset.password": "Пароль admin",
     "reset.last_schema_change": "Последнее изменение схемы",

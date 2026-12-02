@@ -1377,7 +1377,7 @@
     "reset.kept": "保持されるもの",
     "reset.export_first": "先にエクスポートをダウンロード",
     "reset.preview": "リセットをプレビュー",
-    "reset.run": "解析データをリセット",
+    "reset.run": "リセットを確認",
     "reset.type_reset": "RESET と入力",
     "reset.password": "admin のパスワード",
     "reset.last_schema_change": "最後のスキーマ変更",

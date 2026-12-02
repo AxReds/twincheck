@@ -1450,7 +1450,7 @@
     "reset.kept": "Was erhalten bleibt",
     "reset.export_first": "Zuerst Export herunterladen",
     "reset.preview": "Zurücksetzen voranzeigen",
-    "reset.run": "Analysedaten zurücksetzen",
+    "reset.run": "Zurücksetzen bestätigen",
     "reset.type_reset": "RESET eingeben",
     "reset.password": "Admin-Passwort",
     "reset.last_schema_change": "Letzte Schemaänderung",

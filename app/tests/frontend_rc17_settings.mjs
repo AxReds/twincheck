@@ -99,7 +99,7 @@ export async function runRc17SettingsRegressions(page, base) {
     await harness.render();
   });
   const render = (kind = 'users', query = '') => page.evaluate(([kind, query]) => window.rc17Settings.render(kind, query), [kind, query]);
-  const cancel = async () => { await page.locator('.modal > .actions button').first().click(); };
+  const cancel = async () => { await page.locator('.modal > .actions').getByRole('button', { name: 'Cancel', exact: true }).click(); };
   const fixed = () => page.locator('main tbody tr').filter({ has: page.locator('strong', { hasText: /^admin$/ }) });
   const pippo = () => page.locator('main tbody tr').filter({ has: page.locator('strong', { hasText: /^pippo$/ }) });
   const edit = async (row) => { await row.locator('.settings-rc17-row-actions > button').first().click(); };

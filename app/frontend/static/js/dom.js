@@ -5,9 +5,10 @@ export { toast } from './notifications.js';
 import { toast } from './notifications.js';
 
 const listeners = new WeakMap();
-const availabilityGuards = new WeakSet();
+const availabilityGuards = new WeakMap();
 const validations = new WeakMap();
 const fieldErrors = new WeakMap();
+const serverErrors = new WeakSet();
 const intentClasses = ['primary', 'secondary', 'danger', 'icon'];
 
 function buttonClass(value = '') {
@@ -42,6 +43,8 @@ export function h(tag, attrs, ...children) {
     else el.setAttribute(k, v === true ? '' : v);
   }
   if (tag === 'button' && !el.className) el.className = 'secondary';
+  if (['input', 'select', 'textarea'].includes(tag) && !el.id && !el.name)
+    el.id = 'control-' + Math.random().toString(36).slice(2);
   append(el, children);
   return el;
 }
@@ -156,20 +159,24 @@ export function clearFieldError(input) {
   else input.removeAttribute('aria-describedby');
   input.removeAttribute('aria-invalid');
   fieldErrors.delete(input);
+  serverErrors.delete(input);
+  input.dispatchEvent(new Event('tc:validation', { bubbles: true }));
 }
 
-export function fieldError(input, message, { clear = false, focus = false } = {}) {
+export function fieldError(input, message, { clear = false, focus = false, server = clear } = {}) {
   clearFieldError(input);
   if (clear) input.value = '';
   if (!message) return;
   const error = h('small', { class: 'field-error', id: 'error-' + Math.random().toString(36).slice(2), role: 'alert' },
-    h('span', { class: 'field-error-icon', 'aria-hidden': 'true' }, '⊗'), ' ', message);
+    h('span', { class: 'field-error-icon', 'aria-hidden': 'true' }, '⚠'), ' ', message);
   input.setAttribute('aria-invalid', 'true');
   input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), error.id].filter(Boolean).join(' '));
   const wrapper = input.closest('.field');
-  if (wrapper) wrapper.appendChild(error);
+  if (wrapper) wrapper.insertBefore(error, wrapper.querySelector(':scope > .hint'));
   else input.after(error);
   fieldErrors.set(input, error);
+  if (server) serverErrors.add(input);
+  input.dispatchEvent(new Event('tc:validation', { bubbles: true }));
   if (focus) input.focus();
 }
 
@@ -178,13 +185,14 @@ export function bindFieldValidation(input, validate) {
   if (!input.dataset.fieldValidation) {
     input.dataset.fieldValidation = 'true';
     input.addEventListener('blur', () => {
-      if (!input.value) { clearFieldError(input); return; }
+      if (serverErrors.has(input)) return;
+      if (!input.value && !fieldErrors.has(input)) return;
       const message = validations.get(input)(input.value, input);
       if (message) fieldError(input, message);
       else clearFieldError(input);
     });
     input.addEventListener('input', () => {
-      if (fieldErrors.has(input) && !validations.get(input)(input.value, input)) clearFieldError(input);
+      if (!serverErrors.has(input) && fieldErrors.has(input) && !validations.get(input)(input.value, input)) clearFieldError(input);
     });
   }
   return {
@@ -192,7 +200,7 @@ export function bindFieldValidation(input, validate) {
       if (!submit && !input.value) return true;
       const message = validations.get(input)(input.value, input);
       if (message) fieldError(input, message);
-      else clearFieldError(input);
+      else if (!serverErrors.has(input)) clearFieldError(input);
       return !message;
     },
     clear: () => clearFieldError(input),
@@ -205,22 +213,36 @@ export function validateFields(...inputs) {
   for (const input of inputs.flat(Infinity)) {
     if (!input || input.disabled || input.readOnly || !validations.has(input)) continue;
     const message = validations.get(input)(input.value, input);
-    if (message) { fieldError(input, message); first ||= input; }
-    else clearFieldError(input);
+    if (message) {
+      if (!serverErrors.has(input)) fieldError(input, message);
+      first ||= input;
+    } else if (!serverErrors.has(input)) clearFieldError(input);
   }
   first?.focus();
   return !first;
 }
 
 export function button(labelKey, onClick, cls = 'secondary', params) {
-  return h('button', { type: 'button', class: 'btn ' + cls, onclick: onClick }, t(labelKey, params));
+  return h('button', { type: 'button', class: 'btn ' + cls, onclick: onClick,
+    onmousedown: (event) => {
+      if (event.currentTarget.closest('[role="dialog"], .wizard-step')) event.preventDefault();
+    } }, t(labelKey, params));
 }
 
-export function actionAvailability(control, enabled, reason) {
+export function fieldsValid(...inputs) {
+  return inputs.flat(Infinity).every((input) => !input || input.disabled || input.readOnly ||
+    !validations.has(input) || !validations.get(input)(input.value, input));
+}
+
+export function primaryAvailability(control, enabled, reason, onUnavailable) {
+  return actionAvailability(control, enabled, reason, { focusable: true, onUnavailable });
+}
+
+export function actionAvailability(control, enabled, reason, { focusable = false, onUnavailable } = {}) {
   control.setAttribute('aria-disabled', String(!enabled));
   control.title = enabled ? '' : reason;
   control.setAttribute('aria-description', control.title);
-  if ('disabled' in control) control.disabled = !enabled;
+  if ('disabled' in control) control.disabled = !enabled && !focusable;
   else {
     control.setAttribute('role', 'button');
     control.tabIndex = 0;
@@ -231,10 +253,11 @@ export function actionAvailability(control, enabled, reason) {
       if (control.getAttribute('aria-disabled') === 'true') {
         event.preventDefault();
         event.stopImmediatePropagation();
+        availabilityGuards.get(control)?.onUnavailable?.();
       }
     }, true);
-    availabilityGuards.add(control);
   }
+  availabilityGuards.set(control, { onUnavailable });
   return control;
 }
 
@@ -259,43 +282,63 @@ export function table(headKeys, rows) {
     h('tbody', {}, rows)));
 }
 
-export function modal({ titleKey, body, confirmKey = 'common.confirm', cancelKey = 'common.cancel', danger = false, requireCheckKey, onConfirm }) {
+export function modal({ titleKey, body, confirmKey = 'common.confirm', cancelKey = 'common.cancel', danger = false, requireCheckKey, onConfirm, dismissible = true }) {
   return new Promise((resolve) => {
     const previous = document.activeElement;
     const titleId = 'dialog-' + Math.random().toString(36).slice(2);
     const check = requireCheckKey ? h('input', { type: 'checkbox' }) : null;
     const ok = h('button', { type: 'button', class: 'btn ' + (danger ? 'danger solid' : 'primary') }, t(confirmKey));
     const messages = h('div', { class: 'dialog-message-slot' });
+    const inputs = () => [...body.querySelectorAll('input, select, textarea')];
+    let pending = false;
     const close = (v) => { overlay.remove(); if (previous?.isConnected) previous.focus(); resolve(v); };
-    const available = () => actionAvailability(ok, !check || check.checked, t(requireCheckKey || 'validation.pending'));
+    const validate = () => {
+      if (pending) return;
+      const valid = validateFields(...inputs());
+      if (check && !check.checked) {
+        fieldError(check, t(requireCheckKey));
+        if (valid) check.focus();
+      }
+    };
+    const available = () => {
+      const invalid = inputs().find((input) => !fieldsValid(input));
+      const label = invalid?.labels?.[0]?.textContent || invalid?.getAttribute('aria-label') || '';
+      primaryAvailability(ok, !pending && (!check || check.checked) && !invalid,
+        pending ? t('validation.pending') : invalid ? label + ': ' + validations.get(invalid)(invalid.value, invalid) :
+          t(requireCheckKey || 'validation.pending'), validate);
+    };
     available();
-    if (check) check.addEventListener('change', available);
+    if (check) check.addEventListener('change', () => { if (check.checked) clearFieldError(check); available(); });
+    body.addEventListener('input', available);
+    body.addEventListener('change', available);
+    body.addEventListener('tc:validation', available);
     // Validate on submit, before blur errors can move the action under a pointer.
     ok.addEventListener('mousedown', (event) => event.preventDefault());
     ok.addEventListener('click', async () => {
       if (body.querySelectorAll && !validateFields(...body.querySelectorAll('input, select, textarea'))) return;
-      actionAvailability(ok, false, t('validation.pending'));
+      if (pending) return;
+      pending = true; available();
       try {
         if (!onConfirm || await onConfirm()) close(true);
       } catch (e) { mount(messages, h('p', { class: 'context-message error', role: 'alert' }, e.message)); }
-      finally { if (ok.isConnected) available(); }
+      finally { pending = false; if (ok.isConnected) available(); }
     });
     const overlay = h('div', { class: 'modal-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
       h('div', { class: 'modal' },
-        h('h2', { id: titleId }, t(titleKey)),
+        h('h2', { id: titleId, tabindex: '-1' }, t(titleKey)),
         h('div', { class: 'modal-body' }, body),
         check ? h('label', { class: 'check' }, check, ' ', t(requireCheckKey)) : null,
         messages,
-        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn secondary',
-          onmousedown: (event) => event.preventDefault(), onclick: () => close(false) }, t(cancelKey)), ok)));
+        h('div', { class: 'actions' }, ok, dismissible ? h('button', { type: 'button', class: 'btn secondary',
+          onmousedown: (event) => event.preventDefault(), onclick: () => close(false) }, t(cancelKey)) : null)));
     overlay.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && event.target.matches('input:not([type="checkbox"]):not([type="radio"])')) {
         event.preventDefault();
-        if (!ok.disabled) ok.click();
+        ok.click();
       }
     });
     overlay.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); close(false); }
+      if (e.key === 'Escape') { e.preventDefault(); if (dismissible) close(false); }
       if (e.key === 'Tab') {
         const controls = [...overlay.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]')]
           .filter((node) => node.getClientRects().length);
@@ -304,7 +347,8 @@ export function modal({ titleKey, body, confirmKey = 'common.confirm', cancelKey
       }
     });
     document.body.appendChild(overlay);
-    (onConfirm ? overlay.querySelector('input, select, textarea') || ok : ok).focus();
+    (overlay.querySelector('input:not([readonly]):not([disabled]), select:not([disabled]), textarea:not([readonly])') ||
+      (danger ? overlay.querySelector('h2') : ok)).focus();
   });
 }
 

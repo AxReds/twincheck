@@ -287,7 +287,7 @@ export async function runRc17DatabaseRegressions() {
         main.querySelector('.orphan-maintenance').getAttribute('aria-disabled') === 'true', 'Orphan wizard not locked or lacks a control-level reason');
       await click(wizard, t('common.continue'));
       const confirm = byText(wizard, 'button', t('reset.run'));
-      assert(confirm.disabled && confirm.title, 'Reset confirmation lacks disabled reason');
+      assert(confirm.getAttribute('aria-disabled') === 'true' && !confirm.disabled && confirm.title, 'Reset confirmation lacks a tabbable disabled reason');
       await click(wizard, t('common.back'));
       assert(wizard.textContent.includes(t('reset.deleted')) && fieldset.disabled, 'Confirmation Back lost preview lock');
       await click(wizard, t('common.back'));

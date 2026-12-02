@@ -257,7 +257,7 @@ export async function users(main, state) {
       h('input', { type: 'checkbox', value: g.id, checked: u?.groups?.includes(g.id) }), ' ', g.name)));
     const groupField = field('admin.groups', d.groups.length ? groups : h('div', {},
       h('span', { class: 'muted' }, t('settings_rc17.no_groups_yet')), ' · ',
-      h('a', { href: '#/admin/groups', onclick: () => dialog.querySelector('.actions > button').click() }, t('admin.groups'))));
+      h('a', { href: '#/admin/groups', onclick: () => dialog.querySelector('.actions > .secondary').click() }, t('admin.groups'))));
     const updateGroups = () => { groupField.hidden = role.value !== 'user'; };
     role.addEventListener('change', updateGroups);
     updateGroups();
@@ -267,9 +267,8 @@ export async function users(main, state) {
     const passwordField = field('admin.password', password);
     passwordField.appendChild(checklist);
     const body = h('div', { class: 'form settings-rc17-user-dialog' }, field('admin.username', username, u ? undefined : 'admin.username_rules'),
-      u ? h('small', { class: 'hint' }, username.title) : null, field('admin.role', role),
-      !u ? passwordField : null, groupField,
-      h('h3', {}, t('admin.sources')), src.el, error);
+      u ? h('small', { class: 'hint' }, username.title) : null, groupField,
+      h('h3', {}, t('admin.sources')), src.el, field('admin.role', role), !u ? passwordField : null, error);
     let response;
     const pending = modal({ titleKey: u ? 'admin.edit_user' : 'admin.new_user', body, confirmKey: u ? 'common.save' : 'admin.create',
       onConfirm: async () => {
@@ -285,7 +284,7 @@ export async function users(main, state) {
           return true;
         } catch (e) {
           if (['invalid_username', 'reserved_admin_username', 'username_taken'].includes(e.code)) fieldError(username, e.message, { focus: true });
-          else if (e.code === 'weak_password') fieldError(password, e.message, { focus: true });
+          else if (e.code === 'weak_password') fieldError(password, e.message, { focus: true, server: true });
           else if (e.code === 'source_overlap_other_user') await src.validate();
           else { error.textContent = e.message; error.hidden = false; error.focus(); }
           return false;
@@ -380,7 +379,7 @@ export async function groups(main, state) {
   const reload = () => groups(main, state);
   const editGroup = async (g = null) => {
     let groupId = g?.id;
-    const name = h('input', { type: 'text', value: g?.name || '' });
+    const name = h('input', { type: 'text', value: g?.name || '', required: true });
     const members = h('div', { class: 'checks' }, baseUsers.map((u) => h('label', {},
       h('input', { type: 'checkbox', value: u.id, checked: g && u.groups.includes(g.id) }), ' ', u.username)));
     const error = h('p', { class: 'context-message error settings-rc17-inline-error', role: 'alert', hidden: true });

@@ -2192,12 +2192,12 @@ await test('P8/U51: database sub-tabs, reset options OFF, exact preview and type
     'exact preview or all-user export-first action missing');
   [...document.querySelectorAll('.reset-wizard button')].find((button) => button.textContent === t('common.continue')).click();
   const run = document.querySelector('.reset-wizard .danger');
-  assert(run.disabled, 'reset confirmation starts enabled');
+  assert(run.getAttribute('aria-disabled') === 'true' && !run.disabled, 'reset confirmation must start unavailable but tabbable');
   const inputs = document.querySelectorAll('.reset-wizard input');
   inputs[0].value = 'RESET'; inputs[0].dispatchEvent(new Event('input'));
-  assert(run.disabled, 'reset does not require a password');
+  assert(run.getAttribute('aria-disabled') === 'true', 'reset does not require a password');
   inputs[1].value = 'synthetic'; inputs[1].dispatchEvent(new Event('input'));
-  assert(!run.disabled, 'valid typed/password confirmation remains disabled');
+  assert(run.getAttribute('aria-disabled') === 'false', 'valid typed/password confirmation remains unavailable');
   await go('#/home');
 });
 await test('P8: connection test outcomes lead clearly and never repeat absent Structure', async () => {

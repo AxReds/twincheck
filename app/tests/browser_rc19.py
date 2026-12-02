@@ -68,6 +68,15 @@ def message_placements(page):
     assert page.locator(".banner, .alert, .notice, .security-banner").count() == 0
 
 
+def field_accessibility(page):
+    invalid = page.evaluate("""() => [...document.querySelectorAll('input, select, textarea')]
+      .filter(node => node.type !== 'hidden' && (!(node.id || node.name) ||
+        !(node.labels?.length || node.getAttribute('aria-label') ||
+          node.getAttribute('aria-labelledby'))))
+      .map(node => ({tag: node.tagName, type: node.type, id: node.id, html: node.outerHTML.slice(0, 180)}))""")
+    assert not invalid, (page.url, invalid)
+
+
 def header_note_geometry(page):
     positions = page.evaluate("""async () => {
       const slot = document.querySelector('.header-note-slot');
@@ -126,6 +135,9 @@ def main():
                             page.add_init_script("""window.cspViolations = [];
                               document.addEventListener('securitypolicyviolation', event =>
                                 window.cspViolations.push(event.effectiveDirective));""")
+                            page.goto(base + "/")
+                            page.locator('input[autocomplete="username"]').wait_for()
+                            field_accessibility(page)
                             sign_in(page, base, "admin", STRONG)
                             page.evaluate("(theme) => document.documentElement.dataset.theme = theme", theme)
                             home_heights = None
@@ -135,6 +147,7 @@ def main():
                                     ready(page)
                                     assert_page_invariants(page)
                                     message_placements(page)
+                                    field_accessibility(page)
                                     if route == "home":
                                         heights = home_geometry(page)
                                         if home_heights is not None:

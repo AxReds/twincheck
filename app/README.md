@@ -119,9 +119,19 @@ Logout preserves the current theme on the login screen.
 Field validation is shared across setup, login, users, review, archive and maintenance
 flows. Blur validates a non-empty field; empty blur is quiet. Typing can only remove
 an existing error once valid, never introduce one. Submit validates all controls and
-focuses the first error. Errors have a red border, icon/text and `aria-describedby`;
-wrong-password responses clear that password field. Typed confirmations require an
+focuses the first error. Errors have a shared light-red fill, normal border, warning
+icon/text and `aria-describedby`; the standard blue focus ring remains visible.
+Forced-colour modes additionally use a thick system-colour border.
+Wrong-password responses clear that password field and retain its error through
+typing/blur until a successful submit. Typed confirmations require an
 exact, case-sensitive token and explain why Confirm is disabled.
+
+Dialog/wizard actions follow DOM and visual order: primary, Back when present,
+Cancel. Unavailable primary actions use `aria-disabled`, never HTML `disabled`,
+so Tab from the last field reaches the primary action. Enter/click/Space on an
+unavailable action validates fields without starting work. Enter in a field uses
+the same submit path. Destructive dialogs focus the first field on opening;
+Escape cancels. Back retains previous-step choices and clears confirmation secrets.
 
 General notifications use filled bottom-right cards with icon, bold title and Close.
 At most three are stacked, oldest first out. Success and information last seven seconds,

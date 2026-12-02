@@ -139,7 +139,13 @@ and database maintenance results refresh when jobs finish, without F5. Counter
 polling stops while the browser tab is hidden.
 
 Field errors appear below the relevant control, validate on blur rather than while
-typing, and focus the first invalid field on submit. A wrong password is cleared.
+typing, and focus the first invalid field on submit. Invalid fields use a light red
+fill, normal border and the standard blue focus ring, plus warning text. A wrong
+password is cleared; its error remains while retyping until the next successful submit.
+Confirm dialogs and wizard steps put the primary action first, then Back and Cancel.
+An unavailable primary action stays tabbable with `aria-disabled` and explains why;
+activating it only shows the field errors. Enter submits, Escape cancels, and destructive
+dialogs initially focus the first field rather than the destructive button.
 General notifications appear as accessible, dismissible colour cards, with at most
 three visible; success and information last seven seconds, while warnings and
 errors remain. A visible countdown pauses on hover or keyboard focus. Last sign-in

@@ -1,5 +1,5 @@
 // First-run wizard: token -> database -> admin password -> summary.
-import { h, mount, field, button, toast, instant, bindFieldValidation, validateFields, fieldError, actionAvailability } from '../dom.js';
+import { h, mount, field, button, toast, instant, bindFieldValidation, validateFields, fieldError, actionAvailability, primaryAvailability, fieldsValid } from '../dom.js';
 import { t } from '../i18n.js';
 import { post } from '../api.js';
 import { kv, langSelect } from '../components.js';
@@ -11,28 +11,34 @@ export function renderSetup(root, state) {
   const render = () => {
     const steps = ['setup.step_token', 'setup.step_database', 'setup.step_admin', 'setup.step_summary'];
     mount(root, h('div', { class: 'auth-page' },
-      h('div', { class: 'auth-card wide' },
+      h('div', { class: 'auth-card wide wizard-step' },
         h('div', { class: 'auth-head' }, h('img', { src: '/static/img/logo.svg', alt: '', class: 'logo' }), h('h1', {}, t('setup.title')),
           langSelect(state.locales, () => render())),
         h('ol', { class: 'steps' }, steps.map((k, i) => h('li', { class: i === s.step ? 'current' : i < s.step ? 'done' : '' }, t(k)))),
         [stepToken, stepDb, stepAdmin, stepSummary][s.step]())));
+    root.querySelector('input:not([type="checkbox"]), select')?.focus();
   };
 
   const stepToken = () => {
     const inp = h('input', { type: 'password', autocomplete: 'off', value: s.token, required: true });
     const next = h('button', { type: 'submit', class: 'btn primary' }, t('common.next'));
+    let pending = false;
     const form = h('form', { class: 'form', novalidate: true, onsubmit: async (e) => {
       e.preventDefault();
-      if (next.disabled || !validateFields(inp)) return;
+      if (pending || !validateFields(inp)) return;
+      pending = true;
       s.token = inp.value.trim();
-      actionAvailability(next, false, t('validation.pending'));
+      primaryAvailability(next, false, t('validation.pending'));
       try { await post('/api/setup/check-token', { token: s.token }); s.step = 1; render(); }
       catch (err) {
         if (err.code === 'bad_setup_token') { s.token = ''; fieldError(inp, err.message, { clear: true, focus: true }); }
         else toast(err.message, 'error');
-      } finally { actionAvailability(next, true, ''); }
+      } finally { pending = false; available(); }
     } }, h('p', {}, t('setup.token_help')), h('pre', { class: 'cmd' }, 'docker compose logs app | grep SETUP_TOKEN'),
     field('setup.token', inp), h('div', { class: 'actions' }, next));
+    const available = () => primaryAvailability(next, fieldsValid(inp), t('validation.required'), () => validateFields(inp));
+    inp.addEventListener('input', available);
+    available();
     return form;
   };
 
@@ -50,7 +56,7 @@ export function renderSetup(root, state) {
         /[/\\]/.test(value) || value.startsWith('.') || !/\.(sqlite3?|db)$/.test(value) ? t('error.bad_sqlite_name') : '');
       inputs[k].addEventListener('input', () => {
         s.test = null;
-        actionAvailability(next, false, t('db.test_first'));
+        primaryAvailability(next, false, t('db.test_first'));
       });
       return inputs[k];
     };
@@ -60,9 +66,11 @@ export function renderSetup(root, state) {
         field('db.user', mk('user')), field('db.password', mk('password', 'password')), h('p', { class: 'hint' }, t('db.mariadb_privileges'))];
     const read = () => { for (const [k, el] of Object.entries(inputs)) s.db[k] = el.value; };
     const result = s.test ? testResult(s.test) : null;
-    actionAvailability(next, Boolean(s.test?.reachable && s.test.compatible !== false), t('db.test_first'));
+    primaryAvailability(next, Boolean(s.test?.reachable && s.test.compatible !== false), t('db.test_first'),
+      () => validateFields(Object.values(inputs)));
     return h('div', { class: 'form' }, field('db.type', type), fields, result,
       h('div', { class: 'actions' },
+        next,
         button('common.back', () => { read(); s.step = 0; render(); }),
         button('db.test', async () => {
           if (!validateFields(Object.values(inputs))) return;
@@ -74,7 +82,7 @@ export function renderSetup(root, state) {
             if (input) fieldError(input, error.message, { focus: true });
             else toast(error.message, 'error');
           }
-        }), next));
+        })));
   };
 
   const stepAdmin = () => {
@@ -83,6 +91,9 @@ export function renderSetup(root, state) {
     bindFieldValidation(p1, (value) => !value ? t('validation.required') :
       value.length < 12 ? t('error.password_too_short', { min_length: 12 }) : '');
     bindFieldValidation(p2, (value) => !value ? t('validation.required') : value !== p1.value ? t('error.password_mismatch') : '');
+    const next = h('button', { type: 'submit', class: 'btn primary' }, t('common.next'));
+    const available = () => primaryAvailability(next, fieldsValid(p1, p2), t('setup.password_rules'), () => validateFields(p1, p2));
+    for (const input of [p1, p2]) input.addEventListener('input', available);
     const form = h('form', { class: 'form', novalidate: true, onsubmit: (e) => {
       e.preventDefault();
       if (!validateFields(p1, p2)) return;
@@ -91,7 +102,10 @@ export function renderSetup(root, state) {
     } },
     kv([['setup.admin_username', 'admin']]), h('p', { class: 'hint' }, t('setup.admin_fixed')),
     field('setup.password', p1, 'setup.password_rules'), field('setup.password_confirm', p2),
-    h('div', { class: 'actions' }, button('common.back', () => { s.step = 1; render(); }), h('button', { type: 'submit', class: 'btn primary' }, t('common.next'))));
+    h('div', { class: 'actions' }, next, button('common.back', () => {
+      s.password = p1.value; s.password2 = p2.value; s.step = 1; render();
+    })));
+    available();
     if (s.passwordError) {
       const error = s.passwordError;
       s.passwordError = null;
@@ -104,24 +118,30 @@ export function renderSetup(root, state) {
     const needsMig = s.test && s.test.structure === 'present' && s.test.schema_version < s.test.app_schema_version;
     const mig = h('input', { type: 'checkbox', checked: s.confirmMigration });
     mig.addEventListener('change', () => { s.confirmMigration = mig.checked; });
+    const finish = button('setup.finish', async () => {
+      primaryAvailability(finish, false, t('validation.pending'));
+      try {
+        await post('/api/setup/complete', { token: s.token, database: s.db, password: s.password, password_confirm: s.password2,
+          lang: document.documentElement.lang, confirm_migration: s.confirmMigration });
+        toast(t('setup.done'), 'ok');
+        setTimeout(() => location.reload(), 600);
+      } catch (e) {
+        if (e.code === 'weak_password' || e.code === 'password_mismatch') {
+          s.passwordError = e; s.step = 2; render();
+        } else toast(e.message, 'error');
+        available();
+      }
+    }, 'primary');
+    const available = () => primaryAvailability(finish, !needsMig || mig.checked, t('db.confirm_migration'),
+      () => { fieldError(mig, t('db.confirm_migration')); mig.focus(); });
+    mig.addEventListener('change', available);
+    available();
     return h('div', { class: 'form' },
       kv([['db.type', t('db.type.' + s.db.type)], ['db.target', s.db.type === 'sqlite' ? '/state/' + s.db.filename : `${s.db.user}@${s.db.host}:${s.db.port}/${s.db.database}`],
         ['db.structure', s.test ? t('db.structure.' + s.test.structure) : null], ['setup.admin_username', 'admin'], ['common.language', state.locales.find((l) => l.code === document.documentElement.lang)?.name]]),
       needsMig ? h('label', { class: 'check context-message warn' }, mig, ' ', t('db.confirm_migration')) : null,
       h('p', { class: 'context-message' }, t('setup.final_warning')),
-      h('div', { class: 'actions' }, button('common.back', () => { s.step = 2; render(); }),
-        button('setup.finish', async () => {
-          try {
-            await post('/api/setup/complete', { token: s.token, database: s.db, password: s.password, password_confirm: s.password2,
-              lang: document.documentElement.lang, confirm_migration: s.confirmMigration });
-            toast(t('setup.done'), 'ok');
-            setTimeout(() => location.reload(), 600);
-          } catch (e) {
-            if (e.code === 'weak_password' || e.code === 'password_mismatch') {
-              s.passwordError = e; s.step = 2; render();
-            } else toast(e.message, 'error');
-          }
-        }, 'primary')));
+      h('div', { class: 'actions' }, finish, button('common.back', () => { s.step = 2; render(); })));
   };
 
   render();

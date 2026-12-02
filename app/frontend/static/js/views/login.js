@@ -1,4 +1,4 @@
-import { h, mount, field, toast, fieldError, validateFields, actionAvailability } from '../dom.js';
+import { h, mount, field, toast, fieldError, clearFieldError, validateFields, actionAvailability } from '../dom.js';
 import { t } from '../i18n.js';
 import { post } from '../api.js';
 import { langSelect } from '../components.js';
@@ -18,6 +18,7 @@ export function renderLogin(root, state, reboot) {
       try {
         const theme = loginThemePreference();
         await post('/api/login', { username: user.value, password: pass.value, ...(theme ? { theme } : {}) }, { allow401: true });
+        clearFieldError(pass);
         location.hash = '#/home';
         await reboot();
       } catch (err) {

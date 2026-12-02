@@ -1523,7 +1523,7 @@
     "reset.kept": "Qué se conserva",
     "reset.export_first": "Descargar una exportación primero",
     "reset.preview": "Vista previa del restablecimiento",
-    "reset.run": "Restablecer datos de análisis",
+    "reset.run": "Confirmar restablecimiento",
     "reset.type_reset": "Escribe RESET",
     "reset.password": "Contraseña de admin",
     "reset.last_schema_change": "Último cambio del esquema",

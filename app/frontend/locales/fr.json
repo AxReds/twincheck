@@ -1523,7 +1523,7 @@
     "reset.kept": "Ce qui est conservé",
     "reset.export_first": "Télécharger d’abord un export",
     "reset.preview": "Aperçu de la réinitialisation",
-    "reset.run": "Réinitialiser les données d’analyse",
+    "reset.run": "Confirmer la réinitialisation",
     "reset.type_reset": "Saisissez RESET",
     "reset.password": "Mot de passe admin",
     "reset.last_schema_change": "Dernière modification du schéma",

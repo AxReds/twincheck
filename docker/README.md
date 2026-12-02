@@ -151,6 +151,10 @@ Back up state/database before a reset; no library file is touched. See the
 Page-state messages use a reserved header-note row, never a banner that pushes down
 cards. Last sign-in uses a toast and remains in the user menu. Field and dialog
 feedback stays next to its control/buttons. These rules do not change the offline CSP.
+Invalid fields use a light-red fill with their normal border and blue focus ring.
+Wrong-password errors remain while retyping until the next successful submit.
+Confirm dialogs put the tabbable primary action first, then Back and Cancel;
+unavailable primary actions explain their `aria-disabled` state and cannot submit.
 
 ### Hotfix rc.15
 
