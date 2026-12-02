@@ -25,8 +25,9 @@ class Rc16Assets(unittest.TestCase):
             self.assertEqual(response.headers["cache-control"], "no-cache")
             self.assertEqual(response.headers["etag"], '"' + hashlib.sha256(response.body).hexdigest() + '"')
             cached[path] = response
-        self.assertIn(f'/static/css/app.css?v={VERSION}"', cached["/"].text)
-        self.assertIn(f'/static/js/app.js?v={VERSION}"', cached["/"].text)
+        asset_version = hashlib.sha256(VERSION.encode("utf-8")).hexdigest()[:16]
+        self.assertIn(f'/static/css/app.css?v={asset_version}"', cached["/"].text)
+        self.assertIn(f'/static/js/app.js?v={asset_version}"', cached["/"].text)
         inst.stop()
         inst.start()
         client.app = inst.app

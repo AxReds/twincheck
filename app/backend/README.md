@@ -57,7 +57,7 @@ variable exists.
 | `TZ` | Initial IANA library timezone; the admin vault setting takes precedence. | empty (UTC) | no | `Europe/Rome` |
 | `HOST_LABEL` | Optional host label shown in the dashboard System card; when unset, use the container hostname. | empty | no | `example-nas` |
 | `ALLOWED_NETWORKS` | Allowed client CIDRs, comma-separated (loopback always allowed). | empty = all | no | `192.168.1.0/24` |
-| `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` is trusted for login throttling. | empty | no | `172.18.0.10/32` |
+| `TRUSTED_PROXIES` | Proxy CIDRs trusted for `X-Forwarded-For` audit/rate-limiting IPs and `X-Forwarded-Proto: https` for COOP; never for the network allow-list. | empty | no | `172.18.0.10/32` |
 | `DISK_WARN_FREE_PERCENT` | Warning threshold of free disk space (%). | `15` | no | `20` |
 | `DISK_CRIT_FREE_PERCENT` | Critical threshold of free disk space (%). | `5` | no | `3` |
 | `DATA_DIR` | Libraries mount point. | `/data` | no | `/srv/photos` |

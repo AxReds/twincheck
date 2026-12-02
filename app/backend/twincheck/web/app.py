@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import secrets
 import time
 import traceback
@@ -22,24 +23,42 @@ from ..vault import default_vault, utcnow
 from . import common
 from .common import fail, need_db, require
 from .framework import POOL, HTTPError, JSONResponse, Request, Response, Router, file_response, read_body
-from .security import (LANG_COOKIE, THEME_COOKIE, SECURITY_HEADERS, SESSION_COOKIE, network_allowed, real_client_ip)
+from .security import (LANG_COOKIE, THEME_COOKIE, SECURITY_HEADERS, SESSION_COOKIE, network_allowed, real_client_ip,
+                       secure_transport)
 
 router = Router()
 
 # routes that stay usable during maintenance or before a password change
-OPEN_PATHS = {"/api/login", "/api/logout", "/api/bootstrap", "/api/me", "/api/me/password", "/api/me/lang", "/api/me/theme", "/healthz"}
+OPEN_PATHS = {"/api/login", "/api/logout", "/api/bootstrap", "/api/me", "/api/me/password", "/api/me/lang",
+              "/api/me/theme", "/api/me/preferences", "/healthz"}
 RECOVERY_PATHS = OPEN_PATHS | {"/api/admin/db", "/api/admin/db/test", "/api/admin/db/switch",
                               "/api/admin/db/migrate-schema", "/api/admin/db/current/check",
                               "/api/admin/db/connection/test", "/api/admin/db/connection/save",
                               "/api/picker", "/api/picker/validate"}
 
 
-def asset_response(body: bytes | str, req: Request, content_type: str) -> Response:
+def asset_version() -> str:
+    return hashlib.sha256(VERSION.encode("utf-8")).hexdigest()[:16]
+
+
+def version_assets(text: str) -> str:
+    version = asset_version()
+    text = re.sub(
+        r"""(["'])((?:(?:\.\.?/|/static/)[^"'?#\s<>]+\.(?:js|css|svg)|/favicon\.svg))\1""",
+        lambda match: f"{match[1]}{match[2]}?v={version}{match[1]}", text,
+    )
+    return re.sub(
+        r"""url\(((?:\.\.?/|/static/)[^()"'?#\s]+\.(?:css|svg))\)""",
+        lambda match: f"url({match[1]}?v={version})", text,
+    )
+
+
+def asset_response(body: bytes | str, req: Request, content_type: str, versioned: bool = False) -> Response:
     body = body.encode("utf-8") if isinstance(body, str) else body
     etag = '"' + hashlib.sha256(body).hexdigest() + '"'
     matches = [value.strip().removeprefix("W/") for value in req.headers.get("if-none-match", "").split(",")]
     return Response(body, 304 if etag in matches or "*" in matches else 200, content_type,
-                    {"cache-control": "no-cache", "etag": etag})
+                    {"cache-control": "public, max-age=31536000, immutable" if versioned else "no-cache", "etag": etag})
 
 
 class ASGIApp:
@@ -63,6 +82,8 @@ class ASGIApp:
         if bounded and self.active_requests >= 32:
             resp = JSONResponse({"error": "server_busy", "params": {}}, 503, headers={"retry-after": "1"})
             resp.headers.update(SECURITY_HEADERS)
+            if secure_transport(Request(scope), self.core.settings.trusted_proxies):
+                resp.headers["cross-origin-opener-policy"] = "same-origin"
             events.console("JOB_FAILED", level=30, job_id=0, kind="http", error="Request concurrency limit reached")
             await resp.send(send, head_only=scope["method"] == "HEAD")
             return
@@ -86,6 +107,8 @@ class ASGIApp:
             resp = JSONResponse({"error": "internal_error", "params": {}}, 500)
         for k, v in SECURITY_HEADERS.items():
             resp.headers.setdefault(k, v)
+        if secure_transport(Request(scope), self.core.settings.trusted_proxies):
+            resp.headers["cross-origin-opener-policy"] = "same-origin"
         if scope.get("twincheck_authenticated") and scope["path"].startswith("/api/"):
             resp.headers["x-database-namespace"] = self.core.database_namespace or ""
         resp.headers.setdefault("cache-control", "no-store")
@@ -208,18 +231,16 @@ class ASGIApp:
                 theme = "auto"
             html = await loop.run_in_executor(POOL, Path(target).read_text)
             html = html.replace('data-theme="auto"', f'data-theme="{theme}"', 1)
-            if req.user or (self.core.vault.data or {}).get("settings", {}).get("show_version_on_login", True):
-                html = html.replace('/static/css/app.css"', f'/static/css/app.css?v={VERSION}"')
-                html = html.replace('/static/js/app.js"', f'/static/js/app.js?v={VERSION}"')
+            html = version_assets(html)
             resp = asset_response(html, req, "text/html; charset=utf-8")
             resp.headers["vary"] = "Cookie"
             resp.set_cookie(THEME_COOKIE, theme, max_age=31536000, http_only=False)
             return resp
         ctype = {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "svg": "image/svg+xml",
                  "html": "text/html; charset=utf-8", "json": "application/json"}.get(target.rsplit(".", 1)[-1])
-        if ctype and target.endswith((".html", ".css", ".js")):
-            body = await asyncio.get_running_loop().run_in_executor(POOL, Path(target).read_bytes)
-            return asset_response(body, req, ctype)
+        if ctype and target.endswith((".html", ".css", ".js", ".svg")):
+            body = await asyncio.get_running_loop().run_in_executor(POOL, Path(target).read_text)
+            return asset_response(version_assets(body), req, ctype, versioned=req.query.get("v") == asset_version())
         resp = file_response(target, req, ctype)
         resp.headers["cache-control"] = "no-cache"
         return resp
@@ -421,6 +442,13 @@ def login(req: Request):
     if core.recovery_mode and user["role"] != "admin":
         core.security_audit(user, "LOGIN_FAILED", ip=req.client_ip)
         fail(503, "db_recovery_admin_only")
+    if "theme" in body:
+        theme = body["theme"]
+        if theme not in ("auto", "light", "dark"):
+            fail(400, "invalid_theme")
+        with core.vault.transaction() as data:
+            data["users"][user["id"]]["theme"] = theme
+        user = core.user(user["id"])
     core.limiter.success([f"user:{username.lower()}"])
     core.sessions.drop(req.cookies.get(SESSION_COOKIE))
     token, sess = core.sessions.create(user, req.client_ip)
@@ -589,6 +617,38 @@ def set_theme(req: Request):
     resp = JSONResponse({"ok": True, "theme": theme})
     resp.set_cookie(THEME_COOKIE, theme, max_age=31536000, http_only=False)
     return resp
+
+
+@router.get("/api/me/preferences")
+def preferences(req: Request):
+    return JSONResponse({"preferences": req.user.get("preferences", {})})
+
+
+@router.post("/api/me/preferences")
+def save_preference(req: Request):
+    body = req.json()
+    key, value = body.get("key"), body.get("value")
+    valid = False
+    if isinstance(key, str):
+        if key == "scope":
+            valid = value == "user" or value == "all" and access.can(req.user, "see_all_sources")
+        elif re.fullmatch(r"rows:[a-z_]{1,40}", key):
+            valid = isinstance(value, str) and value in ("10", "50", "100", "all")
+        elif re.fullmatch(r"filters:[a-z_]{1,40}", key):
+            valid = isinstance(value, dict) and len(value) <= 30 and all(
+                isinstance(k, str) and len(k) <= 50 and isinstance(v, (str, bool, int))
+                and len(str(v)) <= 1000 for k, v in value.items()
+            )
+        elif re.fullmatch(r"hint:[a-zA-Z0-9_.-]{1,80}", key):
+            valid = isinstance(value, bool)
+    if not valid:
+        fail(400, "invalid_value", field="preference")
+    with common.app().vault.transaction() as data:
+        saved = data["users"][req.user["id"]].setdefault("preferences", {})
+        if key not in saved and len(saved) >= 100:
+            fail(400, "invalid_value", field="preference")
+        saved[key] = value
+    return JSONResponse({"ok": True, "key": key, "value": value})
 
 
 # ---------------------------------------------------------------------------------------

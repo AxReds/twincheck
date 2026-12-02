@@ -54,7 +54,7 @@ application inside the container.
 | `APP_MASTER_KEY_FILE` | Path *inside the container* of a file holding the key (Docker secret). Used when `APP_MASTER_KEY=file`. | empty | no | `/run/secrets/twincheck_master_key` | App |
 | `BIND_ADDRESS` | Host address on which port 7777 is published. `127.0.0.1` = only this host. | `0.0.0.0` | no | `127.0.0.1` | Compose |
 | `ALLOWED_NETWORKS` | Comma-separated CIDR list allowed to use the app, enforced server-side on every request (login page and setup wizard included). Empty = no restriction. Loopback is always allowed (healthcheck). | empty | no | `192.168.1.0/24,10.8.0.0/16` | App |
-| `TRUSTED_PROXIES` | CIDR list of your own reverse proxies. Only used to read the real client IP (`X-Forwarded-For`) for login rate limiting; never for `ALLOWED_NETWORKS`. | empty | no | `172.18.0.10/32` | App |
+| `TRUSTED_PROXIES` | CIDRs of your own reverse proxies. Trusts `X-Forwarded-For` for audit/rate-limiting IPs and `X-Forwarded-Proto: https` for COOP; never bypasses `ALLOWED_NETWORKS`. | empty | no | `172.18.0.10/32` | App |
 | `HOST_LABEL` | Host name shown in the dashboard System card (the real host name is not visible from the container). Empty = container name. | empty | no | `nas-living-room` | App |
 | `APP_LANG` | Language of console commands (`generate-key`, `reset-admin-password`) and initial default language of the instance (the admin can change the latter in the UI). Logs are always English. | `en` | no | `it` | App |
 | `TZ` | Initial IANA library timezone; Settings → General → Library timezone takes precedence and is stored in the vault. | empty (UTC, with admin notice) | no | `Europe/Rome` | App |

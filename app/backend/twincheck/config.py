@@ -20,7 +20,7 @@ ENV_PARAMS: dict[str, tuple[str | None, bool, str]] = {
     "TZ": (None, False, "Initial library timezone (IANA name); the admin setting in the vault takes precedence."),
     "HOST_LABEL": (None, False, "Host name shown in the dashboard System card; falls back to the container host name."),
     "ALLOWED_NETWORKS": ("", False, "Comma-separated CIDR list allowed to reach the app. Empty = all. Loopback is always allowed."),
-    "TRUSTED_PROXIES": ("", False, "Comma-separated CIDR list of reverse proxies whose X-Forwarded-For is trusted for login rate limiting only."),
+    "TRUSTED_PROXIES": ("", False, "Reverse proxy CIDRs trusted for client audit/rate-limiting IPs and HTTPS forwarding; never for the network allow-list."),
     "DISK_WARN_FREE_PERCENT": ("15", False, "Free-space percentage under which disks are shown with a warning colour."),
     "DISK_CRIT_FREE_PERCENT": ("5", False, "Free-space percentage under which disks are shown with a critical colour."),
     "DATA_DIR": ("/data", False, "Mount point of the photo libraries inside the container."),
