@@ -287,8 +287,8 @@ class Rc17Consistency(unittest.TestCase):
                     verification = admin.post("/api/verify", {"scope": "user"}).json()["job_id"]
                     self.assertEqual(wait_job(inst.core, verification)["status"], "completed")
                     verified = json.loads(inst.core.db.scalar("SELECT result FROM jobs WHERE id=?", (verification,)))
-                    self.assertEqual(verified, {"checked": 1, "mismatches": 0})
-                    self.assertEqual(admin.get("/api/report?scope=user").json()["last_verification"]["checked"], 1)
+                    self.assertEqual(verified, {"checked": 0, "mismatches": 0, "ok": 0, "moved": 0, "missing": 0, "changed": 0})
+                    self.assertEqual(admin.get("/api/report?scope=user").json()["last_verification"]["checked"], 0)
                     plan = admin.post("/api/undo/moves/plan", {"job_id": job, "outside_sources": True})
                     self.assertEqual(plan.status, 202, plan.text)
                     plan_id = plan.json()["job_id"]

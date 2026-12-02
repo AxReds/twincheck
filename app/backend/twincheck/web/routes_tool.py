@@ -250,6 +250,9 @@ def _job_public(req: Request, j: dict) -> dict:
     params = json.loads(j["params"] or "{}")
     out["params"] = {k: (disp(req, v) if k in ("root", "dest", "archive") and isinstance(v, str) else v)
                      for k, v in params.items() if k not in ("roots", "token", "preview_snapshot")}
+    if j["kind"] == "reset_analysis":
+        target = common.app().user((params.get("options") or {}).get("owner"))
+        out["params"]["target_username"] = target["username"] if target else None
     out["result"] = json.loads(j["result"]) if j.get("result") else None
     u = common.app().user(j["owner_id"]) if j["owner_id"] else None
     out["owner"] = u["username"] if u else None
@@ -286,12 +289,18 @@ def jobs(req: Request):
     elif st:
         where.append("status=?")
         args.append(st)
-    if req.query.get("kind"):
+    if req.query.get("kind") == "maintenance":
+        where.append("kind IN ('reset_analysis','remove_orphan_analysis')")
+    elif req.query.get("kind"):
         where.append("kind=?")
         args.append(req.query["kind"])
     w = " AND ".join(where)
     suffix = f" LIMIT {lim} OFFSET {off}" if lim is not None else ""
-    rows = db.query(f"SELECT * FROM jobs WHERE {w} ORDER BY id DESC{suffix}", args)
+    if req.query.get("card") == "1":
+        suffix = " LIMIT 1"
+    order = ("CASE WHEN status='running' THEN 0 WHEN status='queued' THEN 1 "
+             "WHEN status IN ('completed','failed','cancelled') THEN 2 ELSE 3 END,") if req.query.get("card") == "1" else ""
+    rows = db.query(f"SELECT * FROM jobs WHERE {w} ORDER BY {order} id DESC{suffix}", args)
     if lim is None:
         rows = rows[off:]
     total = db.scalar(f"SELECT COUNT(*) AS n FROM jobs WHERE {w}", args)
@@ -303,6 +312,25 @@ def job(req: Request):
     db = need_db()
     j = own_row(req, db.query_one("SELECT * FROM jobs WHERE id=?", (req.path_params["id"],)))
     return JSONResponse(_job_public(req, j))
+
+
+@router.get("/api/progress")
+def progress_updates(req: Request):
+    """Small DB-only completion channel, shared by every open tool page."""
+    db = need_db()
+    owner = owner_filter(req)
+    where, args = ("owner_id=?", [owner]) if owner else ("1=1", [])
+    since = req.query.get("since", "")
+    if since:
+        try:
+            datetime.fromisoformat(since.replace("Z", "+00:00"))
+        except ValueError:
+            fail(400, "invalid_value", field="since")
+    now = utcnow()
+    rows = db.query(f"SELECT id,kind,status,updated_at,finished_at FROM jobs WHERE {where} AND "
+                    "(status IN ('queued','running','paused','interrupted') OR finished_at>=?) ORDER BY id",
+                    (*args, since or now))
+    return JSONResponse({"jobs": rows, "cursor": now})
 
 
 @router.post("/api/jobs/{id:int}/{action}", maintenance_ok=True)
@@ -995,12 +1023,64 @@ def _analysis_population(req: Request, latest: dict | None, reviews: list[dict],
             "other": len(files) - reliable - len(review_ids), **totals}
 
 
+def _ready_organize_preview(req: Request, owner: str | None) -> dict | None:
+    db, core = need_db(), common.app()
+    where, args = ("owner_id=?", (owner,)) if owner else ("1=1", ())
+    from ..services.moves import indexed_snapshot
+    for job in db.query(f"SELECT * FROM jobs WHERE {where} AND kind='organize_plan' AND status='completed' ORDER BY id DESC", args):
+        params = json.loads(job["params"] or "{}")
+        snapshot = params.get("preview_snapshot") or {}
+        subject = core.user(job["owner_id"])
+        if not subject or not any(area["id"] == params.get("source_id") for area in
+                                  access.areas(core.settings.data_dir.as_posix(), subject)):
+            continue
+        if params.get("discarded_at") or not snapshot.get("indexed_files"):
+            continue
+        current = indexed_snapshot(core, db, job["owner_id"], params)
+        if any(current[key] != snapshot.get(key) for key in current):
+            continue
+        if db.scalar("SELECT COUNT(*) FROM jobs WHERE parent_job_id=? AND status IN ('queued','running','completed')", (job["id"],)):
+            continue
+        count = int(db.scalar("SELECT COUNT(*) FROM plan_items WHERE plan_job_id=? AND status='planned'", (job["id"],)) or 0)
+        if count:
+            return {"id": job["id"], "count": count}
+    return None
+
+
+@router.get("/api/counters")
+def counters(req: Request):
+    """Current scoped snapshots only: no disk traversal, media reads or metrics."""
+    db = need_db()
+    owner = _analysis_owner(req)
+    where, args = ("owner_id=?", (owner,)) if owner else ("1=1", ())
+    analysis = _result_status(req)
+    running = bool(db.scalar(f"SELECT COUNT(*) FROM jobs WHERE {where} AND kind='analyze_library' "
+                             "AND status IN ('queued','running','paused','interrupted')", args))
+    active_jobs = int(db.scalar(f"SELECT COUNT(*) FROM jobs WHERE {where} AND status IN ('queued','running')", args) or 0)
+    result = {"scope": req.query.get("scope", "user"), "analysed": analysis["exists"],
+              "analyzing": running, "duplicates": 0, "metadata": 0, "organize": False, "jobs": active_jobs}
+    if analysis["exists"] and not running:
+        rows = _visible_reviews(req, compact=True)
+        file_where, file_args = access.library_filter(common.app(), owner, "f.cur_path", "f.owner_id")
+        groups = int(db.scalar(
+            "SELECT COUNT(*) FROM (SELECT g.id FROM dup_groups g JOIN files f ON "
+            "f.owner_id=g.owner_id AND f.size=g.size AND f.sha256=g.sha256 "
+            f"WHERE g.status='pending' AND g.scope<>'global' AND {file_where} AND f.present=1 "
+            "AND f.media_kind IN ('image','video') AND f.status<>'dup_moved' GROUP BY g.id "
+            "HAVING COUNT(*)>1 AND MAX(CASE WHEN f.id=g.keeper_file_id THEN 1 ELSE 0 END)=1) scoped_groups",
+            file_args) or 0)
+        result.update(duplicates=groups,
+                      metadata=len({row["file_id"] for row in rows if review_state.status(row) != "decided"}),
+                      organize=bool(_ready_organize_preview(req, owner)))
+    return JSONResponse(result)
+
+
 @router.get("/api/dashboard")
 def dashboard(req: Request):
     from .app import system_info_data, admin_system_data
 
     db, core = need_db(), common.app()
-    req.query.setdefault("scope", "all" if is_admin(req) else "user")
+    req.query.setdefault("scope", req.user.get("preferences", {}).get("scope", "all") if is_admin(req) else "user")
     owner = _analysis_owner(req)
     where, args = ("owner_id=?", (owner,)) if owner else ("1=1", ())
     file_where, file_args = access.library_filter(core, owner)
@@ -1038,27 +1118,13 @@ def dashboard(req: Request):
         metrics["disks"] = [disk for disk in metrics["disks"] if disk["source_id"] in source_ids]
     for disk in metrics["disks"]:
         disk["owner"] = disk["label"].split(": ", 1)[0] if is_admin(req) else req.user["username"]
+    manifest_rows = _manifest_rows(req)
     operation_where, operation_args = access.library_filter(core, owner, "new_path", include_destinations=True)
-    operations = db.query(f"SELECT job_id,action,owner_id,COUNT(*) AS n,MAX(created_at) AS date FROM manifest WHERE {operation_where} "
-                          "AND action IN ('move','dup_move','metadata') GROUP BY job_id,action,owner_id "
-                          "ORDER BY date DESC LIMIT 5", operation_args)
-    for operation in operations:
-        operation["user"] = (users.get(operation["owner_id"]) or {}).get("username", operation["owner_id"])
-    preview = None
-    for job in db.query(f"SELECT * FROM jobs WHERE {where} AND kind='organize_plan' AND status='completed' ORDER BY id DESC", args):
-        params = json.loads(job["params"] or "{}")
-        snapshot = params.get("preview_snapshot") or {}
-        if params.get("discarded_at") or not snapshot.get("indexed_files"):
-            continue
-        from ..services.moves import indexed_snapshot
-        current = indexed_snapshot(core, db, job["owner_id"], params)
-        if any(current[key] != snapshot.get(key) for key in current):
-            continue
-        if db.scalar("SELECT COUNT(*) FROM jobs WHERE parent_job_id=? AND status='completed'", (job["id"],)):
-            continue
-        preview = {"id": job["id"], "count": int(db.scalar("SELECT COUNT(*) FROM plan_items WHERE plan_job_id=? AND status='planned'",
-                                                        (job["id"],)) or 0)}
-        break
+    current_manifest = {row["id"] for row in db.query(f"SELECT id FROM manifest WHERE {operation_where}", operation_args)}
+    operations, _ = _report_operations(req, owner, manifest_rows, current_manifest)
+    operations = [{**operation, "job_id": operation["id"], "action": operation["type"], "n": operation["count"]}
+                  for operation in operations[:5]]
+    preview = _ready_organize_preview(req, owner)
     audit_rows = core.vault.snapshot().get("audit", [])
     groups = core.vault.snapshot().get("groups", {})
     locked = lambda user: not user.get("active", True) or any(not groups.get(group, {}).get("active", True) for group in user.get("groups", [])) or core.limiter.retry_after(["user:" + user["username"].lower()]) > 0
@@ -1301,7 +1367,7 @@ def file_preview(req: Request):
 @router.get("/api/report")
 def report(req: Request):
     db = need_db()
-    req.query.setdefault("scope", "all" if is_admin(req) else "user")
+    req.query.setdefault("scope", req.user.get("preferences", {}).get("scope", "all") if is_admin(req) else "user")
     owner = _analysis_owner(req)
     w, a = ("owner_id=?", [owner]) if owner else ("1=1", [])
     library_where, library_args = access.library_filter(common.app(), owner)
@@ -1365,6 +1431,29 @@ def report(req: Request):
             duplicate_groups += 1
             recoverable += g["size"] * (len(members) - 1)
     missing = sum(1 for f in files if not f["present"])
+    ordered, operation_counts = _report_operations(req, owner, manifest_rows, current_manifest)
+    verification = db.query_one("SELECT id,finished_at,result FROM jobs WHERE kind='verify' AND status='completed'" +
+                                (" AND owner_id=?" if owner else "") + " ORDER BY id DESC LIMIT 1", (owner,) if owner else ())
+    last_verification = ({"id": verification["id"], "date": verification["finished_at"],
+                          **json.loads(verification["result"] or "{}")} if verification else None)
+    return JSONResponse({"files": by_status, "manifest": manifest, "review": review, "missing": int(missing or 0),
+                         "manifest_count": len(manifest_rows), "operation_counts": operation_counts,
+                         "last_verification": last_verification,
+                         "outside_sources": {"count": len(outside_rows), "operations": [op for op in ordered if op["outside_sources"]]},
+                         "no_sources": _result_status(req)["no_sources"],
+                         "completed_steps": ([1] if _latest_analysis(req) else []) +
+                             ([2] if any(row["action"] in ("metadata", "dup_move") for row in manifest_rows) else []) +
+                             ([3] if any(row["action"] == "move" and not row["undone_at"] for row in manifest_rows) else []),
+                         "review_counts": _review_counts(_visible_reviews(req))[1],
+                         "operations": ordered,
+                         "duplicates": {"groups": duplicate_groups, "recoverable": recoverable}})
+
+
+def _report_operations(req: Request, owner: str | None, manifest_rows: list[dict],
+                       current_manifest: set) -> tuple[list[dict], dict]:
+    """Canonical operations for both Home and History, including outside-source history."""
+    db = need_db()
+    w, a = ("owner_id=?", [owner]) if owner else ("1=1", [])
     operations = {}
     for m in manifest_rows:
         if m["action"] not in ("move", "dup_move", "metadata"):
@@ -1405,22 +1494,8 @@ def report(req: Request):
         operation_counts[state] += 1
         if state == "undone":
             operation.update(can_undo=False, undo_reason="already_applied")
-    verification = db.query_one("SELECT id,finished_at,result FROM jobs WHERE kind='verify' AND status='completed'" +
-                                (" AND owner_id=?" if owner else "") + " ORDER BY id DESC LIMIT 1", (owner,) if owner else ())
-    last_verification = ({"id": verification["id"], "date": verification["finished_at"],
-                          **json.loads(verification["result"] or "{}")} if verification else None)
     ordered = sorted(operations.values(), key=lambda op: (op["date"], op["id"]), reverse=True)
-    return JSONResponse({"files": by_status, "manifest": manifest, "review": review, "missing": int(missing or 0),
-                         "manifest_count": len(manifest_rows), "operation_counts": operation_counts,
-                         "last_verification": last_verification,
-                         "outside_sources": {"count": len(outside_rows), "operations": [op for op in ordered if op["outside_sources"]]},
-                         "no_sources": _result_status(req)["no_sources"],
-                         "completed_steps": ([1] if _latest_analysis(req) else []) +
-                             ([2] if any(row["action"] in ("metadata", "dup_move") for row in manifest_rows) else []) +
-                             ([3] if any(row["action"] == "move" and not row["undone_at"] for row in manifest_rows) else []),
-                         "review_counts": _review_counts(_visible_reviews(req))[1],
-                         "operations": ordered,
-                         "duplicates": {"groups": duplicate_groups, "recoverable": recoverable}})
+    return ordered, operation_counts
 
 
 @router.get("/api/logs")
@@ -1516,7 +1591,6 @@ def _log_rows(req: Request, include_event: bool = True, filtered: bool = True, e
     for row in rows:
         user_id = row["owner_id"] or row["job_owner"] or row["actor"]
         row.pop("job_owner")
-        row.pop("job_kind")
         row.pop("job_params")
         user = common.app().user(user_id) if user_id else None
         row["user"] = user["username"] if user else user_id or "system"

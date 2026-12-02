@@ -22,77 +22,89 @@ def _review(db, owner, file_id, kind, details, job_id):
 
 @register("verify", auto_resume=True)
 def verify(ctx: JobContext) -> dict:
-    """Files and hashes match the index and the manifest."""
+    """Verify current sources and their latest manifest destinations, never orphan index rows."""
     db = ctx.db
+    if ctx.checkpoint.get("scope_version") != 1:
+        ctx.save_checkpoint(scope_version=1, last_id=0, last_manifest_id=0, stats={})
     last = ctx.checkpoint.get("last_id", 0)
     stats = ctx.checkpoint.get("stats") or {"checked": 0, "mismatches": 0}
+    for key in ("ok", "moved", "missing", "changed"):
+        stats.setdefault(key, 0)
     user = ctx.app.user(ctx.owner_id)
     all_libraries = ctx.params.get("scope") == "all" and access.is_admin_role(user)
-    where, args = ("1=1", ()) if all_libraries else ("owner_id=?", (ctx.owner_id,))
-    if not access.is_admin_role(user):
-        scope, scope_args = access.library_filter(ctx.app, ctx.owner_id, include_destinations=True)
-        where, args = f"{where} AND {scope}", (*args, *scope_args)
-    total = int(db.scalar(f"SELECT COUNT(*) AS n FROM files WHERE {where} AND present=1", args) or 0)
+    owner = None if all_libraries else ctx.owner_id
+    where, args = access.library_filter(ctx.app, owner)
+    origin_where, origin_args = access.library_filter(ctx.app, owner, "m.orig_path", "m.owner_id")
+    target_where, target_args = access.library_filter(ctx.app, owner, "m.new_path", "m.owner_id")
+    manifest_where = (
+        f"({origin_where} OR {target_where}) AND m.undone_at IS NULL "
+        "AND m.action IN ('move','dup_move','metadata','restore') "
+        "AND NOT EXISTS (SELECT id FROM manifest n WHERE n.id>m.id AND "
+        "((m.file_id IS NOT NULL AND n.file_id=m.file_id) OR n.orig_path=m.new_path OR n.new_path=m.new_path)) "
+        f"AND NOT EXISTS (SELECT id FROM files WHERE {where} AND (cur_path=m.new_path OR id=m.file_id))")
+    manifest_args = (*origin_args, *target_args, *args)
+    total = int(db.scalar(f"SELECT COUNT(*) FROM files WHERE {where}", args) or 0)
+    total += int(db.scalar(f"SELECT COUNT(*) FROM manifest m WHERE {manifest_where}", manifest_args) or 0)
+
+    def check_file(path, size, expected_hash):
+        try:
+            target = confine(ctx.app.settings.data_dir, path)
+            if size is not None and target.stat().st_size != size:
+                return "size_changed"
+            if expected_hash and sha256_file(str(target), stop=ctx.check) != expected_hash:
+                return "hash_changed"
+        except (PathError, FileNotFoundError, NotADirectoryError):
+            return "missing"
+        except OSError:
+            return "unreadable"
+        return None
+
+    def record(reason, moved=False):
+        category = "missing" if reason == "missing" else "changed" if reason else "moved" if moved else "ok"
+        stats[category] += 1
+        stats["mismatches"] += int(bool(reason))
+        stats["checked"] += 1
+        ctx.progress(done=stats["checked"], total=total, phase="verify")
+
     while True:
         ctx.check()
-        rows = db.query(f"SELECT id,owner_id,cur_path,size,sha256 FROM files WHERE {where} AND present=1 AND id>? ORDER BY id LIMIT 200",
+        rows = db.query(f"SELECT id,owner_id,cur_path,size,sha256 FROM files WHERE {where} AND id>? ORDER BY id LIMIT 200",
                         (*args, last))
         if not rows:
             break
         for f in rows:
             ctx.check()
             last = f["id"]
-            reason = None
-            if not os.path.lexists(f["cur_path"]):
-                reason = "missing"
-            elif os.path.getsize(f["cur_path"]) != f["size"]:
-                reason = "size_changed"
-            elif f["sha256"] and sha256_file(f["cur_path"], stop=ctx.check) != f["sha256"]:
-                reason = "hash_changed"
-            else:
-                m = db.query_one("SELECT new_path FROM manifest WHERE file_id=? AND action IN ('move','dup_move','restore') "
-                                 "AND (undone_at IS NULL OR action='restore') ORDER BY id DESC LIMIT 1", (f["id"],))
-                if m and m["new_path"] != f["cur_path"]:
-                    reason = "manifest_mismatch"
+            m = db.query_one("SELECT action,new_path,sha256_after FROM manifest WHERE file_id=? AND action IN ('move','dup_move','restore') "
+                             "AND (undone_at IS NULL OR action='restore') ORDER BY id DESC LIMIT 1", (f["id"],))
+            reason = check_file(f["cur_path"], f["size"], f["sha256"])
+            moved = bool(m and m["new_path"] == f["cur_path"])
+            if reason == "missing" and m and m["new_path"] != f["cur_path"]:
+                reason = check_file(m["new_path"], None, m["sha256_after"] or f["sha256"])
+                moved = not reason
+            elif not reason and m and m["new_path"] != f["cur_path"]:
+                reason = "manifest_mismatch"
             if reason:
-                stats["mismatches"] += 1
                 ctx.log("VERIFY_MISMATCH", level="WARNING", path=f["cur_path"], reason=reason)
                 _review(db, f["owner_id"], f["id"], "verify_mismatch", {"reason": reason}, ctx.id)
-            stats["checked"] += 1
-            ctx.progress(done=stats["checked"], total=total, phase="verify")
+            record(reason, moved=moved)
         ctx.save_checkpoint(last_id=last, stats=stats)
     manifest_last = ctx.checkpoint.get("last_manifest_id", 0)
-    manifest_owner, manifest_args = ("1=1", ()) if all_libraries else ("m.owner_id=?", (ctx.owner_id,))
     while True:
         rows = db.query(
-            f"SELECT m.* FROM manifest m WHERE {manifest_owner} AND m.id>? AND m.undone_at IS NULL "
-            "AND m.action IN ('move','dup_move','metadata','restore') "
-            "AND NOT EXISTS (SELECT id FROM manifest n WHERE n.id>m.id AND "
-            "((m.file_id IS NOT NULL AND n.file_id=m.file_id) OR n.orig_path=m.new_path OR n.new_path=m.new_path)) "
-            "ORDER BY m.id LIMIT 200", (*manifest_args, manifest_last))
+            f"SELECT m.* FROM manifest m WHERE {manifest_where} AND m.id>? ORDER BY m.id LIMIT 200",
+            (*manifest_args, manifest_last))
         if not rows:
             break
         for manifest in rows:
             ctx.check()
             manifest_last = manifest["id"]
             path = manifest["new_path"]
-            if not access.is_admin_role(user) and not access.path_in_scope(ctx.app.settings.data_dir.as_posix(), user, path):
-                continue
-            if db.scalar(f"SELECT id FROM files WHERE {where} AND present=1 AND cur_path=?", (*args, path)):
-                continue
-            reason = None
-            try:
-                confine(ctx.app.settings.data_dir, path)
-            except PathError:
-                reason = "missing"
-            if not reason and manifest["sha256_after"] and sha256_file(path, stop=ctx.check) != manifest["sha256_after"]:
-                reason = "hash_changed"
+            reason = check_file(path, None, manifest["sha256_after"] or manifest["sha256_before"])
             if reason:
-                stats["mismatches"] += 1
                 ctx.log("VERIFY_MISMATCH", level="WARNING", path=path, reason=reason)
                 _review(db, manifest["owner_id"], None, "verify_mismatch", {"path": path, "reason": reason}, ctx.id)
-            stats["checked"] += 1
-            ctx.progress(done=stats["checked"], total=max(total, stats["checked"]), phase="verify")
+            record(reason, moved=manifest["action"] != "metadata")
         ctx.save_checkpoint(last_id=last, last_manifest_id=manifest_last, stats=stats)
     if not stats["mismatches"]:
         ctx.log("VERIFY_OK", count=stats["checked"])
