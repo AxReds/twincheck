@@ -108,6 +108,16 @@ Parameters that exist only inside the image and are set by the Dockerfile (`DATA
 
 ## Upgrading to 1.0.1-rc.13
 
+### Candidate rc.20 Copy and Maintenance
+
+Plain HTTP LAN Copy now tries the browser's textarea copy command after the
+Clipboard API; Ctrl+C guidance appears only if both fail. No HTTPS requirement,
+Internet dependency or CSP exception is added. Export archives remain encrypted;
+Generate creates and reveals a strong passphrase for both fields, with shared
+Copy. Store it separately: it is never saved and import requires it.
+Reset Back/Cancel preserve user/options and clear confirmation secrets only;
+Done returns to Maintenance. Schema remains **6**, with no migration.
+
 ### Candidate rc.19 Feedback, Keyboard and Picker Polish
 
 Publish/deploy only `1.0.1-rc.19` and `rc`. Stable tags `latest`, `1.0.0` and `1.0`

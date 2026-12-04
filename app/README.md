@@ -204,6 +204,22 @@ the dialog buttons rather than appearing behind the dialog.
 
 ## Users and Shared Path Picker (rc.19)
 
+In rc.20 all Copy actions use one shared component: Clipboard API, then a
+temporary read-only textarea and `execCommand('copy')`, including on plain HTTP
+LAN addresses. The buffer is removed and Copy regains focus. If neither mechanism
+succeeds, the visible text is selected with a Ctrl+C hint; success is never claimed.
+The success notification lasts seven seconds, the button receipt two seconds.
+
+Export and Download Export First always encrypt the archive. The passphrase
+(at least 12 matching characters) is not saved and is required on import.
+Generate uses unbiased `crypto.getRandomValues` sampling for 24 characters without
+`0/O/1/l/I`, displayed in groups of four; both fields are filled and revealed.
+Reset Back keeps choices; Cancel returns to the first step with those same choices.
+Only RESET and the administrator password are discarded. Changing user resets
+the optional choices; a fresh page starts empty. Orphan cleanup has no scope
+choices and discards its confirmation password on Back/Cancel. Export/import/
+migration confirmation dialogs retain their underlying form on cancellation.
+
 New User reports spaces, the first disallowed character, and the 3/40-character
 limits directly below Username, before its help. Empty optional passwords show
 neutral generation guidance; password rules appear only after typing. Setup and

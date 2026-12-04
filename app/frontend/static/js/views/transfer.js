@@ -1,8 +1,8 @@
 // Export / import / direct migration between databases (admin only).
-import { h, mount, button, field, table, modal, toast, instant, bindFieldValidation, validateFields, fieldError, clearFieldError, dataView } from '../dom.js';
+import { h, mount, button, field, table, modal, toast, instant, bindFieldValidation, validateFields, fieldError, clearFieldError, dataView, primaryAvailability, fieldsValid } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post, del, uploadFile } from '../api.js';
-import { jobList, jobCard, observeJobs, kv, poll, pageHeader, inlineNote } from '../components.js';
+import { jobList, jobCard, observeJobs, kv, poll, pageHeader, inlineNote, exportPassphraseFields } from '../components.js';
 import { adminNav, dbForm } from './admin.js';
 import { pickPath } from '../picker.js';
 
@@ -76,16 +76,17 @@ export async function transfer(main, state) {
       onclick: () => { mode = m; renderMode(); } }, t('transfer.mode.' + m))));
     const out = h('div', {});
     if (mode === 'export') {
-      const pass = passField(true); const pass2 = passField();
-      bindFieldValidation(pass2, (value) => !value ? t('validation.required') : value !== pass.value ? t('error.password_mismatch') : '');
+      const { pass, repeat: pass2, el: passphrases } = exportPassphraseFields();
       for (const input of [pass, pass2]) input.addEventListener('input', () => mount(out));
-      mount(body, h('p', { class: 'hint' }, t('transfer.export_help')), field('transfer.passphrase', pass, 'transfer.passphrase_hint'), field('transfer.passphrase_confirm', pass2),
+      mount(body, h('p', { class: 'hint' }, t('transfer.export_help')), passphrases,
         h('div', { class: 'actions' }, button('transfer.preview_btn', async () => {
           if (!validateFields(pass, pass2)) return;
           const pv = await preview({ mode: 'export' }, { pass, pass2 }); if (!pv) return;
-          mount(out, pv, h('div', { class: 'actions' }, button('transfer.start', () => {
+          const start = button('transfer.start', () => {
             if (validateFields(pass, pass2)) return confirmStart({ mode: 'export', passphrase: pass.value }, pv, { pass, pass2 });
-          }, 'primary')));
+          }, 'primary');
+          primaryAvailability(start, fieldsValid(pass, pass2), t('transfer.passphrase_hint'), () => validateFields(pass, pass2));
+          mount(out, pv, h('div', { class: 'actions' }, start));
         })), out);
     } else if (mode === 'import') {
       const a = await loadArchives();

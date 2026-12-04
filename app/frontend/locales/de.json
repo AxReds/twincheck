@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "common.copied": "Kopiert",
+    "common.generate": "Generieren",
+    "common.done": "Fertig",
+    "transfer.encryption_help": "Das Archiv enthält Benutzer, Einstellungen und Analysedaten und ist daher immer verschlüsselt. Bewahren Sie diese Passphrase auf: Sie wird zum Importieren benötigt und nirgendwo gespeichert.",
     "org.how": "Wie funktioniert das Organisieren?",
     "report.how_undo": "Wie funktioniert das Rückgängigmachen?",
     "report.how_verify": "Wie funktioniert die Überprüfung?",

@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "common.copied": "Copié",
+    "common.generate": "Générer",
+    "common.done": "Terminer",
+    "transfer.encryption_help": "L'archive contient les utilisateurs, les paramètres et les données d'analyse : elle est donc toujours chiffrée. Conservez cette phrase secrète : elle est nécessaire pour importer l'archive et n'est enregistrée nulle part.",
     "org.how": "Comment fonctionne l’organisation ?",
     "report.how_undo": "Comment fonctionne l’annulation ?",
     "report.how_verify": "Comment fonctionne la vérification ?",

@@ -1,7 +1,7 @@
 import { h, mount, field, button, table, toast, modal, bindFieldValidation, validateFields, fieldError, actionAvailability, primaryAvailability } from './dom.js';
 import { t, fmt } from './i18n.js';
 import { get, post } from './api.js';
-import { jobList, poll, waitForJob, inlineNote } from './components.js';
+import { jobList, poll, waitForJob, inlineNote, exportPassphraseFields } from './components.js';
 import { databaseInventory } from './database-inventory.js';
 import { dialogMessage } from './notifications.js';
 
@@ -65,17 +65,14 @@ export async function maintenancePanel(container) {
   };
   const historyWarning = (result) => result.options.history
     ? h('p', { class: 'context-message error' }, t('reset.history_warning', { count: result.history_moves || 0 })) : null;
-  const cancelReset = () => { choices = { owner: '', history: false, diagnostics: false, security: false }; renderReset(); };
+  const cancelReset = () => renderReset();
   const exportFirst = async (wizard, refreshPreview) => {
     try {
       const preview = await post('/api/admin/transfer/preview', { mode: 'export' });
-      const password = h('input', { type: 'password', autocomplete: 'new-password' });
-      const repeat = h('input', { type: 'password', autocomplete: 'new-password' });
+      const { pass: password, repeat, el: passphrases } = exportPassphraseFields();
       const body = h('div', {}, h('p', { class: 'context-message' }, t('reset.export_all_users')),
         h('p', {}, t('transfer.rows') + ': ' + fmt.number(preview.source?.rows || 0)),
-        field('transfer.passphrase', password, 'transfer.passphrase_hint'), field('transfer.passphrase_confirm', repeat));
-      bindFieldValidation(password, (value) => value.length >= 12 ? '' : t(value ? 'error.weak_passphrase' : 'validation.required'));
-      bindFieldValidation(repeat, (value) => value && value === password.value ? '' : t(value ? 'error.password_mismatch' : 'validation.required'));
+        passphrases);
       await modal({ titleKey: 'reset.export_first', body, confirmKey: 'transfer.start', onConfirm: async () => {
         if (!validateFields(password, repeat)) return false;
         const response = await post('/api/admin/transfer/start', { mode: 'export', passphrase: password.value, confirm: true });
@@ -122,9 +119,9 @@ export async function maintenancePanel(container) {
         watchJob(response.job_id, wizard, async () => {
           const anotherUser = result.options.owner && result.options.owner !== me?.id;
           wizard.append(h('p', { class: 'context-message ok' }, t('reset.done')),
-            anotherUser ? h('p', {}, t('reset.owner_must_analyze', { user: target })) : h('a', { href: '#/analyze', class: 'btn primary' }, t('scan.analyze_library')),
-            h('a', { href: '#/home', class: 'btn secondary' }, t('nav.home')),
-            button('common.cancel', cancelReset));
+            anotherUser ? h('p', {}, t('reset.owner_must_analyze', { user: target })) : null,
+            h('div', { class: 'actions reset-complete' }, button('common.done', cancelReset, 'primary'),
+              h('a', { href: '#/home', class: 'btn secondary' }, t('nav.home'))));
           await loadOrphans();
         });
       } catch (error) {
@@ -183,7 +180,10 @@ export async function maintenancePanel(container) {
         }
       }
     };
-    owner.addEventListener('change', remember);
+    owner.addEventListener('change', () => {
+      if (owner.value !== choices.owner) for (const input of Object.values(checks)) input.checked = false;
+      remember();
+    });
     Object.values(checks).forEach((input) => input.addEventListener('change', remember));
     const preview = button('reset.preview', async () => {
       if (active || !validateFields(owner)) return;

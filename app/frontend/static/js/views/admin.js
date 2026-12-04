@@ -3,7 +3,7 @@ import { h, mount, button, field, table, modal, toast, badge, instant, actionAva
   bindFieldValidation, fieldError, clearFieldError, validateFields } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post, patch, del } from '../api.js';
-import { kv, pager, comboBox, filterControls, pageHeader, inlineNote, passwordChecklist } from '../components.js';
+import { kv, pager, comboBox, filterControls, pageHeader, inlineNote, passwordChecklist, copyControl } from '../components.js';
 import { testResult } from './setup.js';
 import { icon, iconButton } from '../icons.js';
 import { securityActivity } from './tool.js';
@@ -134,18 +134,9 @@ function newAction(labelKey, action) {
 
 async function showPassword(pw) {
   const password = h('input', { type: 'text', value: pw, readonly: true, class: 'temporary-password', autocomplete: 'off' });
-  const manual = () => { password.focus(); password.select(); toast(t('admin.password_copy_manual'), 'info'); };
-  const copy = button('common.copy', async () => {
-    if (!navigator.clipboard?.writeText) { manual(); return; }
-    try { await navigator.clipboard.writeText(pw); toast(t('admin.password_copied'), 'ok'); }
-    catch (error) {
-      if (['NotAllowedError', 'SecurityError', 'NotSupportedError'].includes(error.name)) manual();
-      else toast(error.message, 'error');
-    }
-  });
   await modal({ titleKey: 'admin.generated_password', dismissible: false,
     body: h('div', {}, h('p', {}, t('admin.generated_password_once')),
-      h('div', { class: 'temporary-password-row' }, field('admin.generated_password', password), copy)),
+      h('div', { class: 'temporary-password-row' }, field('admin.generated_password', password), copyControl(password))),
     confirmKey: 'common.close' });
 }
 

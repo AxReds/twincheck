@@ -137,6 +137,20 @@ records and logs the action. Back up state/database first. Schema remains 6:
 
 ## Candidate rc.19: Consistent Feedback and Keyboard UX
 
+### rc.20 Copy, Export and Maintenance Polish
+
+Copy uses the Clipboard API where available, then a temporary read-only textarea
+and the browser's copy command on plain HTTP LAN addresses. Only if both fail does
+it select the visible value and show Ctrl+C guidance. Successful copies show a
+seven-second notification and a two-second button receipt.
+
+Database exports are always encrypted because they contain users, settings and
+analysis data. Keep the passphrase separately: it is required for import and is
+never stored. Generate fills and reveals both passphrase fields with 24 random
+unambiguous characters grouped by dashes; Copy uses the shared helper.
+Maintenance Back and Cancel retain the selected user and options, clearing only
+confirmation secrets. Done returns to Maintenance after a completed reset.
+
 The application shell uses `Cache-Control: no-cache`. Every JS, CSS and external
 SVG URL, including module imports and login assets, carries an opaque version
 derived from the release version. Only correctly versioned assets have a one-year

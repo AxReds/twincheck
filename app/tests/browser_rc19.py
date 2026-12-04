@@ -297,14 +297,18 @@ def users_picker_gate(page, base, suffix):
     assert receipt.is_visible()
     receipt.click(position={"x": 2, "y": 2})
     assert receipt.is_visible()
-    page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true, value:undefined})")
+    page.evaluate("""() => {
+      Object.defineProperty(navigator, 'clipboard', {configurable:true, value:undefined});
+      document.execCommand = () => false;
+    }""")
     receipt.get_by_role("button", name="Copy", exact=True).click()
-    assert page.locator(".toast").filter(has_text="Press Ctrl+C to copy").count() == 1
+    assert receipt.locator(".copy-hint").inner_text() == "Press Ctrl+C to copy"
+    assert receipt.locator(".copy-hint").is_visible()
     assert field.evaluate("node => node.selectionStart === 0 && node.selectionEnd === node.value.length")
     page.evaluate("""Object.defineProperty(navigator, 'clipboard', {configurable:true,
       value:{writeText: async value => {window.copiedSyntheticPassword=value}}})""")
     receipt.get_by_role("button", name="Copy", exact=True).click()
-    page.locator(".toast").filter(has_text="Password copied").wait_for()
+    page.locator(".toast.ok").filter(has_text="Copied").wait_for()
     assert field.evaluate("node => node.value === window.copiedSyntheticPassword")
     receipt.get_by_role("button", name="Close", exact=True).click()
     receipt.wait_for(state="detached")

@@ -1,11 +1,68 @@
 // Reusable UI pieces: job progress, polling, source picker, folder browser.
-import { h, button, badge, progress, mount, toast, instant, field, modal, dataView, actionAvailability } from './dom.js';
+import { h, button, badge, progress, mount, toast, instant, field, modal, dataView, actionAvailability, bindFieldValidation } from './dom.js';
 import { t, fmt, currentLang, setLanguage } from './i18n.js';
 import { get, post, ApiError } from './api.js';
 import { inlineNote } from './notifications.js';
 export { inlineNote, pageHeader } from './notifications.js';
 
 const pollers = new Set();
+const copyTimers = new WeakMap();
+
+export function copyControl(input) {
+  const hint = h('small', { class: 'hint copy-hint', role: 'status', hidden: true }, t('admin.password_copy_manual'));
+  const control = button('common.copy', async () => {
+    let copied = false;
+    if (navigator.clipboard?.writeText) {
+      try { await navigator.clipboard.writeText(input.value); copied = true; }
+      catch { /* The legacy clipboard is also needed on HTTP LAN origins. */ }
+    }
+    if (!copied) {
+      const buffer = h('textarea', { class: 'clipboard-buffer', readonly: true, tabindex: '-1', 'aria-hidden': 'true', value: input.value });
+      document.body.appendChild(buffer);
+      try {
+        buffer.select();
+        copied = Boolean(document.execCommand?.('copy'));
+      } catch { copied = false; }
+      finally { buffer.remove(); control.focus(); }
+    }
+    hint.hidden = copied;
+    if (!copied) { input.focus(); input.select(); return; }
+    control.focus();
+    toast(t('common.copied'), 'ok');
+    clearTimeout(copyTimers.get(control));
+    control.textContent = t('common.copied') + ' ✓';
+    copyTimers.set(control, setTimeout(() => { control.textContent = t('common.copy'); }, 2000));
+  });
+  return h('div', { class: 'copy-control' }, control, hint);
+}
+
+export function exportPassphraseFields() {
+  const pass = h('input', { type: 'password', autocomplete: 'new-password', class: 'export-passphrase' });
+  const repeat = h('input', { type: 'password', autocomplete: 'new-password', class: 'export-passphrase' });
+  bindFieldValidation(pass, (value) => value.length >= 12 ? '' : t(value ? 'error.weak_passphrase' : 'validation.required'));
+  bindFieldValidation(repeat, (value) => value && value === pass.value ? '' : t(value ? 'error.password_mismatch' : 'validation.required'));
+  const copy = copyControl(pass);
+  copy.hidden = true;
+  const generate = button('common.generate', () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    const chars = [];
+    const limit = 256 - 256 % alphabet.length;
+    while (chars.length < 24) {
+      for (const byte of crypto.getRandomValues(new Uint8Array(32))) {
+        if (byte < limit && chars.length < 24) chars.push(alphabet[byte % alphabet.length]);
+      }
+    }
+    pass.type = repeat.type = 'text';
+    pass.value = repeat.value = chars.join('').match(/.{4}/g).join('-');
+    copy.hidden = false;
+    for (const input of [pass, repeat]) input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return { pass, repeat, el: h('div', { class: 'export-passphrase-fields' },
+    h('p', {}, t('transfer.encryption_help')),
+    field('transfer.passphrase', pass, 'transfer.passphrase_hint'),
+    field('transfer.passphrase_confirm', repeat), h('div', { class: 'actions' }, generate, copy)) };
+}
+
 let pollingEnabled = false;
 let pollingGeneration = 0;
 let preferenceUser = null;

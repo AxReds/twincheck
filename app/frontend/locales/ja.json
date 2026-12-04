@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "common.copied": "コピーしました",
+    "common.generate": "生成",
+    "common.done": "完了",
+    "transfer.encryption_help": "アーカイブにはユーザー、設定、解析データが含まれるため、常に暗号化されます。このパスフレーズを保管してください。インポートに必要で、どこにも保存されません。",
     "org.how": "整理の仕組み",
     "report.how_undo": "元に戻す仕組み",
     "report.how_verify": "検証の仕組み",

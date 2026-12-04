@@ -10,6 +10,10 @@
     "source": true
   },
   "messages": {
+    "common.copied": "Copied",
+    "common.generate": "Generate",
+    "common.done": "Done",
+    "transfer.encryption_help": "The archive contains users, settings and analysis data, so it is always encrypted. Keep this passphrase: it is needed to import the archive and is not stored anywhere.",
     "org.how": "How Organize Works?",
     "report.how_undo": "How Undo Works?",
     "report.how_verify": "How Verification Works?",

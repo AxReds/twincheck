@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "common.copied": "Copiado",
+    "common.generate": "Generar",
+    "common.done": "Listo",
+    "transfer.encryption_help": "El archivo contiene usuarios, ajustes y datos de análisis, por lo que siempre está cifrado. Guarda esta frase de contraseña: es necesaria para importar el archivo y no se almacena en ningún sitio.",
     "org.how": "¿Cómo funciona la organización?",
     "report.how_undo": "¿Cómo funciona deshacer?",
     "report.how_verify": "¿Cómo funciona la verificación?",

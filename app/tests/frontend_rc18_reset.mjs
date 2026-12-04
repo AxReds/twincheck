@@ -116,15 +116,22 @@ export async function runRc18ResetRegressions(page, base) {
       assert.equal(await page.evaluate(() => window.rc18Reset.requests.filter((r) => r.path.endsWith('/reset/preview')).length), before);
       await wizard().locator('select').selectOption('pippo-id');
       await cancel();
-      assert.equal(await wizard().locator('select').inputValue(), '');
+      assert.equal(await wizard().locator('select').inputValue(), 'pippo-id');
     });
     await check(`${theme}: P89 Cancel works from both Preview and Confirm without starting a reset`, async () => {
       const before = await page.evaluate(() => window.rc18Reset.requests.filter((r) => r.path.endsWith('/reset/confirm')).length);
       await choose(); await cancel();
-      assert.equal(await wizard().locator('select').inputValue(), '');
+      assert.equal(await wizard().locator('select').inputValue(), 'pippo-id');
       await choose();
-      await buttons(wizard(), 'Continue').click(); await cancel();
-      assert.equal(await wizard().locator('select').inputValue(), '');
+      await buttons(wizard(), 'Continue').click();
+      await wizard().locator('input[type="text"]').fill('RESET');
+      await wizard().locator('input[type="password"]').fill('discard-this');
+      await cancel();
+      assert.equal(await wizard().locator('select').inputValue(), 'pippo-id');
+      await choose();
+      await buttons(wizard(), 'Continue').click();
+      assert.deepEqual(await wizard().locator('input').evaluateAll(nodes => nodes.map(node => node.value)), ['', '']);
+      await cancel();
       assert.equal(await page.evaluate(() => window.rc18Reset.requests.filter((r) => r.path.endsWith('/reset/confirm')).length), before);
     });
     await check(`${theme}: P90 P88 preview names user and warns about exactly 35 moves only when selected`, async () => {
@@ -151,8 +158,32 @@ export async function runRc18ResetRegressions(page, base) {
       assert.equal(new URL(page.url()).hash, hash);
       assert.equal(await wizard().getByRole('heading', { name: '2. Preview', exact: true }).count(), 1);
       await buttons(wizard(), 'Download Export First').click();
-      await modal.locator('input').first().fill('Synthetic-export-passphrase');
-      await modal.locator('input').last().fill('Synthetic-export-passphrase');
+      const start = modal.locator('.modal > .actions').getByRole('button', { name: 'Start', exact: true });
+      assert.equal(await start.getAttribute('aria-disabled'), 'true');
+      assert.ok(await start.getAttribute('title'));
+      assert.match(await modal.innerText(), /always encrypted.*not stored anywhere/s);
+      await buttons(modal, 'Generate').click();
+      const generated = await modal.locator('input').first().inputValue();
+      assert.match(generated, /^(?:[A-HJ-NP-Za-km-z2-9]{4}-){5}[A-HJ-NP-Za-km-z2-9]{4}$/);
+      assert.equal(await modal.locator('input').last().inputValue(), generated);
+      assert.equal(await modal.locator('input').first().getAttribute('type'), 'text');
+      assert.equal(await start.getAttribute('aria-disabled'), 'false');
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+        document.execCommand = command => { window.rc20CopyCommand = command; return true; };
+      });
+      await buttons(modal, 'Copy').click();
+      await modal.getByRole('button', { name: 'Copied ✓', exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => window.rc20CopyCommand), 'copy');
+      assert.equal(await page.locator('.clipboard-buffer').count(), 0);
+      await page.locator('.toast.ok').filter({ hasText: 'Copied' }).waitFor();
+      assert.equal(await modal.getByRole('button', { name: 'Copied ✓', exact: true }).evaluate(node => node === document.activeElement), true);
+      await page.waitForTimeout(2100);
+      await page.evaluate(() => { document.execCommand = () => false; });
+      await buttons(modal, 'Copy').click();
+      assert.equal(await modal.locator('.copy-hint').isVisible(), true);
+      assert.equal(await modal.locator('.copy-hint').innerText(), 'Press Ctrl+C to copy');
+      assert.equal(await modal.locator('input').first().evaluate(node => node.selectionStart === 0 && node.selectionEnd === node.value.length), true);
       await modal.locator('.actions').getByRole('button', { name: 'Start', exact: true }).click();
       await modal.waitFor({ state: 'detached' });
       assert.equal(await wizard().locator('a[download="synthetic.tcarc"]').count(), 1);
@@ -230,7 +261,15 @@ export async function runRc18ResetRegressions(page, base) {
       assert.match(await page.locator('.maintenance-jobs').innerText(), /Job #\d+ · Reset Analysis Data · pippo/);
       assert.equal(await wizard().locator('a[href="#/analyze"]').count(), 0);
       assert.equal(await wizard().locator('a[href="#/home"].secondary').count(), 1);
+      assert.equal(await buttons(wizard(), 'Cancel').count(), 0);
+      const gap = await wizard().locator('.reset-complete').evaluate(node => {
+        const [one, two] = [...node.children].map(child => child.getBoundingClientRect());
+        return two.top >= one.bottom ? two.top - one.bottom : two.left - one.right;
+      });
+      assert.ok(gap >= 11, gap);
       assert.equal(await inventoryTotal(page.locator('.orphan-maintenance')).innerText(), '74');
+      await buttons(wizard(), 'Done').click();
+      assert.equal(await wizard().locator('select').inputValue(), 'pippo-id');
     });
     await check(`${theme}: P89 P91 orphan flow is inline with password, Cancel and reset locking`, async () => {
       const orphan = page.locator('.orphan-maintenance');
@@ -335,7 +374,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT_ENTRY || '.venv/lib/python3.13/site-packages/playwright/driver/package/index.mjs')).href);
     browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
     const results = [];
-    for (const width of [1280, 375]) {
+    for (const width of [1280, 375, 400]) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       page.on('pageerror', (error) => console.error(error));
       results.push({ width, ...await runRc18ResetRegressions(page, 'http://127.0.0.1:' + server.address().port) });

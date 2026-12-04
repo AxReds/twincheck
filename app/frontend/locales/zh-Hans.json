@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "common.copied": "已复制",
+    "common.generate": "生成",
+    "common.done": "完成",
+    "transfer.encryption_help": "归档包含用户、设置和分析数据，因此始终加密。请保管好此口令：导入归档时需要使用，系统不会在任何地方保存它。",
     "org.how": "整理如何工作？",
     "report.how_undo": "撤销如何工作？",
     "report.how_verify": "验证如何工作？",
