@@ -52,12 +52,14 @@ def validate_exclusions(patterns: list[str]) -> None:
 
 
 def _excluded(name: str, patterns: list[str]) -> bool:
-    return any(fnmatch.fnmatchcase(name, p) for p in patterns) or name.startswith(".twincheck-")
+    return name in ("_Duplicates_", "Duplicates") or any(fnmatch.fnmatchcase(name, p) for p in patterns) or name.startswith(".twincheck-")
 
 
 def iter_dirs(root: str, patterns: list[str], ctx: JobContext | None = None):
     """Sorted depth-first walk without following symbolic links.
     Yields (relative component tuple, absolute dir, [file entries])."""
+    if any(part in ("_Duplicates_", "Duplicates") for part in os.path.realpath(root).split(os.sep)):
+        return
     stack = [()]
     excluded_roots = []
     if ctx:

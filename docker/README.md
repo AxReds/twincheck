@@ -110,6 +110,11 @@ Parameters that exist only inside the image and are set by the Dockerfile (`DATA
 
 ### Candidate rc.20 Copy and Maintenance
 
+New duplicate moves reserve `_Duplicates_` under each source, mirror relative
+paths and add ` (2)`, ` (3)`, etc. without overwriting. Destination is not used
+for duplicates. The reserved tree is excluded from library tools; old `Duplicates`
+folders remain untouched and old journal/manifest Undo/Verify still works.
+
 Plain HTTP LAN Copy now tries the browser's textarea copy command after the
 Clipboard API; Ctrl+C guidance appears only if both fail. No HTTPS requirement,
 Internet dependency or CSP exception is added. Export archives remain encrypted;

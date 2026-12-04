@@ -401,6 +401,8 @@ def set_settings(req: Request):
             for k in ("no_date_folder", "duplicates_folder"):
                 v = (org.get(k) or "").strip()
                 if v:
+                    if k == "duplicates_folder" and v != "_Duplicates_":
+                        fail(400, "invalid_value", field="duplicates_folder")
                     if "/" in v or v.startswith(".") or len(v) > 60:
                         fail(400, "invalid_folder_name")
                     s["organize"][k] = v

@@ -149,7 +149,8 @@ export function pickPath(options = 'folder') {
             onclick: () => { markActive(index, false); choose(entry); },
             ondblclick: () => { if (entry.directory) navigate(entry.path); else if (!folders && entry.selectable) { choose(entry); select.click(); } } },
           h('td', {}, h('span', { class: 'picker-entry-name' + (!entry.selectable ? ' blocked' : '') },
-            icon(entry.directory ? 'folder' : 'file-text'), entry.name)),
+            icon(entry.directory ? 'folder' : 'file-text'), entry.name),
+            entry.reserved_duplicates ? h('small', { class: 'muted' }, t('picker.duplicates_reserved')) : null),
           h('td', {}, entry.date ? instant(entry.date) : '—'),
           h('td', {}, entry.overlap ? h('span', { class: 'picker-owner badge', title: reason, 'aria-label': reason },
             icon('lock'), entry.overlap.owner) : null), h('td', {}, open));

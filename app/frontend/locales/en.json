@@ -10,6 +10,7 @@
     "source": true
   },
   "messages": {
+    "picker.duplicates_reserved": "Reserved extra copies: excluded from analysis and Organize.",
     "admin.destination_help": "Destination is where Organize puts the Year/Month/Day folders. Same as source = inside the source folder itself. Duplicates always go to _Duplicates_ inside the source folder.",
     "admin.source_label_help": "Optional name shown in Source menus and Home Libraries.",
     "admin.use_source": "Use the source folder",

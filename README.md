@@ -19,7 +19,7 @@ overwritten, every write is previewed and needs your click, and everything can b
   folders that can never overlap; strict isolation of files, previews, logs and manifests.
 * **Exact duplicates** (same size + SHA-256 + byte comparison), shared internal capture date
   then tidiest path (otherwise oldest mtime then tidiest path), the others moved to
-  `Duplicates/`, CSV export.
+  `_Duplicates_/` at each source root, preserving original subfolders, CSV export.
 * **Metadata without inventing** (EXIF, IPTC, XMP, QuickTime via ExifTool): missing fields are copied
   only from equivalent tags or linked files (`.xmp`, Google Takeout `.json`); guesses are proposals
   for review; existing values are never overwritten; QuickTime UTC ambiguity is reported.
@@ -144,6 +144,13 @@ records and logs the action. Back up state/database first. Schema remains 6:
 ## Candidate rc.19: Consistent Feedback and Keyboard UX
 
 ### rc.20 Copy, Export and Maintenance Polish
+
+New extra-copy moves always use the literal `_Duplicates_` folder at the source
+root, independently of Destination. Existing names get ` (2)`, ` (3)`, etc. before
+the extension; keepers stay put and existing files are never overwritten.
+`_Duplicates_` is excluded from all library tools and marked in the picker.
+Legacy `Duplicates` folders (and previous custom reserved folders) are left alone;
+old Undo/Verify operations continue using their journal/manifest paths.
 
 Copy uses the Clipboard API where available, then a temporary read-only textarea
 and the browser's copy command on plain HTTP LAN addresses. Only if both fail does

@@ -1,5 +1,5 @@
 """Planning and execution of file moves: organisation by date, duplicates to the
-"Duplicates" folder, and undo.  Every write is preceded by a plan (dry-run)
+"_Duplicates_" folder, and undo.  Every write is preceded by a plan (dry-run)
 stored in ``plan_items`` and confirmed by the user; execution re-validates each
 item and never overwrites anything."""
 from __future__ import annotations
@@ -10,7 +10,7 @@ import hashlib
 
 from ..db.manager import log
 from ..db.schema import utcnow
-from ..fsutil import PathError, path_hash, sha256_file
+from ..fsutil import DUPLICATES_FOLDER, PathError, path_hash, sha256_file
 from ..jobs import JobContext, register
 from ..mover import MoveError, move_file
 from . import access, review_state
@@ -69,11 +69,15 @@ def _candidate_names(name: str, n: int) -> str:
     return f"{name}_{n}"
 
 
-def unique_names(dst_dir: str, name: str, companions: list[str], reserved: set[str]) -> tuple[str, dict[str, str]]:
+def unique_names(dst_dir: str, name: str, companions: list[str], reserved: set[str], *, duplicates: bool = False) -> tuple[str, dict[str, str]]:
     """Smallest numeric suffix so that the primary AND all companions are free."""
     n = 0
     while True:
-        new = _candidate_names(name, n)
+        if duplicates and n:
+            base, extension = os.path.splitext(name)
+            new = f"{base} ({n + 1}){extension}"
+        else:
+            new = _candidate_names(name, n)
         mapping = {c: renamed_companion(c, name, new) for c in companions}
         paths = [os.path.join(dst_dir, new)] + [os.path.join(dst_dir, m) for m in mapping.values()]
         if all(not os.path.lexists(p) and p not in reserved for p in paths):
@@ -173,7 +177,7 @@ def dedupe_plan(ctx: JobContext) -> dict:
     """Plan moving non-keepers inside their source, independently of Destination."""
     db = ctx.db
     scope = ctx.params.get("scope", f"user:{ctx.owner_id}")
-    folder = ctx.app.settings_section("organize").get("duplicates_folder", "Duplicates")
+    folder = DUPLICATES_FOLDER
     db.execute("DELETE FROM plan_items WHERE plan_job_id=?", (ctx.id,))
     reserved: set[str] = set()
     seq, recoverable = 0, 0
@@ -209,7 +213,7 @@ def dedupe_plan(ctx: JobContext) -> dict:
                 groups = {}
             name = os.path.basename(m["cur_path"])
             comps = groups.get(name, [])
-            new, mapping = unique_names(os.path.dirname(target), name, comps, reserved)
+            new, mapping = unique_names(os.path.dirname(target), name, comps, reserved, duplicates=True)
             comp_rows = [{"file_id": None, "src": os.path.join(d, c), "dst": os.path.join(os.path.dirname(target), mapping[c])} for c in comps]
             for cr in comp_rows:
                 cf = db.query_one("SELECT id FROM files WHERE owner_id=? AND cur_path_hash=?", (m["owner_id"], path_hash(cr["src"])))

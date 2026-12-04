@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import secrets
 
-from ..fsutil import PathError, clean_relative, confine, is_within, overlap, path_hash
+from ..fsutil import DUPLICATES_FOLDER, PathError, clean_relative, confine, is_within, overlap, path_hash
 
 ROLES = ("admin", "administrator", "user")
 ADMIN_ROLES = ("admin", "administrator")
@@ -72,7 +72,7 @@ def library_filter(core, owner_id: str | None = None, path_column: str = "cur_pa
     """Current assigned source paths only, never destination/duplicate trees."""
     users = core.vault.snapshot().get("users", {})
     clauses, params = [], []
-    folder = core.settings_section("organize").get("duplicates_folder", "Duplicates")
+    folders = {DUPLICATES_FOLDER, "Duplicates", core.settings_section("organize").get("duplicates_folder", "Duplicates")}
 
     for uid, user in users.items():
         if owner_id is not None and uid != owner_id:
@@ -81,6 +81,8 @@ def library_filter(core, owner_id: str | None = None, path_column: str = "cur_pa
         roots = {os.path.realpath(area[key]) for area in assigned
                  for key in (("path", "dest") if include_destinations else ("path",))}
         for root in sorted(roots):
+            if not include_destinations and any(folder in root.split(os.sep) for folder in folders):
+                continue
             prefix = root.rstrip("/") + "/"
             clause = f"({owner_column}=? AND ({path_column}=? OR SUBSTR({path_column},1,?)=?)"
             values = [uid, root, len(prefix), prefix]
@@ -91,8 +93,9 @@ def library_filter(core, owner_id: str | None = None, path_column: str = "cur_pa
                     clause += f" AND NOT ({path_column}=? OR SUBSTR({path_column},1,?)=?)"
                     values.extend((target, len(dest_prefix), dest_prefix))
             if not include_destinations:
-                clause += f" AND INSTR(SUBSTR({path_column},?),?)=0"
-                values.extend((len(root) + 1, "/" + folder + "/"))
+                for folder in sorted(folders):
+                    clause += f" AND INSTR(SUBSTR({path_column},?),?)=0"
+                    values.extend((len(root) + 1, "/" + folder + "/"))
             clause += ")"
             clauses.append(clause)
             params.extend(values)

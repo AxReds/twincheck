@@ -9,6 +9,7 @@
     ]
   },
   "messages": {
+    "picker.duplicates_reserved": "Reservierte Zusatzkopien: von Analyse und Organisieren ausgeschlossen.",
     "admin.destination_help": "Das Ziel enthält die von Organisieren erstellten Jahr/Monat/Tag-Ordner. Wie Quelle = im Quellordner selbst. Duplikate landen immer in _Duplicates_ im Quellordner.",
     "admin.source_label_help": "Optionaler Name in Quellmenüs und Bibliotheken auf der Startseite.",
     "admin.use_source": "Quellordner verwenden",

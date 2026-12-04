@@ -9,6 +9,7 @@
     ]
   },
   "messages": {
+    "picker.duplicates_reserved": "Copias adicionales reservadas: excluidas del análisis y de Organizar.",
     "admin.destination_help": "Destino indica dónde Organizar crea las carpetas Año/Mes/Día. Igual que origen = dentro de la propia carpeta de origen. Los duplicados siempre van a _Duplicates_ dentro del origen.",
     "admin.source_label_help": "Nombre opcional en los menús Origen y Bibliotecas de Inicio.",
     "admin.use_source": "Usar la carpeta de origen",

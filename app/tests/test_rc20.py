@@ -6,7 +6,7 @@ import json
 from helpers import make_user
 from test_database import backends
 from test_rc10 import instance
-from test_rc14 import library
+from test_rc14 import library, wait_job, tree_hash
 from twincheck.db import manager as dbm
 from twincheck.services.dedupe import duplicates_folder_target
 
@@ -14,8 +14,57 @@ from twincheck.services.dedupe import duplicates_folder_target
 class Rc20Jobs(unittest.TestCase):
     def test_duplicates_target_the_source_even_with_a_separate_organize_destination(self):
         area = {"path": "/data/pippo", "dest": "/data/organized"}
-        self.assertEqual(duplicates_folder_target(area, "/data/pippo/Christmas/copy.jpg", "Duplicates"),
-                         "/data/pippo/Duplicates/Christmas/copy.jpg")
+        self.assertEqual(duplicates_folder_target(area, "/data/pippo/Christmas/copy.jpg", "_Duplicates_"),
+                         "/data/pippo/_Duplicates_/Christmas/copy.jpg")
+
+    def test_reserved_duplicates_mirror_source_suffix_without_overwrite_and_undo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for params in backends(tmp):
+                with self.subTest(backend=params["type"]), instance(params) as inst:
+                    admin = inst.admin()
+                    uid, user, sid = library(inst, admin, "pippo", 4020)
+                    source = inst.data / "pippo"
+                    destination = inst.data / "organized"
+                    destination.mkdir()
+                    legacy = source / "Duplicates"
+                    legacy.mkdir()
+                    (legacy / "legacy.jpg").write_bytes(b"untouched legacy extra copy")
+                    reserved = source / "_Duplicates_"
+                    reserved.mkdir()
+                    duplicate = inst.core.db.query_one("SELECT * FROM files WHERE owner_id=? AND status='duplicate'", (uid,))
+                    self.assertIsNotNone(duplicate)
+                    for name in (duplicate["name"], duplicate["name"].replace(".jpg", " (2).jpg")):
+                        (reserved / name).write_bytes(b"never overwrite")
+                    protected = tree_hash(reserved)
+                    with inst.core.vault.transaction() as data:
+                        data["settings"]["organize"]["duplicates_folder"] = "LegacyCustom"
+                    self.assertEqual(admin.patch(f"/api/admin/users/{uid}", {"sources": [
+                        {"id": sid, "path": "pippo", "dest": "organized"}]}).status, 200)
+                    scan = user.post("/api/library/analyze", {"source_id": sid}).json()["job_id"]
+                    self.assertEqual(wait_job(inst.core, scan)["status"], "completed")
+                    self.assertEqual(inst.core.db.scalar("SELECT COUNT(*) FROM files WHERE owner_id=?", (uid,)), 2)
+                    nested = user.post("/api/library/analyze", {"source_id": sid, "path": "pippo/_Duplicates_"}).json()["job_id"]
+                    self.assertEqual(wait_job(inst.core, nested)["status"], "completed")
+                    self.assertEqual(inst.core.db.scalar("SELECT COUNT(*) FROM files WHERE owner_id=?", (uid,)), 2)
+                    plan = user.post("/api/duplicates/plan").json()["job_id"]
+                    self.assertEqual(wait_job(inst.core, plan)["status"], "completed")
+                    item = user.get(f"/api/plans/{plan}").json()["items"][0]
+                    self.assertTrue(item["dst"].endswith("pippo/_Duplicates_/" + duplicate["name"].replace(".jpg", " (3).jpg")), item)
+                    job = user.post(f"/api/plans/{plan}/confirm", {"confirm": True}).json()["job_id"]
+                    self.assertEqual(wait_job(inst.core, job)["status"], "completed")
+                    self.assertEqual(tree_hash(destination), {})
+                    for name, digest in protected.items():
+                        self.assertEqual(tree_hash(reserved)[name], digest)
+                    self.assertEqual((legacy / "legacy.jpg").read_bytes(), b"untouched legacy extra copy")
+                    verify = user.post("/api/verify").json()["job_id"]
+                    self.assertEqual(wait_job(inst.core, verify)["status"], "completed")
+                    self.assertEqual(user.get(f"/api/jobs/{verify}").json()["result"]["moved"], 1)
+                    undo = user.post("/api/undo/moves/plan").json()["job_id"]
+                    self.assertEqual(wait_job(inst.core, undo)["status"], "completed")
+                    job = user.post(f"/api/plans/{undo}/confirm", {"confirm": True}).json()["job_id"]
+                    self.assertEqual(wait_job(inst.core, job)["status"], "completed")
+                    self.assertEqual(tree_hash(reserved), protected)
+                    self.assertEqual((legacy / "legacy.jpg").read_bytes(), b"untouched legacy extra copy")
 
     def test_picker_distinguishes_empty_and_hidden_files_and_source_labels_are_used(self):
         with tempfile.TemporaryDirectory() as tmp:

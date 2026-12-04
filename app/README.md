@@ -84,6 +84,15 @@ this is not evidence that preview caching failed.
 
 ## Library analysis pipeline
 
+The reserved extra-copy folder is always `_Duplicates_`, at each source root,
+with the original relative path mirrored inside it. Destination is Organize-only.
+New duplicate collisions use ` (2)`, ` (3)`, etc. before the extension, considering
+companions too. Analysis, metadata, deduplication and organizing exclude that tree.
+Legacy `Duplicates`/configured duplicate trees are not renamed or reorganized.
+Their old manifest/journal paths remain valid for Verify and Undo. Existing vault
+folder-name values are preserved for historical exclusion, not used for new moves;
+the reserved new name cannot be changed in Settings. No migration is needed.
+
 `analyze_library` is a read-only, auto-resuming job started from the Analyze page. It runs the
 existing components in this order:
 

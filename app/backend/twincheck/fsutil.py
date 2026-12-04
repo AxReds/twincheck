@@ -11,6 +11,7 @@ IMAGE_EXT = {"jpg", "jpeg", "jpe", "png", "gif", "webp", "heic", "heif", "avif",
 VIDEO_EXT = {"mp4", "m4v", "mov", "3gp", "3g2", "avi", "mkv", "mts", "m2ts", "wmv", "mpg", "mpeg", "webm", "hevc"}
 SIDECAR_EXT = {"xmp", "aae", "json"}
 BROWSER_IMAGE = {"jpg", "jpeg", "jpe", "png", "gif", "webp", "avif", "bmp"}
+DUPLICATES_FOLDER = "_Duplicates_"
 
 
 class PathError(Exception):

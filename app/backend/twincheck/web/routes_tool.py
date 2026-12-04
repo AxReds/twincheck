@@ -119,6 +119,7 @@ def picker(req: Request):
             suffix in (".sqlite3", ".db") if purpose.startswith("database") else suffix == ".tcarc")
         conflict = _picker_conflict(owner, resolved) if purpose == "folder" and directory else None
         rows.append({"name": os.path.basename(name), "path": path, "directory": directory,
+                     "reserved_duplicates": directory and os.path.basename(name) == "_Duplicates_",
                      "selectable": selectable and not conflict, "overlap": conflict,
                      "size": None if directory else stat.st_size,
                      "date": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat().replace("+00:00", "Z")})
@@ -939,13 +940,22 @@ def plan_confirm(req: Request):
     j = own_row(req, db.query_one("SELECT * FROM jobs WHERE id=?", (req.path_params["id"],)))
     if not _can_write_job(req, j):
         fail(403, "library_owner_only")
-    items = db.query("SELECT owner_id,src FROM plan_items WHERE plan_job_id=? AND status='planned'", (j["id"],))
+    items = db.query("SELECT owner_id,src,dst FROM plan_items WHERE plan_job_id=? AND status='planned'", (j["id"],))
     params = json.loads(j["params"] or "{}")
     if not params.get("outside_sources"):
         for item in items:
             require_file_owner(req, item)
     if j["kind"] not in APPLY_KIND or j["status"] != "completed":
         fail(409, "plan_not_ready")
+    if j["kind"] == "dedupe_plan":
+        from ..fsutil import DUPLICATES_FOLDER
+        for item in items:
+            subject = common.app().user(item["owner_id"])
+            roots = [os.path.join(area["path"], DUPLICATES_FOLDER)
+                     for area in access.areas(str(common.app().settings.data_dir), subject or {})
+                     if is_within(item["src"], area["path"])]
+            if not item["dst"] or not any(is_within(item["dst"], root) for root in roots):
+                fail(409, "preview_stale")
     if not req.json().get("confirm"):
         fail(400, "confirmation_required")
     if j["kind"] == "dedupe_plan" and not db.scalar("SELECT COUNT(*) FROM plan_items WHERE plan_job_id=? AND status='planned'", (j["id"],)):

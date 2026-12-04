@@ -9,6 +9,7 @@
     ]
   },
   "messages": {
+    "picker.duplicates_reserved": "Copies supplémentaires réservées : exclues de l’analyse et de l’organisation.",
     "admin.destination_help": "La destination reçoit les dossiers Année/Mois/Jour créés par Organiser. Identique à la source = dans le dossier source. Les doublons vont toujours dans _Duplicates_ à la racine de la source.",
     "admin.source_label_help": "Nom facultatif affiché dans les menus Source et les bibliothèques de l’accueil.",
     "admin.use_source": "Utiliser le dossier source",

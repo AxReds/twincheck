@@ -9,6 +9,7 @@
     ]
   },
   "messages": {
+    "picker.duplicates_reserved": "Copie aggiuntive riservate: escluse da analisi e Organizza.",
     "admin.destination_help": "Destinazione indica dove Organizza crea le cartelle Anno/Mese/Giorno. Come la sorgente = dentro la cartella sorgente stessa. I duplicati vanno sempre in _Duplicates_ dentro la sorgente.",
     "admin.source_label_help": "Nome facoltativo nei menu Sorgente e in Librerie della Home.",
     "admin.use_source": "Usa la cartella sorgente",

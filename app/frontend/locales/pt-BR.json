@@ -9,6 +9,7 @@
     ]
   },
   "messages": {
+    "picker.duplicates_reserved": "Cópias extras reservadas: excluídas da análise e de Organizar.",
     "admin.destination_help": "Destino é onde Organizar cria as pastas Ano/Mês/Dia. Igual à origem = dentro da própria pasta de origem. Duplicatas sempre vão para _Duplicates_ dentro da origem.",
     "admin.source_label_help": "Nome opcional nos menus Origem e Bibliotecas do Início.",
     "admin.use_source": "Usar a pasta de origem",
