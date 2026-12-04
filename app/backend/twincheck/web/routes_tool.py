@@ -929,8 +929,10 @@ def plan(req: Request):
         fills = {k: {"value": v.get("value"), "from": v.get("from"), "source": v.get("source"), "tags": list(v.get("tags", {}))}
                  for k, v in (p.get("fills") or {}).items()}
         restore = list((p.get("restore") or {}).keys())
+        keeper = db.query_one("SELECT cur_path FROM files WHERE id=?", (p["keeper_id"],)) if p.get("keeper_id") else None
         out.append({"id": it["id"], "kind": it["kind"], "file_id": it["file_id"], "src": disp(req, it["src"]),
                     "dst": disp(req, it["dst"]), "status": it["status"], "note": it["note"], "companions": comps,
+                    "group_id": p.get("group_id"), "keeper": disp(req, keeper["cur_path"]) if keeper else None,
                     "fills": fills, "restore": restore, "renamed": p.get("renamed", False), "date": p.get("date")})
     applies = db.query("SELECT id, status FROM jobs WHERE parent_job_id=? ORDER BY id DESC", (j["id"],))
     preview = _preview_state(j) if j["kind"] == "organize_plan" else None

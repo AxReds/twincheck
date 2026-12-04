@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 from browser_rc16 import application_server, sign_in
 from browser_rc18 import ready, assert_page_invariants
 from helpers import Instance, STRONG, make_user, write
-from test_rc14 import library
+from test_rc14 import library, wait_job
 
 
 def home_geometry(page):
@@ -337,7 +337,8 @@ def users_picker_gate(page, base, suffix):
     page.keyboard.press("End")
     assert dialog.locator('[role="option"][tabindex="0"]').count() == 1
     page.keyboard.press("ArrowUp")
-    assert dialog.locator('[role="option"][tabindex="0"]').evaluate("node => node === document.activeElement")
+    assert dialog.locator('[role="option"][tabindex="0"]').evaluate("node => node === document.activeElement"), page.evaluate(
+        "() => ({active:document.activeElement?.outerHTML, rows:[...document.querySelectorAll('.picker-dialog [role=option]')].map(row=>({path:row.dataset.path,tab:row.tabIndex}))})")
     dialog.locator('[data-path="empty"]').dblclick()
     dialog.locator(".picker-breadcrumb strong").filter(has_text="empty").wait_for()
     choice.click()
@@ -351,7 +352,8 @@ def users_picker_gate(page, base, suffix):
     assert source.evaluate("""node => {
       const parts = [...node.children].map(part => part.getBoundingClientRect());
       return getComputedStyle(node).whiteSpace === 'nowrap' && Math.abs(parts[0].top - parts[1].top) < 1;
-    }""")
+    }"""), source.evaluate("""node => ({html:node.outerHTML, display:getComputedStyle(node).display,
+      whiteSpace:getComputedStyle(node).whiteSpace, parts:[...node.children].map(part=>part.getBoundingClientRect().toJSON())})""")
     assert page.get_by_role("columnheader", name="Source Folders", exact=True).count() >= 1
     assert page.locator('.sources-editor input[placeholder="Same as source"]').count() == 0
     assert "Source menus and Home Libraries" in page.locator(".sources-editor thead").inner_text()
@@ -450,11 +452,71 @@ def security_time_gate(page, base):
     return 1
 
 
+def independent_tools_gate(page, base, inst, user, sid):
+    page.evaluate("""async () => {
+      const version = new URL(document.querySelector('script[src]').src).search;
+      const {post} = await import('/static/js/api.js' + version);
+      await post('/api/logout');
+    }""")
+    sign_in(page, base, "pippo", user.password)
+    home = page.locator(".how-it-works")
+    home.locator("summary").click()
+    assert home.locator("ol").count() == 0
+    assert home.locator(".flow > li").count() == 4
+    assert home.locator(".flow .badge").all_text_contents() == ["Required first", "Independent", "Independent", "Independent"]
+    assert home.locator(".safety-facts > li").count() == 4
+    assert "Analyze first." in home.inner_text()
+    page.goto(base + "/#/duplicates")
+    ready(page)
+    assert "Nothing else is moved." in page.locator(".intro").inner_text()
+    assert page.locator('.tool-path-chips .source-path[title^="' + str(inst.data / "pippo" / "_Duplicates_") + '"]').count() == 1
+    assert "Kept files: not moved" in page.locator(".tool-path-chips").inner_text()
+    how = page.locator(".duplicate-help")
+    assert how.get_attribute("open") is None
+    how.locator("summary").click()
+    assert how.locator(".tree-moved").count() == 2
+    assert "Delete _Duplicates_ yourself" in how.inner_text()
+    duplicate = page.evaluate("""async () => {
+      const version = new URL(document.querySelector('script[src]').src).search;
+      const {post} = await import('/static/js/api.js' + version);
+      return (await post('/api/duplicates/plan')).job_id;
+    }""")
+    assert wait_job(inst.core, duplicate)["status"] == "completed"
+    page.goto(base + "/#/plans/" + str(duplicate))
+    ready(page)
+    assert page.locator("thead th").all_text_contents() == ["Group", "Kept (Stays Here)", "Extra Copy → New Place"]
+    assert "_Duplicates_" in page.locator("tbody").inner_text()
+    assert "[object NodeList]" not in page.locator("main").inner_text()
+    assert "Estimated duration:" in page.locator(".move-estimate").inner_text()
+    table_rules(page)
+    page.goto(base + "/#/organize")
+    ready(page)
+    assert "Independent from Duplicates" in page.locator(".intro").inner_text()
+    assert page.locator('.tool-path-chips .source-path[title="' + str(inst.data / "pippo") + '"]').count() == 1
+    how = page.locator(".help-details")
+    assert how.get_attribute("open") is None
+    how.locator("summary").click()
+    assert "Files without a reliable date stay where they are" in how.inner_text()
+    assert how.locator(".tree-moved").count() == 2
+    organized = page.evaluate("""async source => {
+      const version = new URL(document.querySelector('script[src]').src).search;
+      const {post} = await import('/static/js/api.js' + version);
+      return (await post('/api/organize/plan', {source_id:source})).job_id;
+    }""", sid)
+    assert wait_job(inst.core, organized)["status"] == "completed"
+    page.goto(base + "/#/plans/" + str(organized))
+    ready(page)
+    assert page.locator("thead th").all_text_contents() == ["File", "Now", "After Organize"]
+    table_rules(page)
+    field_accessibility(page)
+    return 4
+
+
 def main():
     inst = Instance().start()
     try:
         inst.setup()
-        uid, user, _ = library(inst, inst.admin(), "pippo", 3919)
+        uid, user, sid = library(inst, inst.admin(), "pippo", 3919)
         (inst.data / "pippo" / "child").mkdir()
         (inst.data / "empty").mkdir()
         write(inst.data / "files-only" / "hidden.jpg", b"synthetic")
@@ -547,6 +609,7 @@ def main():
                             scenarios += security_time_gate(page, base)
                             scenarios += jobs_filter_gate(page, base)
                             scenarios += users_picker_gate(page, base, theme + "-" + str(width))
+                            scenarios += independent_tools_gate(page, base, inst, user, sid)
                             print(json.dumps({"rc19_messages": True, "theme": theme,
                                               "width": width, "passed": True}), flush=True)
                 print(json.dumps({"rc19_dom_scenarios": scenarios}), flush=True)

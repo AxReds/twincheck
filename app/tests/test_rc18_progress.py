@@ -71,6 +71,7 @@ class Rc18Progress(unittest.TestCase):
             for params in backends(tmp):
                 with self.subTest(backend=params["type"]), instance(params) as inst:
                     uid, user, sid = library(inst, inst.admin(), "pippo", 183)
+                    inst.core.db.execute("UPDATE files SET chosen_date='2000-01-02 03:04:05',chosen_date_source='review' WHERE owner_id=?", (uid,))
                     plan = user.post("/api/organize/plan", {"source_id": sid}).json()["job_id"]
                     self.assertEqual(wait_job(inst.core, plan)["status"], "completed")
                     self.assertTrue(user.get("/api/counters").json()["organize"])

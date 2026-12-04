@@ -122,6 +122,12 @@ estimates. No mount, device, network or container privilege is added: the host
 continues mounting its own shares. Cross-device moves remain journaled
 copy/verify/remove-source operations; allow enough destination free space.
 
+Analyze is required first; Duplicates, Metadata and Organize are independent,
+optional tools, not numbered stages. Organize writes zero-padded `YYYY/MM/DD`
+folders inside Destination; files with no usable date and old empty directories
+stay where they are. `_Duplicates_` is never organized. The old no-date-folder
+vault value is kept for compatibility, but new Organize operations do not use it.
+
 Plain HTTP LAN Copy now tries the browser's textarea copy command after the
 Clipboard API; Ctrl+C guidance appears only if both fail. No HTTPS requirement,
 Internet dependency or CSP exception is added. Export archives remain encrypted;

@@ -320,7 +320,13 @@ tr.is-missing th, tr.is-missing td { background: color-mix(in srgb, var(--warn) 
 @media (max-width: 600px) { .dashboard-four, .dashboard-two { grid-template-columns: minmax(0, 1fr); } }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.75rem; box-shadow: var(--card-shadow); }
 .card-label { color: var(--muted); font-size: 0.85em; } .card-value { font-size: 1.2rem; font-weight: 600; }
-.flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--gap); padding-inline-start: 1.2rem; }
+.flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--gap); padding: 0; list-style: none; }
+.tool-path-chips { display: flex; flex-wrap: wrap; gap: var(--gap); margin-block: var(--list-gap); }
+.tool-path-chip { display: inline-flex; gap: 0.3rem; align-items: center; border: 1px solid var(--line); border-radius: 6px; padding: 0.35rem 0.5rem; max-inline-size: 100%; min-inline-size: 0; overflow-wrap: normal; overflow: hidden; }
+.folder-trees { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: var(--gap); }
+.tree-line { display: block; white-space: pre; }
+.move-example pre { overflow: auto; }
+.tree-moved { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 600; }
 .flow li p { margin-block: 0.2rem; color: var(--muted); }
 .jobs { display: grid; gap: 0.5rem; }
 .job-card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.6rem 0.75rem; display: grid; gap: 0.35rem; }

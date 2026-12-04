@@ -216,12 +216,16 @@ class Workflow(unittest.TestCase):
         self.assertEqual(len(by["pic.jpg|side"]["companions"]), 2, ".xmp and .aae travel with the photo")
         self.assertEqual(len(by["IMG_7000.jpg|live"]["companions"]), 1, "Live Photo video travels with the photo")
         self.assertTrue(by["scan_without_exif.jpg|misc"]["dst"].endswith("2015/06/07/scan_without_exif.jpg"))
-        self.assertIn("No_date", by["IMG_20210704_101500.jpg|misc"]["dst"], "filename date is not used without review")
+        undated = by["IMG_20210704_101500.jpg|misc"]
+        self.assertIsNone(undated["dst"], "filename date is not used without review")
+        self.assertEqual((undated["status"], undated["note"]), ("skipped", "no_reliable_date"))
         self.confirm(org_plan)
         lib = self.inst.data / "lib"
         self.assertTrue((lib / "2020/02/02/photo.jpg").exists() and (lib / "2020/02/02/photo_1.jpg").exists())
         self.assertTrue((lib / "2018/12/24/pic.xmp").exists() and (lib / "2018/12/24/pic.aae").exists())
         self.assertTrue((lib / "2021/01/01/IMG_7000.mov").exists())
+        self.assertTrue(f["samename_2"].parent.is_dir(), "empty original folders are kept")
+        self.assertTrue((lib / "misc/IMG_20210704_101500.jpg").exists(), "undated files stay in place")
         self.assertEqual(os.stat(lib / "2020/02/02/photo.jpg").st_mtime_ns, self.mtimes["samename_1"])
         # nothing lost, nothing duplicated (metadata writes change only the written files)
         after = [p for p in lib.rglob("*") if p.is_file()]

@@ -24,11 +24,19 @@ class Catalogue(unittest.TestCase):
     def test_how_disclosure_titles_are_not_questions(self):
         for code in REQUIRED:
             messages = json.loads((LOCALES / f"{code}.json").read_text())["messages"]
-            for key in ("org.how", "report.how_undo", "report.how_verify", "jobs.how",
+            for key in ("org.how", "dup.how", "report.how_undo", "report.how_verify", "jobs.how",
                         "meta.how_completion_works", "dashboard.how"):
                 self.assertFalse(any(mark in messages[key] for mark in ("?", "¿", "؟", "？")), (code, key))
         self.assertEqual(json.loads((LOCALES / "en.json").read_text())["messages"]["dashboard.how"],
                          "How TwinCheck Works")
+
+    def test_library_tools_are_not_numbered_as_a_flow_in_any_locale(self):
+        for code in REQUIRED:
+            messages = json.loads((LOCALES / f"{code}.json").read_text())["messages"]
+            for key in ("analysis.step_analyze", "analysis.step_review", "analysis.step_organize", "analysis.step_report"):
+                self.assertFalse(re.match(r"^\d", messages[key]), (code, key))
+            for key in ("home.step_duplicates", "dup.intro", "org.intro"):
+                self.assertIn("_Duplicates_", messages[key], (code, key))
     def test_ui_uses_shared_svg_instead_of_warning_text_glyph(self):
         frontend = APP_DIR / "frontend"
         for folder in (frontend / "static", frontend / "locales"):

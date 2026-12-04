@@ -279,6 +279,20 @@ export function diskNotes(disk, { estimate = false } = {}) {
     estimate ? h('p', { class: 'muted move-estimate' }, t('disk.estimate', { duration: fmt.duration(disk.estimate_seconds) })) : null);
 }
 
+export function moveExample(kind) {
+  const duplicates = kind === 'duplicates';
+  const before = duplicates
+    ? [['Photos/', false], ['|-- IMG_0001.jpg', false], ['|-- Trips/IMG_0001 copy.jpg', true]]
+    : [['Photos/', false], ['|-- Trips/IMG_0001.jpg', true], ['|-- undated.jpg', false], ['|-- _Duplicates_/', false]];
+  const after = duplicates
+    ? [['Photos/', false], ['|-- IMG_0001.jpg', false], ['|-- _Duplicates_/Trips/IMG_0001 copy.jpg', true]]
+    : [['Photos/', false], ['|-- 2019/12/25/IMG_0001.jpg', true], ['|-- Trips/', false], ['|-- undated.jpg', false], ['|-- _Duplicates_/', false]];
+  const tree = (title, lines) => h('div', {}, h('h3', {}, t(title)), h('pre', {}, lines.map(([path, moved]) =>
+    h('span', { class: 'tree-line' + (moved ? ' tree-moved' : '') }, path, '\n'))));
+  return h('div', { class: 'move-example' }, h('div', { class: 'folder-trees' }, tree('tools.before', before), tree('tools.after', after)),
+    h('p', { class: 'hint' }, t(duplicates ? 'dup.tree_legend' : 'org.tree_legend')));
+}
+
 export function tablePaging(userId, name, go) {
   const key = `tc-rows:${userId}:${name}`;
   let choice = '50';

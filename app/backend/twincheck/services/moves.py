@@ -124,16 +124,12 @@ def organize_plan(ctx: JobContext) -> dict:
     area = _owner_area(ctx)
     ctx.params["preview_snapshot"] = organize_snapshot(ctx.app, db, ctx.owner_id, ctx.params)
     db.execute("UPDATE jobs SET params=? WHERE id=?", (json.dumps(ctx.params), ctx.id))
-    org = ctx.app.settings_section("organize")
-    no_date = org.get("no_date_folder", "No_date")
-    dup_folder = org.get("duplicates_folder", "Duplicates")
     db.execute("DELETE FROM plan_items WHERE plan_job_id=?", (ctx.id,))
     reserved: set[str] = set()
     cache: dict[str, tuple] = {}
     stats = {"planned": 0, "already": 0, "not_analysed": 0, "no_date": 0, "skipped_duplicates": 0, "needs_recheck": 0, "review_skipped": 0}
     seq = 0
     last = 0
-    dup_root = os.path.join(area["dest"], dup_folder)
     library_where, library_args = access.library_filter(ctx.app, ctx.owner_id)
     while True:
         ctx.check()
@@ -153,7 +149,7 @@ def organize_plan(ctx: JobContext) -> dict:
                              status="skipped", note=block)
                 stats[block] += 1
                 continue
-            if f["status"] in ("dup_moved", "duplicate") or f["cur_path"].startswith(dup_root + "/"):
+            if f["status"] == "dup_moved":
                 stats["skipped_duplicates"] += 1
                 continue
             if f["phase_meta"] not in ("analysed", "done"):
@@ -174,8 +170,11 @@ def organize_plan(ctx: JobContext) -> dict:
             if date:
                 target = os.path.join(area["dest"], date[0:4], date[5:7], date[8:10])
             else:
-                target = os.path.join(area["dest"], no_date)
                 stats["no_date"] += 1
+                seq += 1
+                _insert_plan(db, ctx.id, ctx.owner_id, "organize", seq, f["id"], f["cur_path"], None, {},
+                             status="skipped", note="no_reliable_date")
+                continue
             if d == target:
                 stats["already"] += 1
                 continue

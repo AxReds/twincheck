@@ -113,6 +113,26 @@ The preview estimate uses indexed primary-file count/size: local same-device
 verification, not a benchmark. Companion/unindexed bytes, competing load and
 network conditions can add time. The UI explicitly calls it an estimate.
 
+### Independent Tools and Organize Rules
+
+Analyze reads/indexes/fingerprints without changing files. Duplicates only moves
+extra copies into the per-source `_Duplicates_` tree and leaves each keeper alone.
+Metadata writes missing reliable dates/camera data without moving files.
+Organize is independent of both: after analysis, it uses chosen reliable or
+owner-confirmed dates for zero-padded `YYYY/MM/DD` paths inside Destination.
+It can organize files still marked as extra duplicates; use Duplicates first if
+you do not want them sorted. Files with no usable chosen date are explicitly
+skipped and left in place; the legacy no-date-folder setting is retained in the
+vault for compatibility but no longer used for new organization. Empty old
+directories are never removed. Reserved new and legacy duplicate trees remain
+untouched. Every move is previewed, confirmed, journaled and undoable.
+
+Home has four unnumbered tool explanations with Required first/Independent tags,
+a suggested ordering tip (not a prerequisite), and four safety facts. Duplicates
+and Organize show actual source/destination paths, closed before/after folder
+examples and purpose-specific preview headings without hiding row status/errors.
+The owner-approval issue remains open for evaluation after real use.
+
 `analyze_library` is a read-only, auto-resuming job started from the Analyze page. It runs the
 existing components in this order:
 

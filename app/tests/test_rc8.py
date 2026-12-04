@@ -119,6 +119,7 @@ class ReviewDates(unittest.TestCase):
     def test_recheck_skipped_at_preview_and_confirmation(self):
         item = self.user.get("/api/review").json()["items"][0]
         db = self.inst.core.db
+        db.execute("UPDATE files SET chosen_date='2007-08-30 01:51:02',chosen_date_source='review' WHERE owner_id=?", (self.uid,))
         original_plan = self.run_job("/api/organize/plan", {"source_id": self.sid})
         file = db.query_one("SELECT * FROM files WHERE id=?", (item["file_id"],))
         mtime = int(datetime.fromisoformat("2007-08-29T19:51:02+00:00").timestamp()) * 10**9
@@ -198,6 +199,7 @@ class ReviewDates(unittest.TestCase):
         self.assertFalse(self.user.get("/api/library/status").json()["stale"])
 
     def test_organize_path_changes_mark_results_stale(self):
+        self.inst.core.db.execute("UPDATE files SET chosen_date='2007-08-30 01:51:02',chosen_date_source='review' WHERE owner_id=?", (self.uid,))
         plan = self.run_job("/api/organize/plan", {"source_id": self.sid})
         self.run_job("/api/plans/" + str(plan) + "/confirm", {"confirm": True})
         status = self.user.get("/api/library/status").json()

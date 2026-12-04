@@ -83,6 +83,7 @@ class Rc14(unittest.TestCase):
                     self.assertEqual(admin.get("/api/duplicates?scope=global").status, 400)
                     self.assertEqual(user.get("/api/duplicates?scope=all").status, 403)
                     self.assertEqual(user.get("/api/review?scope=all").status, 403)
+                    inst.core.db.execute("UPDATE files SET chosen_date='2000-01-02 03:04:05',chosen_date_source='review' WHERE owner_id=?", (uid,))
                     jid = user.post("/api/organize/plan", {"source_id": sid}).json()["job_id"]
                     self.assertEqual(wait_job(inst.core, jid)["status"], "completed")
                     preview = user.get("/api/dashboard").json()["preview"]

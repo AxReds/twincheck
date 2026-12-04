@@ -228,6 +228,7 @@ class ReviewPostponement(unittest.TestCase):
                             return jid
                         run("/api/library/analyze")
                         items = user.get("/api/review?status=all").json()["items"]
+                        inst.core.db.execute("UPDATE files SET chosen_date='2000-01-02 03:04:05',chosen_date_source='review' WHERE owner_id=?", (uid,))
                         old_plan = run("/api/organize/plan")
                         skipped, saved, kept = items
                         for item, action in zip(items, ("skip", "save", "keep")):

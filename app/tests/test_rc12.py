@@ -90,6 +90,7 @@ class Rc12Data(unittest.TestCase):
                         return jid
 
                     run("/api/library/analyze")
+                    inst.core.db.execute("UPDATE files SET chosen_date='2000-01-02 03:04:05',chosen_date_source='review' WHERE owner_id=?", (uid,))
                     plan = run("/api/organize/plan")
                     preview = user.get("/api/organize/preview?source_id=" + sid).json()["preview"]
                     self.assertEqual((preview["id"], preview["count"], preview["stale"]), (plan, 1, False))
@@ -128,6 +129,8 @@ class Rc12Data(unittest.TestCase):
                     for path in ("/api/library/analyze", "/api/organize/plan"):
                         plan = user.post(path, {"source_id": sid}).json()["job_id"]
                         self.assertEqual(wait_job(inst.core, plan)["status"], "completed")
+                        if path == "/api/library/analyze":
+                            inst.core.db.execute("UPDATE files SET chosen_date='2000-01-02 03:04:05',chosen_date_source='review'")
                     applied = user.post(f"/api/plans/{plan}/confirm", {"confirm": True}).json()["job_id"]
                     self.assertEqual(wait_job(inst.core, applied)["status"], "completed")
                     operations = user.get("/api/report").json()["operations"]

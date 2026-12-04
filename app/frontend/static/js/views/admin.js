@@ -218,7 +218,9 @@ function sourcesEditor(initial, { ownerId = '' } = {}) {
     box.dispatchEvent(new Event('tc:validation', { bubbles: true }));
   };
   render();
-  if (list.length) validate().then(render).catch((error) => toast(error.message, 'error'));
+  if (list.length) validate().then(() => {
+    if (list.some((source) => source.disk?.different_disk || source.disk?.network)) render();
+  }).catch((error) => toast(error.message, 'error'));
   return { el: box, value, validate };
 }
 
@@ -453,7 +455,6 @@ export async function groups(main, state) {
 export async function settings(main, state) {
   const d = await get('/api/admin/settings');
   const s = d.settings;
-  const noDate = h('input', { type: 'text', value: s.organize.no_date_folder });
   const dupDir = h('code', {}, '_Duplicates_');
   const exclude = excludedNames(s.scan, d.scan_exclude_defaults || []);
   const fields = h('div', { class: 'checks' }, ['datetime_original', 'create_date', 'offset', 'gps', 'make', 'model', 'orientation', 'title', 'description']
@@ -481,8 +482,8 @@ export async function settings(main, state) {
     try {
     const changes = await exclude.changes();
     if (changes === false) return;
-    const body = { organize: { no_date_folder: noDate.value },
-      metadata: { fields: [...fields.querySelectorAll('input:checked')].map((i) => i.value) }, previews: { transcode_height: Number(height.value), crf: Number(crf.value) } };
+    const body = { metadata: { fields: [...fields.querySelectorAll('input:checked')].map((i) => i.value) },
+      previews: { transcode_height: Number(height.value), crf: Number(crf.value) } };
     if (changes) body.scan = changes;
     if (state.perms.security_settings) body.default_lang = lang.value;
     if (timezone) body.library_timezone = timezone.value();
@@ -494,7 +495,8 @@ export async function settings(main, state) {
   const secInputs = sec ? Object.fromEntries(Object.entries(sec).map(([k, v]) => [k, h('input', { type: 'number', value: String(v) })])) : null;
   shell(main, state, 'settings', 'admin.settings',
     h('div', { class: 'form' },
-      h('h3', {}, t('settings.organize')), field('settings.no_date_folder', noDate), field('settings.duplicates_folder', dupDir),
+      h('h3', {}, t('settings.organize')), h('p', { class: 'hint' }, t('org.rule_structure'), ' ', t('org.rule_no_date')),
+      field('settings.duplicates_folder', dupDir),
       h('h3', {}, t('settings.scan')), h('h4', {}, t('settings.exclude')), exclude.el,
       h('h3', {}, t('settings.metadata')), field('settings.fields', fields),
       h('h3', {}, t('settings.previews')), field('settings.preview_height', height), field('settings.preview_crf', crf),

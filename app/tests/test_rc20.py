@@ -15,9 +15,40 @@ from twincheck.db import manager as dbm
 from twincheck.services.dedupe import duplicates_folder_target
 from twincheck.fsutil import move_disk_info, mounts, network_filesystem
 from twincheck.services.moves import preview_disks
+from helpers import write, jpeg_bytes
 
 
 class Rc20Jobs(unittest.TestCase):
+    def test_organize_is_independent_keeps_undated_and_reserved_files_and_empty_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for params in backends(tmp):
+                with self.subTest(backend=params["type"]), instance(params) as inst:
+                    uid, user, sid = library(inst, inst.admin(), "pippo", 4120)
+                    source = inst.data / "pippo"
+                    write(source / "undated.jpg", jpeg_bytes(4121))
+                    write(source / "_Duplicates_" / "protected.jpg", b"protected reserved copy")
+                    write(source / "Duplicates" / "legacy.jpg", b"protected legacy copy")
+                    scan = user.post("/api/library/analyze", {"source_id": sid}).json()["job_id"]
+                    self.assertEqual(wait_job(inst.core, scan)["status"], "completed")
+                    db = inst.core.db
+                    db.execute("UPDATE files SET chosen_date='2019-02-03 04:05:06',chosen_date_source='exif',date_flags='' WHERE owner_id=?", (uid,))
+                    db.execute("UPDATE files SET chosen_date=NULL WHERE name='undated.jpg' AND owner_id=?", (uid,))
+                    self.assertEqual(db.scalar("SELECT COUNT(*) FROM files WHERE owner_id=? AND status='duplicate'", (uid,)), 1)
+                    plan = user.post("/api/organize/plan", {"source_id": sid}).json()["job_id"]
+                    self.assertEqual(wait_job(inst.core, plan)["status"], "completed")
+                    items = user.get(f"/api/plans/{plan}").json()["items"]
+                    planned = [item for item in items if item["status"] == "planned"]
+                    self.assertEqual(len(planned), 2, "Organize must not require running Duplicates first")
+                    self.assertTrue(all("/2019/02/03/" in item["dst"] for item in planned))
+                    undated = next(item for item in items if item["src"].endswith("undated.jpg"))
+                    self.assertEqual((undated["status"], undated["dst"], undated["note"]), ("skipped", None, "no_reliable_date"))
+                    old = tree_hash(source / "_Duplicates_"), tree_hash(source / "Duplicates")
+                    job = user.post(f"/api/plans/{plan}/confirm", {"confirm": True}).json()["job_id"]
+                    self.assertEqual(wait_job(inst.core, job)["status"], "completed")
+                    self.assertEqual((tree_hash(source / "_Duplicates_"), tree_hash(source / "Duplicates")), old)
+                    self.assertTrue((source / "undated.jpg").is_file())
+                    self.assertTrue(source.is_dir())
+                    self.assertFalse((source / "No_date").exists())
     def test_move_estimate_uses_file_count_and_bytes_for_cross_disk_network_moves(self):
         core = SimpleNamespace(db=mock.Mock())
         core.db.query.return_value = [{"id": 1, "size": 20 * 1024 ** 2}, {"id": 2, "size": 40 * 1024 ** 2}]

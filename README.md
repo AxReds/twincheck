@@ -25,7 +25,7 @@ overwritten, every write is previewed and needs your click, and everything can b
   for review; existing values are never overwritten; QuickTime UTC ambiguity is reported.
 * **Review screen**: photo or playable video (HEVC/MOV get a temporary H.264 preview), all target
   fields, sources, proposals, validation, "apply to folder/group".
-* **Organisation** into `YYYY/MM/DD`, `No_date` without a reliable date, companions (`.xmp`,
+* **Organisation** into `YYYY/MM/DD`, undated files left in place, companions (`.xmp`,
   `.aae`, Live Photo) moved together, same names get a numeric suffix, mtimes preserved.
 * **Resumable jobs** with real-time progress, checkpoints, journalled moves, automatic recovery
   after a crash or `docker kill`.
@@ -37,7 +37,7 @@ overwritten, every write is previewed and needs your click, and everything can b
   read-only container without capabilities, network allow-list, login throttling, CSRF protection.
 * **Home dashboard**: scoped library, duplicate, metadata and preview counts, jobs, storage,
   year/type charts, recent operations and cameras; administrator-only users and system cards.
-  Every card declares Scope; compact recent-operation rows follow current assigned folders
+  Scope-dependent cards declare Scope; compact recent-operation rows follow current assigned folders
   in My Sources. Closed cards share their row's base height across scopes; opening Details
   or Chart Data grows only that card. The compact header keeps the version, running jobs,
   theme and user menu.
@@ -266,7 +266,13 @@ On a server with **Portainer** you do not need the source code: use the publishe
 `ghcr.io/axreds/twincheck` and the stack file `docker/portainer-stack.yml`, as described in
 [docker/README.md](docker/README.md#deploy-with-portainer).
 
-## Step-by-step usage
+## Setup and Independent Library Tools
+
+The list below is a reference, not a tool sequence. Analyze is required first;
+Duplicates, Metadata and Organize then work independently. Use only what you need.
+If you use both Duplicates and Organize, run Duplicates first so extra copies are
+not sorted into date folders. Home and each tool explain their effects with real
+assigned paths and before/after examples.
 
 1. **Generate the master key** - `docker compose run --rm app generate-key`, paste the line into `.env`
    (`chmod 600 .env`) and store the key in a password manager.
@@ -286,19 +292,19 @@ On a server with **Portainer** you do not need the source code: use the publishe
    metadata proposals in order. Unchanged files reuse their stored hash and capture date. Separate
    analysis buttons are intentionally absent from the review pages; compatibility APIs remain for
    automation and older clients.
-5. **Check: Duplicates and Metadata** - these are review-and-action pages. They show only the latest
+5. **Duplicates (independent)** - a review-and-action page. Tools show only the latest
    accessible library analysis, with one status notice.
    *Update analysis* leads back to Analyze; a stale notice explains file changes or an incomplete
    analysis, never a database-only review edit. Review duplicate
    results, including EXIF and file-system dates (change the
    keeper if needed), *Preview move*, confirm.
-   Duplicates go to `<destination>/Duplicates/<original relative path>`.
+   Extra copies go to `<source>/_Duplicates_/<original relative path>`. The keeper stays put.
    A capture date read from any copy's internal metadata applies to all byte-identical
    copies for the keeper decision; unread metadata is not treated as an older date.
    Without an internal capture date the oldest mtime wins, then the tidiest path
    (fewest components, shortest length, lexicographic order). The group shows the
    effective date and rule. Metadata is not written by duplicate analysis.
-6. **Metadata** - one tab contains automatic completions and the review queue. One summary shows
+6. **Metadata (independent)** - one tab contains automatic completions and the review queue. One summary shows
    analysed/unreadable/dated/review counts, with technical population details in its information tooltip.
    Filters and the list follow directly; **Start review** opens the first item to review.
    Filter All / To review / Decided, then filter by reason.
@@ -354,12 +360,12 @@ All roles see library-relative paths; admin CSV adds `path_container` for techni
 CSV files have descriptive, timestamped names rather than a generic export name.
 Normal users see only present event codes and no catalogue checkbox. Filters form the first
 row; naturally sized exports form the second. Security events are separate:
-**Security Log** in the user menu is a trial, backed by the encrypted instance
-audit store even without a working database. Sign-in banners show the previous retained
-sign-in and failed attempts since then. Banners persist across pages until dismissed;
-dismissal lasts until the next sign-in. Admins use the same Security Log page with a User filter.
+**Security Log** in the user menu is backed by the encrypted instance vault even
+without a working database. Last sign-in and failed-attempt notifications follow
+the shared toast model and remain available in the user menu. Admins use the same
+Security Log with a User filter.
 
-The step guide is **1 Analyze → 2 Check (Duplicates · Metadata) → 3 Organize → 4 History & Undo**.
+The tools are independent after Analyze; scoped navigation badges are not steps.
 There is no separate Review menu tab; existing Scan and Review links redirect to their new locations.
 
 ### Instance settings

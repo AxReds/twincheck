@@ -117,7 +117,7 @@ export async function runRc15Regressions(page, role = 'admin') {
   const cards = await page.locator('.dashboard-card').evaluateAll((nodes) => nodes.map((node) => ({
     title: node.querySelector('h2').textContent, scope: Boolean(node.querySelector('.dashboard-scope')),
   })));
-  assert(cards.every((card) => card.scope), 'Every Home card must show its shared Scope');
+  assert(cards.every((card) => card.scope === (card.title !== 'Users')), 'Only scope-dependent Home cards show Scope');
   assert(await page.locator('.library-scope').count() === (role === 'admin' ? 1 : 0), 'Home must have one admin Scope control and no base-user Scope control');
   if (role === 'admin') assert(await page.locator('.library-scope option').evaluateAll((nodes) =>
     nodes.map((node) => node.value).join(',') === 'user,all'), 'Shared Scope contains unsupported values');

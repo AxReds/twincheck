@@ -2,7 +2,7 @@
 import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability, bindFieldValidation, validateFields, fieldError, clearFieldError, sourcePathText } from '../dom.js';
 import { t, fmt, has } from '../i18n.js';
 import { get, post } from '../api.js';
-import { jobList, jobCard, jobLabel, verificationBreakdown, verificationScope, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope, inlineNote, pageHeader, passwordChecklist, helpDetails, diskNotes } from '../components.js';
+import { jobList, jobCard, jobLabel, verificationBreakdown, verificationScope, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope, inlineNote, pageHeader, passwordChecklist, helpDetails, diskNotes, moveExample } from '../components.js';
 import { list as reviewQueue, listReturnLink, detailNavigation, restoreListScroll, trackListScroll } from './review.js';
 import { renderDashboard, analysisNotice as missingAnalysisNotice } from '../dashboard.js';
 import { pickPath } from '../picker.js';
@@ -190,6 +190,8 @@ export async function duplicates(main, state) {
     if (csvLink.getAttribute('aria-disabled') === 'true') event.preventDefault();
   });
   const actions = h('div', { class: 'actions' }, previewButton, csvLink);
+  const paths = h('div', { class: 'tool-path-chips' });
+  let pathScope = null;
   const pagination = tablePaging(state.user.id, 'duplicates', (o) => { offset = o; filters.save({ offset }); refresh(); });
   const load = async () => {
     actionAvailability(previewButton, false, t('common.loading'));
@@ -198,6 +200,15 @@ export async function duplicates(main, state) {
     csvLink.setAttribute('aria-description', csvLink.title);
     const generation = ++loadGeneration;
     const requestedScope = scope();
+    if (pathScope !== requestedScope) {
+      const sourceData = await get('/api/sources?scope=' + requestedScope);
+      if (generation !== loadGeneration) return;
+      mount(paths, sourceData.sources.map((source) => {
+        const path = (source.path_container || '/data/' + source.path_rel) + '/_Duplicates_/<' + t('dup.original_subfolders') + '>';
+        return h('span', { class: 'tool-path-chip', title: path }, t('dup.extra_path', { path: '' }), ' ', sourcePathText(path));
+      }), h('span', { class: 'tool-path-chip' }, t('dup.keepers_stay')));
+      pathScope = requestedScope;
+    }
     const d = await get('/api/duplicates?' + new URLSearchParams({ scope: requestedScope, offset, limit: pagination.query(), search: appliedSearch }));
     if (generation !== loadGeneration) return;
     const status = d.analysis_status || flowStatus;
@@ -266,8 +277,9 @@ export async function duplicates(main, state) {
   page(main, 'dup.title', 'dup.intro',
     stepGuide(2, flowStatus), notice,
     h('div', { class: 'filters' }, scopeSel ? field('library.scope', scopeSel) : null, field('library.file_search', search), clear),
-    scopeHint, actions, emptyHint,
-    h('details', { class: 'duplicate-help' }, h('summary', {}, t('dup.keeper_help')), h('p', { class: 'hint' }, t('dup.rule'))), summary, list);
+    scopeHint, paths, actions, emptyHint,
+    h('details', { class: 'panel duplicate-help' }, h('summary', {}, t('dup.how')), moveExample('duplicates'),
+      h('h3', {}, t('dup.keeper_help')), h('p', { class: 'hint' }, t('dup.rule'))), summary, list);
   await load();
   return { destroy: trackListScroll() };
 }
@@ -338,6 +350,17 @@ export async function organize(main, state) {
     !canWrite() ? t('error.library_owner_only') : t(!sources.length && scope === 'user' ? (state.perms.manage_users ? 'admin.no_sources' : 'scan.no_sources') : 'analysis.no_results'));
   updateAvailability();
   const previewBox = h('div', { class: 'organize-preview-card' });
+  const explanation = h('div', { class: 'organize-explanation' });
+  const showDestination = () => {
+    const source = selection();
+    const destination = source?.dest_container || (source ? '/data/' + source.dest : '');
+    mount(explanation, source ? h('div', { class: 'tool-path-chips' },
+      h('span', { class: 'tool-path-chip', title: destination }, t('admin.src_dest'), ' ', sourcePathText(destination),
+        source.same_as_source ? ' (' + t('admin.src_dest_same') + ')' : ''),
+      h('span', { class: 'tool-path-chip' }, t('org.example_path'))) : null,
+    source ? diskNotes(source.disk) : null);
+  };
+  showDestination();
   const updatePreview = dataView(previewBox);
   const loadPreview = async () => {
     if (!flowStatus.exists || flowStatus.empty || !select.value) {
@@ -355,12 +378,12 @@ export async function organize(main, state) {
           catch (e) { toast(e.message, 'error'); }
         }), canWrite(), t('error.library_owner_only')))) : null);
   };
-  select.addEventListener('change', () => { updateAvailability(); loadPreview(); });
+  select.addEventListener('change', () => { updateAvailability(); showDestination(); loadPreview(); });
   page(main, 'org.title', 'org.intro',
     stepGuide(3, flowStatus), sources.length ? analysisNotice(flowStatus) : null,
     field('library.scope', scopeSelect), h('p', { class: 'hint scope-hint' }, t('library.scope_' + scope)),
-    previewBox,
-    helpDetails('org.how', h('ul', { class: 'rules' }, ['org.rule_structure', 'org.rule_no_date', 'org.rule_no_rename', 'org.rule_companions', 'org.rule_mtime', 'org.rule_volumes']
+    explanation, previewBox,
+    helpDetails('org.how', moveExample('organize'), h('ul', { class: 'rules' }, ['org.rule_structure', 'org.rule_no_date', 'org.rule_no_rename', 'org.rule_companions', 'org.rule_mtime', 'org.rule_volumes']
       .map((k) => h('li', {}, t(k))))),
     sources.length ? field('scan.source', select) : scope === 'user' ? noSources(state, 'organize') : null,
     h('div', { class: 'actions' }, previewButton),
@@ -408,13 +431,20 @@ export async function plan(main, state, [id]) {
     if (!box.isConnected || refreshBlocked(box)) return;
     filterField.hidden = total === 0;
     update(d, () => {
-    const rows = d.items.map((it) => h('tr', {},
-      h('td', {}, t('plan.kind.' + it.kind)),
-      h('td', {}, h('code', {}, it.src), it.companions.map((c) => h('div', { class: 'muted small' }, '+ ', h('code', {}, c.src)))),
-      h('td', {}, it.dst ? h('code', {}, it.dst) : null, it.renamed ? h('div', {}, badge(t('plan.renamed'), 'warn')) : null,
+    const duplicatePlan = d.job.kind === 'dedupe_plan', organizePlan = d.job.kind === 'organize_plan';
+    const rows = d.items.map((it) => {
+      const state = h('div', {}, badge(t('plan.status.' + it.status), it.status === 'done' ? 'ok' : it.status === 'planned' ? 'info' : 'warn'),
+        it.note ? h('div', { class: 'small muted' }, t('plan.note.' + it.note)) : null);
+      const from = h('td', {}, h('code', {}, it.src), it.companions.map((c) => h('div', { class: 'muted small' }, '+ ', h('code', {}, c.src))));
+      const to = h('td', {}, it.dst ? h('code', {}, it.dst) : null, it.renamed ? h('div', {}, badge(t('plan.renamed'), 'warn')) : null,
         Object.entries(it.fills).map(([f, v]) => h('div', { class: 'small' }, t('field.' + f), ': ', h('code', {}, String(v.value)), ' ', h('span', { class: 'muted' }, t('plan.from', { tag: v.from, source: v.source })))),
-        it.restore.length ? h('div', { class: 'small' }, t('plan.restore_tags'), ' ', h('code', {}, it.restore.join(', '))) : null),
-      h('td', {}, badge(t('plan.status.' + it.status), it.status === 'done' ? 'ok' : it.status === 'planned' ? 'info' : 'warn'), it.note ? h('div', { class: 'small muted' }, t('plan.note.' + it.note)) : null)));
+        it.restore.length ? h('div', { class: 'small' }, t('plan.restore_tags'), ' ', h('code', {}, it.restore.join(', '))) : null);
+      if (duplicatePlan) return h('tr', {}, h('td', {}, '#' + it.group_id),
+        h('td', {}, h('code', {}, it.keeper || t('common.na'))),
+        h('td', {}, h('code', {}, it.src), ' → ', [...to.childNodes], state));
+      if (organizePlan) return h('tr', {}, h('td', {}, it.src?.split('/').at(-1)), from, h('td', {}, [...to.childNodes], state));
+      return h('tr', {}, h('td', {}, t('plan.kind.' + it.kind)), from, to, h('td', {}, state));
+    });
     return [
       h('div', { class: 'job-head' }, h('strong', {}, jobLabel(d.job)), ' ', jobBadge(d.job.status)),
       d.job.result && ['metadata_analyze', 'analyze_library'].includes(d.job.kind)
@@ -428,7 +458,9 @@ export async function plan(main, state, [id]) {
       d.preview?.stale ? h('p', { class: 'context-message warn preview-stale' }, t('org.stale.' + d.preview.reason),
         ' ', h('a', { href: '#/organize' }, t('org.recompute'))) : null,
       diskNotes(d.disk, { estimate: true }),
-      rows.length ? table(['plan.col_action', 'plan.col_from', 'plan.col_to', 'plan.col_status'], rows) : null,
+      rows.length ? table(duplicatePlan ? ['dup.col_group', 'dup.col_kept', 'dup.col_extra'] :
+        organizePlan ? ['review.col_file', 'org.col_now', 'org.col_after'] :
+          ['plan.col_action', 'plan.col_from', 'plan.col_to', 'plan.col_status'], rows) : null,
       pager(total, offset, 100, (o) => { offset = o; load(); }),
       (d.can_confirm || d.can_write === false || d.job.can_write === false) && (counts.planned || 0) > 0
         ? h('div', { class: 'actions sticky' }, actionAvailability(button('plan.confirm', () => confirmPlan(d, counts.planned), 'primary'),

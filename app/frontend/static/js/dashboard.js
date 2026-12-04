@@ -208,8 +208,13 @@ export async function renderDashboard(main, state, noSources) {
         system ? renderSystem(system) : null,
         h('details', { class: 'panel how-it-works', open: guideOpen }, h('summary', {}, t('dashboard.how')),
           h('p', { class: 'intro' }, t('home.intro')),
-          h('ol', { class: 'flow' }, ['scan', 'duplicates', 'metadata', 'organize', 'report'].map((step) =>
-            h('li', {}, h('a', { href: '#/' + (step === 'scan' ? 'analyze' : step) + scopeQuery }, t('nav.' + step)), h('p', {}, t('home.step_' + step)))))),
+          h('ul', { class: 'flow' }, ['scan', 'duplicates', 'metadata', 'organize'].map((tool) =>
+            h('li', {}, h('a', { href: '#/' + (tool === 'scan' ? 'analyze' : tool) + scopeQuery }, t('nav.' + tool)),
+              ' ', h('span', { class: 'badge' }, t(tool === 'scan' ? 'tools.required_first' : 'tools.independent')),
+              h('p', {}, t('home.step_' + tool))))),
+          h('p', { class: 'tool-tip' }, t('tools.duplicates_first')),
+          h('ul', { class: 'safety-facts' }, ['moved', 'overwrite', 'preview', 'undo'].map((fact) =>
+            h('li', {}, h('strong', {}, t('tools.safety_' + fact)), ' · ', t('tools.safety_' + fact + '_help'))))),
       ];
     };
     update([data, content.clientWidth], () => render(data));
