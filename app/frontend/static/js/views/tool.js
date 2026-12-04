@@ -2,7 +2,7 @@
 import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability, bindFieldValidation, validateFields, fieldError, clearFieldError, sourcePathText } from '../dom.js';
 import { t, fmt, has } from '../i18n.js';
 import { get, post } from '../api.js';
-import { jobList, jobCard, jobLabel, verificationBreakdown, verificationScope, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope, inlineNote, pageHeader, passwordChecklist, helpDetails } from '../components.js';
+import { jobList, jobCard, jobLabel, verificationBreakdown, verificationScope, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope, inlineNote, pageHeader, passwordChecklist, helpDetails, diskNotes } from '../components.js';
 import { list as reviewQueue, listReturnLink, detailNavigation, restoreListScroll, trackListScroll } from './review.js';
 import { renderDashboard, analysisNotice as missingAnalysisNotice } from '../dashboard.js';
 import { pickPath } from '../picker.js';
@@ -427,6 +427,7 @@ export async function plan(main, state, [id]) {
             ? h('a', { href: '#/metadata/review' }, t('meta.review_items', { count: d.review_counts?.pending || 0 })) : null),
       d.preview?.stale ? h('p', { class: 'context-message warn preview-stale' }, t('org.stale.' + d.preview.reason),
         ' ', h('a', { href: '#/organize' }, t('org.recompute'))) : null,
+      diskNotes(d.disk, { estimate: true }),
       rows.length ? table(['plan.col_action', 'plan.col_from', 'plan.col_to', 'plan.col_status'], rows) : null,
       pager(total, offset, 100, (o) => { offset = o; load(); }),
       (d.can_confirm || d.can_write === false || d.job.can_write === false) && (counts.planned || 0) > 0

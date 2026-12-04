@@ -90,7 +90,9 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
       }
       if (url.pathname === '/api/admin/sources/validate') return harness.failSource
         ? response({ error: 'source_overlap_other_user', params: { path: '/data/pippo', owner: 'pippo' } }, 400)
-        : response({ sources: body.sources });
+        : response({ sources: body.sources, disks: body.sources.map(source => ({
+          different_disk: Boolean(harness.crossDisk && source.dest && source.dest !== source.path), network: Boolean(harness.crossDisk),
+        })) });
       if (url.pathname === '/api/admin/users' && method === 'GET') return response({ users, groups: [], password_min_length: 12 });
       if (url.pathname === '/api/admin/users' && method === 'POST') return harness.failPassword
         ? response({ error: 'weak_password', params: { reasons: ['common'] } }, 400) : response({ id: 'created-fixture' }, 201);
@@ -371,6 +373,25 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await password().fill('weak');
     assert.equal(await password().getAttribute('aria-invalid'), null);
     await cancel();
+  });
+
+  await check('P144 different-disk Destination requires acknowledgment before Save', async () => {
+    await page.evaluate(async () => { window.rc18Validation.crossDisk = true; await window.rc18Validation.renderUsers(); });
+    await page.locator('tbody tr').filter({ has: page.locator('strong', { hasText: 'pippo' }) })
+      .locator('.settings-rc17-row-actions > button').first().click();
+    await page.locator('.sources-editor').getByRole('button', { name: 'Destination', exact: true }).click();
+    await page.locator('.picker-dialog [data-path="free"]').click();
+    await page.locator('.picker-dialog .actions .primary').click();
+    const acknowledgement = page.getByLabel('I understand, use this destination', { exact: true });
+    await acknowledgement.waitFor();
+    const save = page.locator('.modal > .actions .primary');
+    assert.equal(await save.getAttribute('aria-disabled'), 'true');
+    assert.match(await save.getAttribute('title'), /different-disk warning/);
+    assert.match(await page.locator('.source-destination').locator('..').innerText(), /Different disk:.*free space.*Network disk/s);
+    await acknowledgement.check();
+    assert.equal(await save.getAttribute('aria-disabled'), 'false');
+    await cancel();
+    await page.evaluate(() => { window.rc18Validation.crossDisk = false; });
   });
 
   await check('P85 submit validates every field and focuses username before sending anything', async () => {

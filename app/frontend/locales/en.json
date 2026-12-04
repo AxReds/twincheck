@@ -10,6 +10,12 @@
     "source": true
   },
   "messages": {
+    "disk.estimate": "Estimated duration: {duration} (estimate based on indexed primary files; actual time may vary).",
+    "disk.instant_note": "Source and destination on the same disk: moves are instant, no copy.",
+    "disk.network_note": "Network disk: moves are slower.",
+    "error.different_disk_ack_required": "Acknowledge the different-disk warning before saving this destination.",
+    "disk.acknowledge": "I understand, use this destination",
+    "disk.different_warning": "Different disk: files will be copied and then deleted from the source; this is much slower and needs free space on the destination.",
     "picker.duplicates_reserved": "Reserved extra copies: excluded from analysis and Organize.",
     "admin.destination_help": "Destination is where Organize puts the Year/Month/Day folders. Same as source = inside the source folder itself. Duplicates always go to _Duplicates_ inside the source folder.",
     "admin.source_label_help": "Optional name shown in Source menus and Home Libraries.",

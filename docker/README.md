@@ -115,6 +115,13 @@ paths and add ` (2)`, ` (3)`, etc. without overwriting. Destination is not used
 for duplicates. The reserved tree is excluded from library tools; old `Duplicates`
 folders remain untouched and old journal/manifest Undo/Verify still works.
 
+Different-device destinations are detected from `st_dev` and require explicit
+acknowledgment before Save, enforced by the API too. Mount information identifies
+network sources/destinations for muted slower-move notices and coarse preview
+estimates. No mount, device, network or container privilege is added: the host
+continues mounting its own shares. Cross-device moves remain journaled
+copy/verify/remove-source operations; allow enough destination free space.
+
 Plain HTTP LAN Copy now tries the browser's textarea copy command after the
 Clipboard API; Ctrl+C guidance appears only if both fail. No HTTPS requirement,
 Internet dependency or CSP exception is added. Export archives remain encrypted;

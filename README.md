@@ -152,6 +152,13 @@ the extension; keepers stay put and existing files are never overwritten.
 Legacy `Duplicates` folders (and previous custom reserved folders) are left alone;
 old Undo/Verify operations continue using their journal/manifest paths.
 
+Destination is for Organize. A different filesystem is detected automatically
+using device IDs; Save requires an explicit acknowledgment of the slower,
+space-consuming copy/verify/remove-source move. Network disks are identified from
+mount information and marked on Home Libraries and every move preview. Previews
+include a coarse duration estimate, never a promise; see the documented
+[heuristic](app/README.md#move-cost-estimates). Local same-disk moves do not copy.
+
 Copy uses the Clipboard API where available, then a temporary read-only textarea
 and the browser's copy command on plain HTTP LAN addresses. Only if both fail does
 it select the visible value and show Ctrl+C guidance. Successful copies show a

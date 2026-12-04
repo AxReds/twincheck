@@ -9,6 +9,12 @@
     ]
   },
   "messages": {
+    "disk.estimate": "Durata stimata: {duration} (stima basata sui file principali indicizzati; il tempo reale può variare).",
+    "disk.instant_note": "Sorgente e destinazione sullo stesso disco: spostamenti istantanei, senza copia.",
+    "disk.network_note": "Disco di rete: gli spostamenti sono più lenti.",
+    "error.different_disk_ack_required": "Conferma l’avviso sul disco diverso prima di salvare questa destinazione.",
+    "disk.acknowledge": "Ho capito, usa questa destinazione",
+    "disk.different_warning": "Disco diverso: i file verranno copiati e poi rimossi dalla sorgente; è molto più lento e serve spazio libero nella destinazione.",
     "picker.duplicates_reserved": "Copie aggiuntive riservate: escluse da analisi e Organizza.",
     "admin.destination_help": "Destinazione indica dove Organizza crea le cartelle Anno/Mese/Giorno. Come la sorgente = dentro la cartella sorgente stessa. I duplicati vanno sempre in _Duplicates_ dentro la sorgente.",
     "admin.source_label_help": "Nome facoltativo nei menu Sorgente e in Librerie della Home.",

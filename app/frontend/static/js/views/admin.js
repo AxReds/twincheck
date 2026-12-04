@@ -149,15 +149,17 @@ function sourcesEditor(initial, { ownerId = '' } = {}) {
   const list = initial.map((s) => ({ ...s }));
   const box = h('div', { class: 'sources-editor settings-rc17-sources' });
   const sourcePath = (path) => path.startsWith('/') ? path : '/data/' + path;
-  const value = () => list.map((s) => ({ id: s.id, path: s.path, dest: s.dest || '', label: s.label || '' }));
+  const value = () => list.map((s) => ({ id: s.id, path: s.path, dest: s.dest || '', label: s.label || '',
+    different_disk_ack: Boolean(s.different_disk_ack) }));
   const overlapMessage = (error) => error.code === 'source_overlap_other_user' && error.params?.path && error.params?.owner
     ? t('admin.source_overlap', error.params) : error.message;
   const validate = async (changed = null) => {
     const snapshot = JSON.stringify(value());
     try {
-      await post('/api/admin/sources/validate', { owner_id: ownerId, sources: value() });
+      const response = await post('/api/admin/sources/validate', { owner_id: ownerId, sources: value() });
       if (snapshot !== JSON.stringify(value())) return false;
-      for (const source of list) {
+      for (const [index, source] of list.entries()) {
+        source.disk = response.disks?.[index];
         source.error = '';
         if (source.errorNode) { source.errorNode.hidden = true; source.errorNode.textContent = ''; }
       }
@@ -179,20 +181,27 @@ function sourcesEditor(initial, { ownerId = '' } = {}) {
       const dest = h('div', { class: 'source-destination' }, separate
         ? sourceCode(sourcePath(s.dest)) : h('span', { class: 'muted' }, t('admin.src_dest_same')),
         separate ? iconButton('admin.use_source', 'x', sourcePath(s.path), async () => {
-          s.dest = ''; await validate(s); render();
+          s.dest = ''; s.different_disk_ack = false; await validate(s); render();
         }) : null);
       const label = h('input', { type: 'text', value: s.label || '', 'aria-label': t('admin.src_label') + ' · ' + sourcePath(s.path) });
       label.addEventListener('input', () => { s.label = label.value; });
       const browseDest = button('admin.src_dest', async () => {
         const selected = await pickPath({ ...pickerOptions, purpose: 'folder', mode: 'folder',
           titleKey: 'settings_rc17.select_destination_folder', helpKey: 'settings_rc17.source_picker_help', confirmKey: 'settings_rc17.choose_folder' });
-        if (selected) { s.dest = selected.path; await validate(s); render(); }
+        if (selected) { s.dest = selected.path; s.different_disk_ack = false; await validate(s); render(); }
       }, 'secondary small');
       const errorId = 'source-error-' + Math.random().toString(36).slice(2);
       s.errorNode = h('small', { id: errorId, class: 'field-error', role: 'alert', hidden: !s.error },
         s.error ? [warningIcon(), ' ', s.error] : null);
       dest.setAttribute('aria-describedby', errorId);
-      return h('tr', {}, h('td', {}, sourceCode(sourcePath(s.path)), s.errorNode), h('td', {}, dest), h('td', {}, label),
+      const acknowledge = h('input', { type: 'checkbox', checked: Boolean(s.different_disk_ack) });
+      bindFieldValidation(acknowledge, (_, input) => !s.disk?.different_disk || input.checked ? '' : t('error.different_disk_ack_required'));
+      acknowledge.addEventListener('change', () => { s.different_disk_ack = acknowledge.checked; });
+      return h('tr', {}, h('td', {}, sourceCode(sourcePath(s.path)), s.errorNode),
+        h('td', {}, dest, s.disk?.different_disk ? [
+          h('p', { class: 'context-message warn' }, warningIcon(), ' ', t('disk.different_warning')),
+          field('disk.acknowledge', acknowledge)] : null,
+        s.disk?.network ? h('p', { class: 'muted' }, t('disk.network_note')) : null), h('td', {}, label),
         h('td', {}, h('div', { class: 'actions' }, browseDest,
           iconButton('common.remove', 'trash', s.label || s.path, () => { list.splice(i, 1); render(); }, true))));
     })) : h('p', { class: 'muted' }, t('admin.no_sources')),
@@ -206,8 +215,10 @@ function sourcesEditor(initial, { ownerId = '' } = {}) {
     }),
     h('p', { class: 'hint' }, t('admin.sources_rules')));
     box.querySelector('thead th:nth-child(3)')?.appendChild(h('small', { class: 'hint table-heading-help' }, t('admin.source_label_help')));
+    box.dispatchEvent(new Event('tc:validation', { bubbles: true }));
   };
   render();
+  if (list.length) validate().then(render).catch((error) => toast(error.message, 'error'));
   return { el: box, value, validate };
 }
 

@@ -2,6 +2,10 @@
 import tempfile
 import unittest
 import json
+import os
+from pathlib import Path
+from unittest import mock
+from types import SimpleNamespace
 
 from helpers import make_user
 from test_database import backends
@@ -9,9 +13,77 @@ from test_rc10 import instance
 from test_rc14 import library, wait_job, tree_hash
 from twincheck.db import manager as dbm
 from twincheck.services.dedupe import duplicates_folder_target
+from twincheck.fsutil import move_disk_info, mounts, network_filesystem
+from twincheck.services.moves import preview_disks
 
 
 class Rc20Jobs(unittest.TestCase):
+    def test_move_estimate_uses_file_count_and_bytes_for_cross_disk_network_moves(self):
+        core = SimpleNamespace(db=mock.Mock())
+        core.db.query.return_value = [{"id": 1, "size": 20 * 1024 ** 2}, {"id": 2, "size": 40 * 1024 ** 2}]
+        items = [{"plan_job_id": 9, "file_id": n, "kind": "organize", "src": "/data/source/a",
+                  "dst": "/data/destination/a"} for n in (1, 2)]
+        with mock.patch("twincheck.services.moves.move_disk_info", return_value={"different_disk": True, "network": True}):
+            estimate = preview_disks(core, items)
+        self.assertEqual(estimate, {"different_disk": True, "network": True, "files": 2,
+                                    "bytes": 60 * 1024 ** 2, "estimate_seconds": 7})
+        self.assertIsNone(preview_disks(core, [{**items[0], "kind": "meta_fill"}]))
+    def test_mountinfo_network_types_longest_mount_and_different_devices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, destination = root / "source", root / "destination"
+            source.mkdir()
+            destination.mkdir()
+            table_file = root / "mountinfo"
+            table_file.write_text(f"1 0 0:1 / / rw - ext4 /dev/test rw\n"
+                                  f"2 1 0:2 / {source} rw - nfs4 server:/synthetic rw\n"
+                                  f"3 1 0:3 / {destination} rw - cifs //server/synthetic rw\n")
+            table = mounts(str(table_file))
+            info = move_disk_info(str(source), str(destination / "new" / "nested"), table)
+            self.assertEqual(info, {"different_disk": False, "network": True,
+                                    "source_type": "nfs4", "destination_type": "cifs"})
+            real_stat = os.stat
+
+            def other_device(path, *args, **kwargs):
+                result = real_stat(path, *args, **kwargs)
+                if str(path).startswith(str(destination)):
+                    fields = list(result)
+                    fields[2] += 1
+                    return os.stat_result(fields)
+                return result
+
+            with mock.patch("twincheck.fsutil.os.stat", side_effect=other_device):
+                self.assertTrue(move_disk_info(str(source), str(destination), table)["different_disk"])
+            for kind in ("nfs", "nfs4", "cifs", "smb3", "fuse.sshfs", "sshfs", "9p", "ceph"):
+                self.assertTrue(network_filesystem(kind), kind)
+            for kind in ("ext4", "xfs", "btrfs", "tmpfs", None):
+                self.assertFalse(network_filesystem(kind), kind)
+
+    def test_different_disk_assignment_requires_explicit_boolean_acknowledgment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for params in backends(tmp):
+                with self.subTest(backend=params["type"]), instance(params) as inst:
+                    admin = inst.admin()
+                    (inst.data / "source").mkdir()
+                    (inst.data / "destination").mkdir()
+                    uid, _ = make_user(admin, "pippo", [])
+                    source = {"path": "source", "dest": "destination"}
+                    disk = {"different_disk": True, "network": True, "source_type": "nfs4", "destination_type": "cifs"}
+                    with mock.patch("twincheck.services.access.move_disk_info", return_value=disk), \
+                            mock.patch("twincheck.fsutil.move_disk_info", return_value=disk):
+                        preview = admin.post("/api/admin/sources/validate", {"owner_id": uid, "sources": [source]})
+                        self.assertEqual(preview.status, 200, preview.text)
+                        self.assertEqual(preview.json()["disks"], [disk])
+                        response = admin.patch(f"/api/admin/users/{uid}", {"sources": [source]})
+                        self.assertEqual(response.status, 400, response.text)
+                        self.assertEqual(response.json()["error"], "different_disk_ack_required")
+                        self.assertEqual(inst.core.user(uid)["sources"], [])
+                        response = admin.patch(f"/api/admin/users/{uid}", {"sources": [{**source, "different_disk_ack": "true"}]})
+                        self.assertEqual(response.status, 400)
+                        response = admin.patch(f"/api/admin/users/{uid}", {"sources": [{**source, "different_disk_ack": True}]})
+                        self.assertEqual(response.status, 200, response.text)
+                        self.assertTrue(inst.core.user(uid)["sources"][0]["different_disk_ack"])
+
     def test_duplicates_target_the_source_even_with_a_separate_organize_destination(self):
         area = {"path": "/data/pippo", "dest": "/data/organized"}
         self.assertEqual(duplicates_folder_target(area, "/data/pippo/Christmas/copy.jpg", "_Duplicates_"),
@@ -49,6 +121,10 @@ class Rc20Jobs(unittest.TestCase):
                     plan = user.post("/api/duplicates/plan").json()["job_id"]
                     self.assertEqual(wait_job(inst.core, plan)["status"], "completed")
                     item = user.get(f"/api/plans/{plan}").json()["items"][0]
+                    preview_disk = user.get(f"/api/plans/{plan}").json()["disk"]
+                    self.assertEqual(preview_disk["files"], 1)
+                    self.assertGreater(preview_disk["bytes"], 0)
+                    self.assertGreaterEqual(preview_disk["estimate_seconds"], 1)
                     self.assertTrue(item["dst"].endswith("pippo/_Duplicates_/" + duplicate["name"].replace(".jpg", " (3).jpg")), item)
                     job = user.post(f"/api/plans/{plan}/confirm", {"confirm": True}).json()["job_id"]
                     self.assertEqual(wait_job(inst.core, job)["status"], "completed")

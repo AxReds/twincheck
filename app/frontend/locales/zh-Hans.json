@@ -9,6 +9,12 @@
     ]
   },
   "messages": {
+    "disk.estimate": "预计时长：{duration}（根据已索引主文件估算；实际时间可能不同）。",
+    "disk.instant_note": "来源与目标位于同一磁盘：即时移动，无需复制。",
+    "disk.network_note": "网络磁盘：移动较慢。",
+    "error.different_disk_ack_required": "保存此目标位置前，请确认不同磁盘警告。",
+    "disk.acknowledge": "我已了解，使用此目标位置",
+    "disk.different_warning": "不同磁盘：文件将先复制，再从来源删除；这会慢得多，且目标位置需要可用空间。",
     "picker.duplicates_reserved": "保留的额外副本：不参与分析和整理。",
     "admin.destination_help": "目标位置用于整理工具创建年/月/日文件夹。“与来源相同”表示放在源文件夹内。重复文件始终移至来源内的_Duplicates_。",
     "admin.source_label_help": "在来源菜单和主页图库中显示的可选名称。",

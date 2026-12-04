@@ -7,16 +7,38 @@ from __future__ import annotations
 import json
 import os
 import hashlib
+import math
 
 from ..db.manager import log
 from ..db.schema import utcnow
-from ..fsutil import DUPLICATES_FOLDER, PathError, path_hash, sha256_file
+from ..fsutil import DUPLICATES_FOLDER, PathError, path_hash, sha256_file, move_disk_info, mounts
 from ..jobs import JobContext, register
 from ..mover import MoveError, move_file
 from . import access, review_state
 from .companions import group_directory, renamed_companion, stem
 from .dedupe import duplicates_folder_target, group_members
 from .scan import iter_dirs
+
+
+def preview_disks(core, items: list[dict]) -> dict | None:
+    moving = [item for item in items if item["dst"] and item["kind"] in ("organize", "dup_move", "undo_move")]
+    if not moving:
+        return None
+    table = mounts()
+    sizes = {row["id"]: row["size"] for row in core.db.query(
+        "SELECT f.id,f.size FROM files f JOIN plan_items p ON p.file_id=f.id WHERE p.plan_job_id=?",
+        (moving[0]["plan_job_id"],))}
+    result = {"network": False, "different_disk": False, "files": len(moving), "bytes": 0}
+    seconds = 0
+    for item in moving:
+        info = move_disk_info(item["src"], item["dst"], table)
+        size = sizes.get(item["file_id"], 0)
+        result["bytes"] += size
+        result["network"] |= info["network"]
+        result["different_disk"] |= info["different_disk"]
+        seconds += (0.1 + 2 * size / ((20 if info["network"] else 100) * 1024 ** 2)) if info["different_disk"] else (
+            0.05 if info["network"] else 0.003)
+    return {**result, "estimate_seconds": max(1, math.ceil(seconds))}
 
 
 def indexed_snapshot(app, db, owner: str, params: dict) -> dict:

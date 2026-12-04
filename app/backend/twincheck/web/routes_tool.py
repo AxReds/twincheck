@@ -215,6 +215,12 @@ def sources(req: Request):
             "path": disp(req, a["path"]), "path_rel": a["path_rel"], "dest": disp(req, a["dest"]),
             "path_container": a["path"], "dest_container": a["dest"],
             "same_as_source": a["path"] == a["dest"]} for user in users for a in access.areas(data_dir, user)]
+    from ..fsutil import move_disk_info
+    try:
+        for source in out:
+            source["disk"] = move_disk_info(source["path_container"], source["dest_container"])
+    except PathError as exc:
+        fail(400, exc.code)
     return JSONResponse({"sources": out, "can_browse": bool(out),
                          "scan_selection": None if all_libraries else _scan_selection(req)})
 
@@ -910,6 +916,11 @@ def plan(req: Request):
             found["n"] += 1
         else:
             summary.append({"kind": it["kind"], "status": it["status"], "n": 1})
+    from ..services.moves import preview_disks
+    try:
+        disk_preview = preview_disks(common.app(), items)
+    except PathError as exc:
+        fail(400, exc.code)
     items = items[off:off + lim]
     out = []
     for it in items:
@@ -926,7 +937,7 @@ def plan(req: Request):
     unfiltered_total = int(db.scalar("SELECT COUNT(*) FROM plan_items WHERE plan_job_id=?" +
                                     (" AND owner_id=?" if owner else ""), (j["id"], owner) if owner else (j["id"],)) or 0)
     return JSONResponse({"job": _job_public(req, j), "items": out, "summary": summary, "apply_jobs": applies,
-                         "preview": preview, "unfiltered_total": unfiltered_total,
+                         "preview": preview, "unfiltered_total": unfiltered_total, "disk": disk_preview,
                          "review_counts": _review_counts(_visible_reviews(req))[1],
                          "can_write": _can_write_job(req, j),
                          "can_confirm": _can_write_job(req, j) and j["status"] == "completed" and j["kind"] in APPLY_KIND

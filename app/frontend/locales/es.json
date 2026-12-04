@@ -9,6 +9,12 @@
     ]
   },
   "messages": {
+    "disk.estimate": "Duración estimada: {duration} (estimación basada en archivos principales indexados; el tiempo real puede variar).",
+    "disk.instant_note": "Origen y destino en el mismo disco: movimientos instantáneos, sin copia.",
+    "disk.network_note": "Disco de red: los movimientos son más lentos.",
+    "error.different_disk_ack_required": "Acepta el aviso de disco diferente antes de guardar este destino.",
+    "disk.acknowledge": "Entiendo, usar este destino",
+    "disk.different_warning": "Disco diferente: los archivos se copiarán y después se eliminarán del origen; es mucho más lento y requiere espacio libre en el destino.",
     "picker.duplicates_reserved": "Copias adicionales reservadas: excluidas del análisis y de Organizar.",
     "admin.destination_help": "Destino indica dónde Organizar crea las carpetas Año/Mes/Día. Igual que origen = dentro de la propia carpeta de origen. Los duplicados siempre van a _Duplicates_ dentro del origen.",
     "admin.source_label_help": "Nombre opcional en los menús Origen y Bibliotecas de Inicio.",

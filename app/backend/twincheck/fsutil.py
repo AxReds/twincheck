@@ -174,3 +174,37 @@ def same_device(a: str, b: str) -> bool | None:
         return os.stat(a).st_dev == os.stat(b).st_dev
     except OSError:
         return None
+
+
+def existing_parent(path: str) -> str:
+    current = os.path.realpath(path)
+    while True:
+        try:
+            os.stat(current)
+            return current
+        except FileNotFoundError:
+            parent = os.path.dirname(current)
+            if parent == current:
+                raise PathError("not_readable") from None
+            current = parent
+        except OSError:
+            raise PathError("not_readable") from None
+
+
+def network_filesystem(fstype: str | None) -> bool:
+    return bool(fstype and (fstype.startswith("fuse.") or fstype in {
+        "nfs", "nfs4", "cifs", "smb3", "smbfs", "sshfs", "9p", "ceph", "afs", "glusterfs", "davfs", "davfs2",
+    }))
+
+
+def move_disk_info(source: str, destination: str, table: list[dict] | None = None) -> dict:
+    src, dst = existing_parent(source), existing_parent(destination)
+    try:
+        different = os.stat(src).st_dev != os.stat(dst).st_dev
+    except OSError:
+        raise PathError("not_readable") from None
+    table = mounts() if table is None else table
+    source_type = (mount_for(src, table) or {}).get("fstype")
+    destination_type = (mount_for(dst, table) or {}).get("fstype")
+    return {"different_disk": different, "network": network_filesystem(source_type) or network_filesystem(destination_type),
+            "source_type": source_type, "destination_type": destination_type}

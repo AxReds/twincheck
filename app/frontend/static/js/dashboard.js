@@ -154,10 +154,12 @@ export async function renderDashboard(main, state, noSources) {
           class: volume.level === 'critical' ? 'crit' : volume.level === 'warning' ? 'warn' : '' }) : null,
         h('p', {}, t(libraries.every((library) => library.same_volume === true) ? 'dashboard.same_disk' :
           libraries.some((library) => library.same_volume === false) ? 'dashboard.different_disks' : 'common.na')),
+        libraries.some((library) => library.network) ? h('p', { class: 'muted network-disk' }, t('disk.network_note')) : null,
         h('details', { class: 'library-details' }, h('summary', {}, t('dashboard.details')),
           libraries.map((library) => h('section', { class: 'library-block' },
             h('h3', {}, library.library_label || (library.label.startsWith(library.owner + ': ') ?
               library.label.slice(library.owner.length + 2) : library.label)),
+            library.network ? h('p', { class: 'muted network-disk' }, t('disk.network_note')) : null,
             kv([['admin.col_user', library.owner], ['header.source', h('code', {}, library.source_path_container || library.source_path)],
               ['header.destination', library.same_as_source || (library.same_as_source == null && library.source_path === library.dest_path)
                 ? t('admin.src_dest_same') : h('code', {}, library.dest_path_container || library.dest_path)],

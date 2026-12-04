@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import secrets
 
-from ..fsutil import DUPLICATES_FOLDER, PathError, clean_relative, confine, is_within, overlap, path_hash
+from ..fsutil import DUPLICATES_FOLDER, PathError, clean_relative, confine, is_within, overlap, path_hash, move_disk_info
 
 ROLES = ("admin", "administrator", "user")
 ADMIN_ROLES = ("admin", "administrator")
@@ -217,7 +217,7 @@ def assignment_conflict(vault_data: dict, user_id: str, path: str, data_dir: str
     return None
 
 
-def validate_sources(vault_data: dict, user_id: str, sources: list[dict], data_dir: str) -> list[dict]:
+def validate_sources(vault_data: dict, user_id: str, sources: list[dict], data_dir: str, *, require_disk_ack: bool = True) -> list[dict]:
     """Normalise and validate a user's source list.
 
     Rules: every path exists under /data; no path traversal or symlink escape;
@@ -238,6 +238,13 @@ def validate_sources(vault_data: dict, user_id: str, sources: list[dict], data_d
             raise PathError("not_a_directory")
         clean.append({"id": s.get("id") or new_id("src"), "path": os.path.relpath(real, os.path.realpath(data_dir)),
                       "dest": os.path.relpath(dreal, os.path.realpath(data_dir)), "label": (s.get("label") or "").strip()[:80]})
+        acknowledged = s.get("different_disk_ack", False)
+        if not isinstance(acknowledged, bool):
+            raise PathError("invalid_value")
+        if move_disk_info(real, dreal)["different_disk"]:
+            if require_disk_ack and not acknowledged:
+                raise PathError("different_disk_ack_required")
+            clean[-1]["different_disk_ack"] = acknowledged
     mine = []
     for s in clean:
         for p in {s["path"], s["dest"]}:

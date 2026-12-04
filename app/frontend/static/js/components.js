@@ -270,6 +270,15 @@ export function unreadableNotice(count, paths = [], href) {
     paths.length ? [': ', h('code', {}, paths.join(' · '))] : null, ' — ', t('progress.unreadable_help'));
 }
 
+export function diskNotes(disk, { estimate = false } = {}) {
+  if (!disk) return null;
+  return h('div', { class: 'disk-notes' },
+    disk.different_disk ? h('p', { class: 'context-message warn' }, t('disk.different_warning')) : null,
+    disk.network ? h('p', { class: 'muted network-disk' }, t('disk.network_note')) : null,
+    !disk.different_disk && !disk.network ? h('p', { class: 'muted' }, t('disk.instant_note')) : null,
+    estimate ? h('p', { class: 'muted move-estimate' }, t('disk.estimate', { duration: fmt.duration(disk.estimate_seconds) })) : null);
+}
+
 export function tablePaging(userId, name, go) {
   const key = `tc-rows:${userId}:${name}`;
   let choice = '50';

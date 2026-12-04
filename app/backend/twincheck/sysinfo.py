@@ -10,7 +10,7 @@ import threading
 import time
 
 from . import VERSION
-from .fsutil import disk_usage, mount_for, mounts
+from .fsutil import disk_usage, mount_for, mounts, existing_parent, move_disk_info, PathError
 
 _START = time.time()
 _cpu_lock = threading.Lock()
@@ -260,18 +260,18 @@ def source_disks(settings, areas: list[dict], indexed_sizes: dict, display) -> l
     out = []
     for a in areas:
         src = volume(a["path"], settings.disk_warn, settings.disk_crit, table)
-        dst = volume(a["dest"], settings.disk_warn, settings.disk_crit, table) if os.path.exists(a["dest"]) else \
-            volume(os.path.dirname(a["dest"]), settings.disk_warn, settings.disk_crit, table)
-        same = None
+        same, network = None, False
         try:
-            ref = a["dest"] if os.path.exists(a["dest"]) else os.path.dirname(a["dest"])
-            same = os.stat(a["path"]).st_dev == os.stat(ref).st_dev
-        except OSError:
-            pass
+            destination = existing_parent(a["dest"])
+            info = move_disk_info(a["path"], a["dest"], table)
+            same, network = not info["different_disk"], info["network"]
+        except PathError:
+            destination = a["dest"]
+        dst = volume(destination, settings.disk_warn, settings.disk_crit, table)
         out.append({"source_id": a["id"], "label": a["label"], "library_label": a.get("library_label", a["label"]),
                     "source_path": display(a["path"]), "dest_path": display(a["dest"]),
                     "source_path_container": os.path.normpath(a["path"]), "dest_path_container": os.path.normpath(a["dest"]),
                     "same_as_source": os.path.normpath(a["path"]) == os.path.normpath(a["dest"]),
-                    "source": src, "dest": dst, "same_volume": same,
+                    "source": src, "dest": dst, "same_volume": same, "network": network,
                     "indexed_bytes": indexed_sizes.get((a.get("owner_id"), a["id"]), indexed_sizes.get(a["id"]))})
     return out

@@ -93,6 +93,26 @@ Their old manifest/journal paths remain valid for Verify and Undo. Existing vaul
 folder-name values are preserved for historical exclusion, not used for new moves;
 the reserved new name cannot be changed in Settings. No migration is needed.
 
+### Move Cost Estimates
+
+Source/Destination comparisons use `st_dev` on the selected folder or nearest
+existing destination ancestor. A different device requires an explicit checkbox
+before saving, checked again server-side; changing Destination clears it.
+Acknowledgment is saved with the assignment in the encrypted vault, not a schema
+change. Moves still use the journal's copy, SHA-256 verification and only then
+source removal across devices, never an unverified delete or an overwrite.
+
+The existing `/proc/self/mountinfo` parser selects the longest matching mount.
+NFS/NFS4, CIFS/SMB3/SMBFS, SSHFS/FUSE.*, 9p, Ceph, AFS, GlusterFS and DAVFS are
+marked as network disks in Libraries and move previews. Bind/multiple mounts
+remain distinguished by device IDs rather than by a guessed path prefix.
+The preview estimate uses indexed primary-file count/size: local same-device
+0.003 seconds/file; network same-device 0.05 seconds/file; cross-device
+0.1 seconds/file plus twice the indexed bytes divided by 100 MiB/s locally or
+20 MiB/s on a network. Round up, minimum one second. This models copy plus
+verification, not a benchmark. Companion/unindexed bytes, competing load and
+network conditions can add time. The UI explicitly calls it an estimate.
+
 `analyze_library` is a read-only, auto-resuming job started from the Analyze page. It runs the
 existing components in this order:
 

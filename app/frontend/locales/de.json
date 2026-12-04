@@ -9,6 +9,12 @@
     ]
   },
   "messages": {
+    "disk.estimate": "Geschätzte Dauer: {duration} (Schätzung anhand indizierter Hauptdateien; tatsächliche Zeit kann abweichen).",
+    "disk.instant_note": "Quelle und Ziel auf demselben Datenträger: sofortige Verschiebung, keine Kopie.",
+    "disk.network_note": "Netzlaufwerk: Verschiebungen sind langsamer.",
+    "error.different_disk_ack_required": "Bestätigen Sie den Hinweis zum anderen Datenträger, bevor Sie dieses Ziel speichern.",
+    "disk.acknowledge": "Verstanden, dieses Ziel verwenden",
+    "disk.different_warning": "Anderer Datenträger: Dateien werden kopiert und danach aus der Quelle entfernt; das ist deutlich langsamer und benötigt freien Platz am Ziel.",
     "picker.duplicates_reserved": "Reservierte Zusatzkopien: von Analyse und Organisieren ausgeschlossen.",
     "admin.destination_help": "Das Ziel enthält die von Organisieren erstellten Jahr/Monat/Tag-Ordner. Wie Quelle = im Quellordner selbst. Duplikate landen immer in _Duplicates_ im Quellordner.",
     "admin.source_label_help": "Optionaler Name in Quellmenüs und Bibliotheken auf der Startseite.",

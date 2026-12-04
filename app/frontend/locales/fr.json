@@ -9,6 +9,12 @@
     ]
   },
   "messages": {
+    "disk.estimate": "Durée estimée : {duration} (estimation basée sur les fichiers principaux indexés ; la durée réelle peut varier).",
+    "disk.instant_note": "Source et destination sur le même disque : déplacements instantanés, sans copie.",
+    "disk.network_note": "Disque réseau : les déplacements sont plus lents.",
+    "error.different_disk_ack_required": "Acceptez l’avertissement de disque différent avant d’enregistrer cette destination.",
+    "disk.acknowledge": "Je comprends, utiliser cette destination",
+    "disk.different_warning": "Disque différent : les fichiers seront copiés puis supprimés de la source ; cela est beaucoup plus lent et nécessite de l’espace libre à destination.",
     "picker.duplicates_reserved": "Copies supplémentaires réservées : exclues de l’analyse et de l’organisation.",
     "admin.destination_help": "La destination reçoit les dossiers Année/Mois/Jour créés par Organiser. Identique à la source = dans le dossier source. Les doublons vont toujours dans _Duplicates_ à la racine de la source.",
     "admin.source_label_help": "Nom facultatif affiché dans les menus Source et les bibliothèques de l’accueil.",

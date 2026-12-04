@@ -92,7 +92,7 @@ def validate_user_sources(req: Request):
         _target_user(req, owner)
     data = core.vault.snapshot()
     try:
-        sources = access.validate_sources(data, owner, sources, str(core.settings.data_dir))
+        sources = access.validate_sources(data, owner, sources, str(core.settings.data_dir), require_disk_ack=False)
     except PathError as exc:
         if exc.code == "source_overlap_other_user":
             from ..fsutil import overlap, clean_relative
@@ -106,7 +106,13 @@ def validate_user_sources(req: Request):
                                 if overlap(clean_relative(path), other):
                                     fail(400, exc.code, path=str(core.settings.data_dir / other), owner=user["username"])
         fail(400, exc.code)
-    return JSONResponse({"sources": sources})
+    from ..fsutil import move_disk_info
+    try:
+        disks = [move_disk_info(str(core.settings.data_dir / source["path"]), str(core.settings.data_dir / source["dest"]))
+                 for source in sources]
+    except PathError as exc:
+        fail(400, exc.code)
+    return JSONResponse({"sources": sources, "disks": disks})
 
 
 @router.post("/api/admin/users")
