@@ -71,6 +71,11 @@ Security dates, actual selected paths, SVG warning icons, labeled headings,
 text-only List and scoped-only Home captions. Organize safety fixtures now choose
 dates explicitly rather than depending on the obsolete No_date move behavior.
 No scenario is removed, skipped or weakened.
+The container kill/move fixture also keeps its 4,000 random-byte files and seeds
+explicit owner-confirmed index dates after metadata completes, rather than relying
+on No_date moves. It now checks metadata readiness, a planned move for every file
+and completion of the resumed job, in addition to the retained interrupted state,
+file-count and journal/temp-file checks. No file metadata is fabricated.
 
 The rc.20 local gate passes **222 unittest methods** in the SQLite run and the
 same full **222-method** run with authenticated isolated MariaDB 11.8.9 enabled
