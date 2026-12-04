@@ -404,7 +404,7 @@ export async function runRc13Regressions(page) {
     await page.locator('.settings-rc17-exclusion-add button').click();
     const patternError = page.locator('.settings-rc17-exclusion-add .field-error');
     await patternError.waitFor();
-    assert(await patternError.innerText() === '⚠ This pattern would exclude every name. Use a more specific pattern.',
+    assert((await patternError.innerText()).trim() === 'This pattern would exclude every name. Use a more specific pattern.',
       'invalid-pattern field feedback lost its warning icon or exact explanation');
     assert(await addPattern.getAttribute('aria-invalid') === 'true' && await page.locator('.exclusions-list tbody tr').count() === 7 &&
       await page.locator('.modal').count() === 0, 'invalid pattern was accepted or its inline error opened a dialog');

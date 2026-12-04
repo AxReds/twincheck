@@ -1,6 +1,6 @@
 // Administration: users, groups, sources, settings, database, audit, security.
 import { h, mount, button, field, table, modal, toast, badge, instant, actionAvailability,
-  bindFieldValidation, fieldError, clearFieldError, validateFields } from '../dom.js';
+  bindFieldValidation, fieldError, clearFieldError, validateFields, warningIcon } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post, patch, del } from '../api.js';
 import { kv, pager, comboBox, filterControls, pageHeader, inlineNote, passwordChecklist, copyControl } from '../components.js';
@@ -170,7 +170,7 @@ function sourcesEditor(initial, { ownerId = '' } = {}) {
       const source = changed || list.find((item) => item.path === error.params?.path || item.dest === error.params?.path) || list.at(-1);
       if (!source) throw error;
       source.error = overlapMessage(error);
-      if (source.errorNode) { source.errorNode.textContent = '⚠ ' + source.error; source.errorNode.hidden = false; }
+      if (source.errorNode) { mount(source.errorNode, warningIcon(), ' ', source.error); source.errorNode.hidden = false; }
       return false;
     }
   };
@@ -189,7 +189,8 @@ function sourcesEditor(initial, { ownerId = '' } = {}) {
         if (selected) { s.dest = selected.path; dest.value = selected.path; await validate(s); }
       });
       const errorId = 'source-error-' + Math.random().toString(36).slice(2);
-      s.errorNode = h('small', { id: errorId, class: 'field-error', role: 'alert', hidden: !s.error }, s.error ? '⚠ ' + s.error : '');
+      s.errorNode = h('small', { id: errorId, class: 'field-error', role: 'alert', hidden: !s.error },
+        s.error ? [warningIcon(), ' ', s.error] : null);
       dest.setAttribute('aria-describedby', errorId);
       return h('tr', {}, h('td', {}, sourceCode(sourcePath(s.path)), s.errorNode), h('td', {}, dest, browseDest), h('td', {}, label),
         h('td', {}, iconButton('common.remove', 'trash', s.label || s.path, () => { list.splice(i, 1); render(); }, true)));
@@ -339,9 +340,9 @@ export async function users(main, state) {
     })));
   const filters = settingsFilters({ search, role: filterRole, active }, load);
   shell(main, state, 'users', 'admin.users',
-    h('div', { class: 'settings-rc17-heading-actions' }, newAction('admin.new_user', () => editUser())),
     h('div', { class: 'filters' }, field('filters.search', search), field('admin.role', filterRole),
-      field('admin.col_state', active), filters.clear), list,
+      field('admin.col_state', active), filters.clear,
+      h('div', { class: 'filter-main-action' }, button('admin.new_user', () => editUser(), 'primary'))), list,
     state.perms.reassign_owner ? await ownersPanel() : null);
   load();
   const requested = new URLSearchParams(location.hash.split('?')[1] || '').get('edit');

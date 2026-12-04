@@ -1,5 +1,5 @@
 // Shared placements for transient feedback and page-state notes.
-import { h } from './dom.js';
+import { h, warningIcon } from './dom.js';
 import { t } from './i18n.js';
 
 export const NOTIFICATION_DURATION = 7000;
@@ -58,7 +58,8 @@ export function toast(text, kind = 'info', { global = false } = {}) {
     'aria-label': t('common.close'), onclick: dismiss }, h('span', { 'aria-hidden': 'true' }, '×'));
   const el = h('div', { class: 'toast ' + kind, role: kind === 'error' ? 'alert' : 'status',
     'aria-live': kind === 'error' ? 'assertive' : 'polite', 'aria-atomic': 'true' },
-    h('span', { class: 'toast-icon', 'aria-hidden': 'true' }, { ok: '✓', info: 'ⓘ', warn: '⚠', error: '⊗' }[kind]),
+    kind === 'warn' ? warningIcon() :
+      h('span', { class: 'toast-icon', 'aria-hidden': 'true' }, { ok: '✓', info: 'ⓘ', error: '⊗' }[kind]),
     h('div', {}, h('strong', { class: 'toast-title' }, t('toast.' + kind)), h('div', { class: 'toast-message' }, text)), close,
     progress);
   if (progress) progress.style.animationDuration = NOTIFICATION_DURATION + 'ms';

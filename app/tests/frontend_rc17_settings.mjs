@@ -251,7 +251,7 @@ export async function runRc17SettingsRegressions(page, base) {
     const usersIcon = await page.locator('.subnav a[href="#/admin/users"] svg').innerHTML();
     const groupsIcon = await page.locator('.subnav a[href="#/admin/groups"] svg').innerHTML();
     assert.notEqual(groupsIcon, usersIcon);
-    await page.locator('.settings-rc17-heading-actions button').click();
+    await page.getByRole('button', { name: 'New User', exact: true }).click();
     await page.locator('.settings-rc17-group-dialog input[type="text"]').fill('Synthetic Group');
     await page.locator('.settings-rc17-group-dialog input[type="checkbox"]').first().check();
     await page.locator('.modal > .actions').getByRole('button', { name: 'Create', exact: true }).click();

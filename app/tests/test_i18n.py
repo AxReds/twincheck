@@ -21,6 +21,13 @@ REQUIRED = ["en", "it", "es", "fr", "de", "pt-BR", "zh-Hans", "ja", "ru", "ar"]
 
 
 class Catalogue(unittest.TestCase):
+    def test_ui_uses_shared_svg_instead_of_warning_text_glyph(self):
+        frontend = APP_DIR / "frontend"
+        for folder in (frontend / "static", frontend / "locales"):
+            for path in folder.rglob("*"):
+                if path.suffix in {".js", ".html", ".json"}:
+                    self.assertNotIn(chr(0x26A0), path.read_text(), str(path))
+
     def test_dashboard_completed_jobs_have_no_repeated_adjacent_words(self):
         for code in REQUIRED:
             messages = json.loads((LOCALES / f"{code}.json").read_text())["messages"]

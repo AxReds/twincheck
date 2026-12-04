@@ -85,7 +85,7 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
       const response = (data, status = 200) => new Response(JSON.stringify(data), { status });
       if (url.pathname.startsWith('/api/locales/')) return fallback('../frontend/locales/' + url.pathname.split('/').at(-1) + '.json');
       if (url.pathname === '/api/admin/users/available') {
-        const available = !['taken-user', 'admin'].includes(url.searchParams.get('username').toLowerCase());
+        const available = !['taken-user', 'pippo', 'admin'].includes(url.searchParams.get('username').toLowerCase());
         return response({ available, ...(available ? {} : { reason: 'username_taken' }) });
       }
       if (url.pathname === '/api/admin/sources/validate') return harness.failSource
@@ -291,7 +291,8 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await token.blur();
     assert.equal(await token.getAttribute('aria-invalid'), 'true');
     const errorId = await token.getAttribute('aria-describedby');
-    assert.equal(await page.locator('#' + errorId).innerText(), '⚠ Type RESET in capital letters');
+    assert.equal((await page.locator('#' + errorId).innerText()).trim(), 'Type RESET in capital letters');
+    assert.equal(await page.locator('#' + errorId + ' svg.warning-icon[aria-hidden="true"]').count(), 1);
     await token.fill(''); await token.blur();
     assert.equal(await token.getAttribute('aria-invalid'), 'true');
     await token.fill(' '); await token.blur();
@@ -325,16 +326,31 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await cancel();
   });
 
+  await check('P132 New User is right-aligned on the equally tall filter row', async () => {
+    await page.evaluate(() => window.rc18Validation.renderUsers());
+    const geometry = await page.locator('.filters').evaluate(row => {
+      const button = row.querySelector('.filter-main-action button').getBoundingClientRect();
+      const controls = [...row.querySelectorAll('input,select')].map(node => node.getBoundingClientRect());
+      return { button, controls, row: row.getBoundingClientRect() };
+    });
+    assert.ok(geometry.button.x > Math.max(...geometry.controls.map(node => node.x)));
+    assert.ok(Math.abs(geometry.button.bottom - geometry.controls.at(-1).bottom) < 1);
+    assert.ok(Math.abs(geometry.button.height - geometry.controls.at(-1).height) <= 3);
+    assert.ok(Math.abs(geometry.row.right - geometry.button.right) < 1);
+  });
+
   await check('P85 asynchronous username availability appears under the field and has no toast', async () => {
     await newUser();
-    await username().fill('taken-user'); await username().blur();
+    await username().fill('pippo'); await username().blur();
     await page.waitForFunction(() => document.querySelector('.settings-rc17-user-dialog input')?.getAttribute('aria-invalid') === 'true');
     assert.match(await page.locator('.modal .field-error').innerText(), /already exists/);
     assert.equal(await page.locator('.toast').count(), 0);
-    await username().fill('available-user');
-    assert.equal(await username().getAttribute('aria-invalid'), 'true');
+    await username().fill('alessior');
+    assert.equal(await username().getAttribute('aria-invalid'), null);
     await username().blur();
-    assert.equal(await username().getAttribute('aria-invalid'), 'true');
+    await page.waitForFunction(() => window.rc18Validation.requests.some(r =>
+      r.path === '/api/admin/users/available' && r.query.username === 'alessior'));
+    assert.equal(await username().getAttribute('aria-invalid'), null);
     await submitUser().click();
     await page.locator('.modal-overlay').waitFor({ state: 'detached' });
   });
@@ -347,6 +363,8 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     assert.ok((await page.locator('.password-checklist').innerText()).includes('✗'));
     await password().blur();
     assert.equal(await password().getAttribute('aria-invalid'), 'true');
+    assert.equal(await password().locator('..').locator('.field-error').count(), 0);
+    assert.equal(await page.locator('.password-checklist').isVisible(), true);
     await password().fill('Strong-Fixture-123!');
     assert.equal(await password().getAttribute('aria-invalid'), null);
     assert.equal(await page.locator('.password-checklist li.ok').count(), 3);
@@ -361,7 +379,9 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await password().fill('weak');
     await submitUser().click({ force: true });
     assert.equal(await username().evaluate((input) => input === document.activeElement), true);
-    assert.equal(await page.locator('.modal .field-error').count(), 2);
+    assert.equal(await page.locator('.modal .field-error').count(), 1);
+    assert.equal(await password().getAttribute('aria-invalid'), 'true');
+    assert.ok((await page.locator('.password-checklist').innerText()).includes('✗'));
     await password().press('Enter');
     assert.equal(await username().evaluate((input) => input === document.activeElement), true);
     assert.equal(await page.evaluate(() => window.rc18Validation.requests.filter((r) => r.path === '/api/admin/users' && r.method === 'POST').length), before);
@@ -423,6 +443,17 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
       return (high + 0.05) / (low + 0.05);
     };
     assert.ok(contrast(values.color, values.background) >= 4.5);
+    const warning = await page.locator('.field-error .warning-icon').evaluate(node => ({
+      foreground: getComputedStyle(node).color,
+      background: getComputedStyle(node.closest('.modal')).backgroundColor,
+      mark: getComputedStyle(node.querySelector('.warning-mark')).fill,
+      width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height,
+      hidden: node.getAttribute('aria-hidden'),
+    }));
+    assert.ok(contrast(warning.foreground, warning.background) >= 3, warning);
+    assert.ok(contrast(warning.foreground, warning.mark) >= 3, warning);
+    assert.equal(warning.width, 16); assert.equal(warning.height, 16);
+    assert.equal(warning.hidden, 'true');
     const violations = await page.evaluate(() => {
       const walk = (rules, forced = false) => [...rules].flatMap((rule) => rule.cssRules
         ? walk(rule.cssRules, forced || /forced-colors/.test(rule.conditionText || ''))
@@ -520,7 +551,8 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await page.locator('.picker-dialog .actions .primary').click();
     await page.locator('.picker-dialog').waitFor({ state: 'detached' });
     await page.waitForFunction(() => document.querySelector('.sources-editor .field-error')?.hidden === false);
-    assert.equal(await page.locator('.sources-editor .field-error').innerText(), '⚠ Overlaps /data/pippo (pippo)');
+    assert.equal((await page.locator('.sources-editor .field-error').innerText()).trim(), 'Overlaps /data/pippo (pippo)');
+    assert.equal(await page.locator('.sources-editor .field-error svg.warning-icon').count(), 1);
     assert.equal(await page.locator('.settings-rc17-inline-error').isVisible(), false);
     assert.equal(await page.evaluate(() => window.rc18Validation.requests.some((r) => r.path === '/api/admin/sources/validate')), true);
     await page.evaluate(() => { window.rc18Validation.failSource = false; });

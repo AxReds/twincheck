@@ -179,6 +179,13 @@ Wrong-password responses clear that password field and retain its error through
 typing/blur until a successful submit. Typed confirmations require an
 exact, case-sensitive token and explain why Confirm is disabled.
 
+In rc.20 rejected non-secret values (including username uniqueness) clear their
+server error immediately when edited and revalidate on blur. Only passwords keep
+server errors while retyping. A visible password checklist owns local failed rules,
+without repeating them below the field. Shared warning icons are filled 16px SVGs
+with theme-aware amber fill and a dark exclamation mark, not font-dependent glyphs.
+New User belongs at the right of the Users filter row, above the table.
+
 Dialog/wizard actions follow DOM and visual order: primary, Back when present,
 Cancel. Unavailable primary actions use `aria-disabled`, never HTML `disabled`,
 so Tab from the last field reaches the primary action. Enter/click/Space on an

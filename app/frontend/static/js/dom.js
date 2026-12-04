@@ -8,7 +8,7 @@ const listeners = new WeakMap();
 const availabilityGuards = new WeakMap();
 const validations = new WeakMap();
 const fieldErrors = new WeakMap();
-const serverErrors = new WeakSet();
+const serverErrors = new WeakMap();
 const intentClasses = ['primary', 'secondary', 'danger', 'icon'];
 
 function buttonClass(value = '') {
@@ -72,6 +72,13 @@ export function svg(tag, attrs, children = []) {
   for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
   for (const child of children) element.append(child instanceof Node ? child : document.createTextNode(child));
   return element;
+}
+
+export function warningIcon() {
+  return svg('svg', { class: 'warning-icon', viewBox: '0 0 16 16', 'aria-hidden': 'true', focusable: 'false' }, [
+    svg('path', { d: 'M7.1 1.5a1 1 0 0 1 1.8 0l6.5 12A1 1 0 0 1 14.5 15h-13a1 1 0 0 1-.9-1.5Z', fill: 'currentColor' }),
+    svg('path', { class: 'warning-mark', d: 'M7 5h2v5H7zm0 6h2v2H7z' }),
+  ]);
 }
 
 function reconcile(current, next) {
@@ -152,9 +159,8 @@ export function field(labelKey, input, hintKey) {
 
 export function clearFieldError(input) {
   const error = fieldErrors.get(input);
-  if (!error) return;
-  error.remove();
-  const described = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter((id) => id && id !== error.id);
+  error?.remove();
+  const described = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter((id) => id && id !== error?.id);
   if (described.length) input.setAttribute('aria-describedby', described.join(' '));
   else input.removeAttribute('aria-describedby');
   input.removeAttribute('aria-invalid');
@@ -167,15 +173,22 @@ export function fieldError(input, message, { clear = false, focus = false, serve
   clearFieldError(input);
   if (clear) input.value = '';
   if (!message) return;
+  if (!server && input.value && input.dataset.passwordChecklist) {
+    input.setAttribute('aria-invalid', 'true');
+    input.dispatchEvent(new Event('tc:validation', { bubbles: true }));
+    return;
+  }
+  if (server && input.dataset.passwordChecklist) document.getElementById(input.dataset.passwordChecklist).hidden = true;
   const error = h('small', { class: 'field-error', id: 'error-' + Math.random().toString(36).slice(2), role: 'alert' },
-    h('span', { class: 'field-error-icon', 'aria-hidden': 'true' }, '⚠'), ' ', message);
+    warningIcon(), ' ', message);
   input.setAttribute('aria-invalid', 'true');
   input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), error.id].filter(Boolean).join(' '));
   const wrapper = input.closest('.field');
   if (wrapper) wrapper.insertBefore(error, wrapper.querySelector(':scope > .hint'));
   else input.after(error);
   fieldErrors.set(input, error);
-  if (server) serverErrors.add(input);
+  if (server) serverErrors.set(input, { value: input.value,
+    secret: input.type === 'password' || /password/.test(input.autocomplete) });
   input.dispatchEvent(new Event('tc:validation', { bubbles: true }));
   if (focus) input.focus();
   return error;
@@ -193,7 +206,9 @@ export function bindFieldValidation(input, validate) {
       else clearFieldError(input);
     });
     input.addEventListener('input', () => {
-      if (!serverErrors.has(input) && fieldErrors.has(input) && !validations.get(input)(input.value, input)) clearFieldError(input);
+      const rejected = serverErrors.get(input);
+      if (rejected && !rejected.secret && input.value !== rejected.value) clearFieldError(input);
+      else if (!rejected && input.getAttribute('aria-invalid') === 'true' && !validations.get(input)(input.value, input)) clearFieldError(input);
     });
   }
   return {

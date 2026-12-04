@@ -115,7 +115,10 @@ export function passwordChecklist(input, { username = () => '', minLength = 12, 
     ];
   };
   const neutral = h('p', { class: 'hint password-empty' }, t(generated ? 'admin.password_generated' : 'setup.password_rules'));
-  const checklist = h('ul', { class: 'password-checklist', 'aria-label': t('admin.password_check.title') });
+  const checklist = h('ul', { id: 'password-rules-' + Math.random().toString(36).slice(2),
+    class: 'password-checklist', 'aria-label': t('admin.password_check.title') });
+  input.dataset.passwordChecklist = checklist.id;
+  input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), checklist.id].filter(Boolean).join(' '));
   const render = () => {
     neutral.hidden = Boolean(input.value);
     checklist.hidden = !input.value;

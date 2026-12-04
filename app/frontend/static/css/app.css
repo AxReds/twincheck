@@ -5,6 +5,7 @@
   color-scheme: light;
   --radius: 8px; --gap: 0.75rem; --action-gap: 0.75rem; --app-icon-size: 1.2rem; --card-shadow: 0 2px 6px #1f23280a; font-size: 15px;
   --field-error-bg: #fdecec;
+  --warning-icon: #ad6500; --warning-mark: #171c24;
 }
 :root[data-theme="dark"] {
   --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --card: #151b23; --line: #3d444d; --accent: #4493f8; --accent-fg: #0d1117;
@@ -12,6 +13,7 @@
   color-scheme: dark;
   --card-shadow: none;
   --field-error-bg: #3a1f22;
+  --warning-icon: #e3a32b;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]):not([data-theme="dark"]) {
@@ -20,6 +22,7 @@
     color-scheme: dark;
     --card-shadow: none;
     --field-error-bg: #3a1f22;
+    --warning-icon: #e3a32b;
   }
 }
 * { box-sizing: border-box; }
@@ -136,13 +139,15 @@ td.actions > .btn { margin: 0.15rem; }
 .link { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0; font: inherit; }
 .tab { border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 6px; padding-block: 0.3rem; padding-inline: 0.8rem; cursor: pointer; font: inherit; }
 input, select, textarea { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding-block: 0.3rem; padding-inline: 0.5rem; max-inline-size: 100%; }
+.filters input, .filters select { min-block-size: 2.2rem; }
 .form { display: grid; gap: var(--gap); max-inline-size: 48rem; }
 .form.inline { display: flex; flex-wrap: wrap; }
 .field { display: grid; gap: 0.2rem; }
 .field label { font-weight: 600; }
 .hint { color: var(--muted); font-size: 0.9em; }
 .field-error { display: block; color: var(--crit); font-size: 0.9rem; margin-block-start: 0.2rem; }
-.field-error-icon { font-size: var(--app-icon-size); }
+.warning-icon { inline-size: 16px; block-size: 16px; flex: 0 0 16px; vertical-align: middle; color: var(--warning-icon); }
+.warning-mark { fill: var(--warning-mark); }
 input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { background: var(--field-error-bg); }
 @media (forced-colors: active) {
   input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border: 3px solid Mark; }
@@ -168,6 +173,7 @@ input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="
 .filters, .actions, .form.inline { align-items: end; }
 .filters > .field { min-inline-size: 0; max-inline-size: 100%; }
 .filters select { inline-size: fit-content; max-inline-size: 100%; }
+.filter-main-action { margin-inline-start: auto; }
 .filter-apply.pending { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .exclusions-list { max-inline-size: 100%; }
 .exclusions-list td .actions { margin: 0; }

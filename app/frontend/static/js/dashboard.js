@@ -1,4 +1,4 @@
-import { h, mount, table, instant, dataView, svg, field, toast } from './dom.js';
+import { h, mount, table, instant, dataView, svg, field, toast, warningIcon } from './dom.js';
 import { t, fmt } from './i18n.js';
 import { get } from './api.js';
 import { poll, kv, libraryScope, jobLabel, inlineNote, pageHeader } from './components.js';
@@ -19,7 +19,7 @@ function readSnapshot(scope, current) {
 
 export function analysisNotice(status) {
   const note = inlineNote(
-    h('span', {}, h('span', { class: 'warning-icon', 'aria-hidden': 'true' }, '⚠'), ' ', t('dashboard.analysis_needed'),
+    h('span', {}, warningIcon(), ' ', t('dashboard.analysis_needed'),
       ' · ', t('analysis.reason.' + (status.reason || 'never_analyzed'))),
     h('a', { class: 'btn secondary small', href: '#/analyze' }, t('scan.analyze_library')));
   note.classList.add('analysis-needed');
