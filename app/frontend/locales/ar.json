@@ -9,6 +9,8 @@
     ]
   },
   "messages": {
+    "meta.no_writing_preview": "لا تتوفر معاينة لكتابة البيانات الوصفية بعد.",
+    "progress.unreadable_files": {"zero": "{count} ملفات غير قابلة للقراءة", "one": "{count} ملف غير قابل للقراءة", "two": "{count} ملفان غير قابلين للقراءة", "few": "{count} ملفات غير قابلة للقراءة", "many": "{count} ملفًا غير قابل للقراءة", "other": "{count} ملف غير قابل للقراءة"},
     "filters.none_active": "لا يوجد عامل تصفية نشط",
     "common.actions": "الإجراءات",
     "security.csv_utc": "تستخدم صادرات CSV طوابع ISO-8601 UTC ‏(Z) في عمود time_utc.",

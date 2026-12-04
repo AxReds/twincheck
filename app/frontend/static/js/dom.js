@@ -87,6 +87,13 @@ export function warningIcon() {
   ]);
 }
 
+export function sourcePathText(path) {
+  const split = Math.ceil(path.length / 2);
+  return h('span', { class: 'source-path', title: path, 'aria-label': path },
+    h('span', { class: 'source-path-start' }, path.slice(0, split)),
+    h('span', { class: 'source-path-end' }, h('bdi', { dir: 'ltr' }, path.slice(split))));
+}
+
 function reconcile(current, next) {
   if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) {
     current.replaceWith(next);

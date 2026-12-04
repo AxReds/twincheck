@@ -156,7 +156,8 @@ export async function runRc18ProgressRegressions(page, theme) {
       holder.remove();
       scenarios += 5;
 
-      jobs = [{ id: 76, kind: 'analyze_library', status: 'completed', result: { scan: { unreadable: 1 } }, progress_done: 3 },
+      jobs = [{ id: 76, kind: 'analyze_library', status: 'completed', result: { scan: { unreadable: 1 } },
+        unreadable_paths: ['library/locked.jpg'], progress_done: 3 },
         { id: 75, kind: 'analyze_library', status: 'running', progress_done: 1, progress_total: 3 },
         { id: 74, kind: 'analyze_library', status: 'completed', progress_done: 3 }];
       history.replaceState(null, '', '#/analyze?scope=user');
@@ -170,7 +171,13 @@ export async function runRc18ProgressRegressions(page, theme) {
       location.hash = allJobs.hash;
       await wait(() => document.querySelectorAll('main .job-card').length === 3, 'Jobs page lost full history');
       assert(document.querySelector('.job-numbering').textContent === t('progress.global_numbers'), 'Global numbering help missing');
-      assert(document.querySelector('.job-meta').textContent.includes(t('progress.unreadable_help')), 'Unreadable job result lacks explanation');
+      const unreadable = document.querySelector('.job-card > .unreadable-help');
+      assert(unreadable?.textContent.includes(t('progress.unreadable_help')) &&
+        unreadable.textContent.includes('library/locked.jpg') && unreadable.textContent.includes('1 unreadable file'),
+        'Unreadable job result lacks its own contextual file line');
+      assert(parseFloat(getComputedStyle(unreadable).fontSize) === parseFloat(getComputedStyle(document.documentElement).fontSize),
+        'Unreadable explanation is still tiny text');
+      assert(!document.querySelector('.job-meta').textContent.includes(t('progress.unreadable_help')), 'Unreadable help remains in counters');
       const reset = components.jobCard({ id: 78, kind: 'reset_analysis', status: 'completed', params: { target_username: 'pippo' } });
       assert(reset.textContent.includes('Job #78') && reset.textContent.includes('pippo'), 'Reset label omits global ID or target username');
       const maintenance = components.jobCard({ id: 79, kind: 'remove_orphan_analysis', status: 'running' });

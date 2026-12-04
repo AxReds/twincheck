@@ -1,5 +1,5 @@
 // Tool pages: home, scan, duplicates, metadata, organise, plans, report & undo, jobs, logs, personal settings.
-import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability, bindFieldValidation, validateFields, fieldError, clearFieldError } from '../dom.js';
+import { h, mount, button, field, table, modal, toast, badge, instant, dataView, actionAvailability, bindFieldValidation, validateFields, fieldError, clearFieldError, sourcePathText } from '../dom.js';
 import { t, fmt, has } from '../i18n.js';
 import { get, post } from '../api.js';
 import { jobList, jobCard, jobLabel, verificationBreakdown, verificationScope, observeJobs, sourceSelect, kv, pager, poll, jobBadge, stepGuide, waitForJob, databaseNotice, comboBox, tablePaging, analysisSummary, refreshBlocked, pageFilters, filterControls, libraryScope, inlineNote, pageHeader, passwordChecklist, helpDetails } from '../components.js';
@@ -108,7 +108,11 @@ export async function scan(main, state) {
           activeJob ? 'job.waiting_for_job' : 'scan.choose_folder'));
   };
   const updateSelection = () => {
-    adhocLabel.textContent = state.scanPath === null ? '' : state.scanPath;
+    const source = selectedSource();
+    const path = state.scanPath === null ? '' : source?.path_container
+      ? source.path_container + state.scanPath.slice(source.path_rel.length)
+      : '/data/' + state.scanPath.replace(/^\/data\/?/, '');
+    mount(adhocLabel, path ? sourcePathText(path) : null);
     noSelection.hidden = state.scanPath !== null;
     select.value = selectedSource()?.id || '';
     updateAvailability();
@@ -129,7 +133,7 @@ export async function scan(main, state) {
       t('dashboard.files'), ': ', fmt.number(allLibraries.files.total), ' · ', t('dashboard.media', allLibraries.files)),
       table(['dashboard.library', 'admin.col_user', 'dashboard.indexed_size'], allLibraries.libraries.map((library) =>
         h('tr', {}, h('td', {}, library.label), h('td', {}, library.owner), h('td', {}, fmt.bytes(library.indexed_bytes)))))) : null,
-    sources.length ? field('scan.source', select) : noSources(state, 'analyze'),
+    sources.length ? h('div', { class: 'source-selection-row' }, field('scan.source', select),
     sources.length && canBrowse ? button('scan.change_folder', async () => {
       const path = await pickPath('folder');
       if (path) {
@@ -137,7 +141,7 @@ export async function scan(main, state) {
         if (!selectedSource()) state.scanPath = null;
         updateSelection();
       }
-    }) : null,
+    }) : null) : noSources(state, 'analyze'),
     sources.length ? h('p', {}, t('scan.adhoc_selected'), ' ', adhocLabel) : null, sources.length ? noSelection : null,
     h('div', { class: 'actions' },
       analyzeButton = button('scan.analyze_library', (event) => {
@@ -293,9 +297,10 @@ export async function metadata(main, state, [view] = []) {
   const reviewFills = Number(data.review_writable_fields ?? 0);
   const noWrites = t('meta.nothing_to_write');
   const queue = h('section', { class: 'review-queue' });
-  const automatic = h('a', { class: 'btn primary' }, t('job.open_plan'));
+  const automatic = h('a', { class: 'btn secondary' }, t('job.open_plan'));
   if (data.plan_job_id) listReturnLink(automatic, '#/plans/' + data.plan_job_id);
-  actionAvailability(automatic, writable && flowStatus.exists && fills > 0, writable ? noWrites : t('error.library_owner_only'));
+  actionAvailability(automatic, writable && flowStatus.exists && fills > 0 && Boolean(data.plan_job_id),
+    !writable ? t('error.library_owner_only') : !data.plan_job_id ? t('meta.no_writing_preview') : noWrites);
   const write = button('review.write_plan', (event) => startJob('/api/review/plan', { scope }, openPlanWhenReady, event.currentTarget), 'primary');
   actionAvailability(write, writable && flowStatus.exists && reviewFills > 0, writable ? noWrites : t('error.library_owner_only'));
   page(main, 'meta.title', 'meta.intro',
@@ -308,12 +313,11 @@ export async function metadata(main, state, [view] = []) {
     queue,
     h('div', { class: 'automatic-fills' },
       h('h2', {}, fills + reviewFills > 0 ? t('meta.fields_to_write', { count: fills + reviewFills }) : noWrites),
-      automatic),
+      h('div', { class: 'actions' }, automatic, write)),
     h('details', { class: 'panel metadata-help' }, h('summary', {}, t('meta.how_completion_works')),
       h('p', { class: 'hint' }, t('review.short_date_help')), h('p', { class: 'hint' }, t('review.write_help')),
       h('ul', { class: 'rules' }, ['meta.rule_copy', 'meta.rule_never_invent', 'meta.rule_never_overwrite', 'meta.rule_conflicts', 'meta.rule_video_utc', 'meta.rule_backup']
-        .map((k) => h('li', {}, t(k))))),
-    h('div', { class: 'actions' }, write));
+        .map((k) => h('li', {}, t(k))))));
   return reviewQueue(queue, state, { embedded: true, scope, flowStatus, canWrite: writable });
 }
 

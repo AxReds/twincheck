@@ -9,6 +9,8 @@
     ]
   },
   "messages": {
+    "meta.no_writing_preview": "Todavía no hay una vista previa de escritura de metadatos.",
+    "progress.unreadable_files": {"one": "{count} archivo ilegible", "many": "{count} archivos ilegibles", "other": "{count} archivos ilegibles"},
     "filters.none_active": "No hay filtros activos",
     "common.actions": "Acciones",
     "security.csv_utc": "Las exportaciones CSV usan fechas ISO-8601 UTC (Z), en la columna time_utc.",

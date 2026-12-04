@@ -9,6 +9,8 @@
     ]
   },
   "messages": {
+    "meta.no_writing_preview": "Предпросмотр записи метаданных пока недоступен.",
+    "progress.unreadable_files": {"one": "{count} нечитаемый файл", "few": "{count} нечитаемых файла", "many": "{count} нечитаемых файлов", "other": "{count} нечитаемого файла"},
     "filters.none_active": "Нет активных фильтров",
     "common.actions": "Действия",
     "security.csv_utc": "Экспорт CSV использует метки ISO-8601 UTC (Z) в столбце time_utc.",

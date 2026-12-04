@@ -89,6 +89,8 @@ def table_rules(page):
     failures = page.evaluate("""() => [...document.querySelectorAll('table')].filter(table => table.getClientRects().length)
       .flatMap(table => {
         const failures = [];
+        for (const header of table.querySelectorAll('thead th'))
+          if (!header.textContent.trim()) failures.push('Empty table header');
         for (const cell of table.querySelectorAll('th,td')) {
           const style = getComputedStyle(cell);
           if (style.verticalAlign !== 'middle' || style.wordBreak === 'break-all' || style.overflowWrap === 'anywhere')
@@ -491,6 +493,11 @@ def main():
                                         assert page.locator(".password-checklist li").count() == 3
                                         page.locator('input[autocomplete="new-password"]').first.fill("")
                                         assert page.locator(".password-checklist li.ok").count() == 0
+                                    if route == "metadata":
+                                        group = page.locator(".automatic-fills")
+                                        assert group.locator('a.secondary').count() == 1
+                                        assert group.locator('button.primary').count() == 1
+                                        assert group.bounding_box()["y"] < page.locator(".metadata-help").bounding_box()["y"]
                                     if route == "home":
                                         heights = home_geometry(page)
                                         if home_heights is not None:

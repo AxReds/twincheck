@@ -9,6 +9,8 @@
     ]
   },
   "messages": {
+    "meta.no_writing_preview": "Noch keine Vorschau zum Schreiben von Metadaten verfügbar.",
+    "progress.unreadable_files": {"one": "{count} unlesbare Datei", "other": "{count} unlesbare Dateien"},
     "filters.none_active": "Kein Filter aktiv",
     "common.actions": "Aktionen",
     "security.csv_utc": "CSV-Exporte verwenden ISO-8601-UTC-Zeitstempel (Z) in der Spalte time_utc.",

@@ -1,10 +1,13 @@
 """Focused release-candidate regressions against synthetic libraries."""
 import tempfile
 import unittest
+import json
 
 from helpers import make_user
 from test_database import backends
 from test_rc10 import instance
+from test_rc14 import library
+from twincheck.db import manager as dbm
 
 
 class Rc20Jobs(unittest.TestCase):
@@ -26,3 +29,19 @@ class Rc20Jobs(unittest.TestCase):
                     self.assertEqual(result["status_counts"], {"completed": 2, "failed": 1, "paused": 1, "all": 4, "open": 1})
                     self.assertEqual(user.get("/api/jobs?kind=scan&status=all").json()["total"], 4)
                     self.assertEqual(admin.get("/api/jobs?kind=scan").json()["status_counts"]["all"], 5)
+
+    def test_unreadable_results_name_the_file_without_exposing_other_libraries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for params in backends(tmp):
+                with self.subTest(backend=params["type"]), instance(params) as inst:
+                    uid, user, _ = library(inst, inst.admin(), "pippo", 3920)
+                    job = inst.core.db.scalar("SELECT MAX(id) FROM jobs WHERE owner_id=?", (uid,))
+                    path = inst.core.db.scalar("SELECT MIN(cur_path) FROM files WHERE owner_id=?", (uid,))
+                    inst.core.db.execute("UPDATE files SET phase_hash='error' WHERE cur_path=?", (path,))
+                    inst.core.db.execute("UPDATE jobs SET result=? WHERE id=?", (json.dumps({"scan": {"unreadable": 1}}), job))
+                    dbm.log(inst.core.db, "FILE_UNREADABLE", owner_id=uid, job_id=job, path=path, error="Permission denied")
+                    population = user.get("/api/metadata/results").json()["population"]
+                    self.assertEqual(population["unreadable"], 1)
+                    self.assertTrue(population["unreadable_paths"][0].endswith("synthetic-0.jpg"))
+                    self.assertEqual(population["analysis_job_id"], job)
+                    self.assertEqual(user.get(f"/api/jobs/{job}").json()["unreadable_paths"], population["unreadable_paths"])

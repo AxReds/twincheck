@@ -205,6 +205,13 @@ status/paging but after ownership/type filters, and explains inactive Clear Filt
 Job preview links are secondary outline actions. The compact Jobs-table redesign
 is deferred until after 1.0.1; rc.20 retains the current job cards.
 
+Analyze displays the actual selected container path with middle ellipsis and a
+tooltip, not the source label. Unreadable analysis/metadata results name sample
+files and link to Diagnostics on a separate normal-size permissions-help line.
+Metadata has explicit table headings and keeps its final message, secondary Open
+Preview and primary Preview Writing together before the explanatory disclosure.
+Missing previews and unwritable fields give separate disabled-action reasons.
+
 Dialog/wizard actions follow DOM and visual order: primary, Back when present,
 Cancel. Unavailable primary actions use `aria-disabled`, never HTML `disabled`,
 so Tab from the last field reaches the primary action. Enter/click/Space on an

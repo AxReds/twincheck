@@ -9,6 +9,8 @@
     ]
   },
   "messages": {
+    "meta.no_writing_preview": "メタデータ書き込みのプレビューはまだありません。",
+    "progress.unreadable_files": {"other": "読み取れないファイル{count}件"},
     "filters.none_active": "有効なフィルターはありません",
     "common.actions": "操作",
     "security.csv_utc": "CSVはtime_utc列にISO-8601 UTC（Z）の日時を出力します。",

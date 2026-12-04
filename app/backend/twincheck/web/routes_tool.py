@@ -210,6 +210,7 @@ def sources(req: Request):
     users = core.vault.snapshot()["users"].values() if all_libraries else [req.user]
     out = [{"id": a["id"], "owner_id": user["id"], "label": (user["username"] + ": " if all_libraries else "") + a["label"],
             "path": disp(req, a["path"]), "path_rel": a["path_rel"], "dest": disp(req, a["dest"]),
+            "path_container": a["path"], "dest_container": a["dest"],
             "same_as_source": a["path"] == a["dest"]} for user in users for a in access.areas(data_dir, user)]
     return JSONResponse({"sources": out, "can_browse": bool(out),
                          "scan_selection": None if all_libraries else _scan_selection(req)})
@@ -295,6 +296,14 @@ def _job_public(req: Request, j: dict) -> dict:
         target = common.app().user((params.get("options") or {}).get("owner"))
         out["params"]["target_username"] = target["username"] if target else None
     out["result"] = json.loads(j["result"]) if j.get("result") else None
+    if j["kind"] == "analyze_library" and out["result"] and out["result"].get("scan", {}).get("unreadable"):
+        paths = []
+        for row in need_db().query("SELECT params FROM run_log WHERE job_id=? AND event='FILE_UNREADABLE' ORDER BY id LIMIT 20", (j["id"],)):
+            path = json.loads(row["params"] or "{}").get("path")
+            if isinstance(path, str) and (is_admin(req) or access.can_change_file(
+                    common.app().settings.data_dir.as_posix(), req.user, {"owner_id": j["owner_id"], "path": path})):
+                paths.append(disp(req, path))
+        out["unreadable_paths"] = paths[:3]
     if j["kind"] == "verify" and out["result"] is not None:
         out["result"] = _verification_public(out["result"], params.get("scope", "user"))
     u = common.app().user(j["owner_id"]) if j["owner_id"] else None
@@ -1074,6 +1083,9 @@ def _analysis_population(req: Request, latest: dict | None, reviews: list[dict],
     return {"analysed": analysed, "not_analysed": len(files) - analysed,
             "analysis_unreadable": int((result.get("scan") or {}).get("unreadable", 0)),
             "unreadable": sum(row["phase_meta"] == "error" or row["phase_hash"] == "error" for row in files),
+            "unreadable_paths": [disp(req, row["cur_path"]) for row in files
+                                 if row["phase_meta"] == "error" or row["phase_hash"] == "error"][:3],
+            "analysis_job_id": latest["id"],
             "current": len(files), "reliable": reliable, "review_files": len(review_ids),
             "other": len(files) - reliable - len(review_ids), **totals}
 

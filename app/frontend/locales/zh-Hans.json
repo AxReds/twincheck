@@ -9,6 +9,8 @@
     ]
   },
   "messages": {
+    "meta.no_writing_preview": "尚无元数据写入预览。",
+    "progress.unreadable_files": {"other": "{count}个不可读文件"},
     "filters.none_active": "未启用筛选条件",
     "common.actions": "操作",
     "security.csv_utc": "CSV导出在time_utc列使用ISO-8601 UTC时间戳（Z）。",

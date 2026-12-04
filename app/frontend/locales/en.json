@@ -10,6 +10,8 @@
     "source": true
   },
   "messages": {
+    "meta.no_writing_preview": "No metadata-writing preview is available yet.",
+    "progress.unreadable_files": {"one": "{count} unreadable file", "other": "{count} unreadable files"},
     "filters.none_active": "No filter is active",
     "common.actions": "Actions",
     "security.csv_utc": "CSV exports use ISO-8601 UTC timestamps (Z), in the time_utc column.",

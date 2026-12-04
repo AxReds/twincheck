@@ -261,7 +261,13 @@ export function analysisSummary(population) {
     h('p', { class: 'summary' }, t('progress.metadata_summary', { ...counters,
       current: counters.current ?? counters.analysed ?? 0, review_files: counters.review_files ?? counters.pending ?? 0 }), ' ',
       h('span', { tabindex: '0', role: 'note', title: description, 'aria-label': description }, 'ⓘ')),
-    population.unreadable > 0 ? h('p', { class: 'hint unreadable-help' }, t('progress.unreadable_help')) : null);
+    population.unreadable > 0 ? unreadableNotice(population.unreadable, population.unreadable_paths,
+      '#/logs?level=WARNING&event=FILE_UNREADABLE' + (population.analysis_job_id ? '&job_id=' + population.analysis_job_id : '')) : null);
+}
+
+export function unreadableNotice(count, paths = [], href) {
+  return h('p', { class: 'unreadable-help' }, h('a', { href }, t('progress.unreadable_files', { count })),
+    paths.length ? [': ', h('code', {}, paths.join(' · '))] : null, ' — ', t('progress.unreadable_help'));
 }
 
 export function tablePaging(userId, name, go) {
@@ -385,10 +391,7 @@ export function jobCard(job, onChange) {
   const pipelineResult = pipeline ? [
     t('job.library_result', { found: pipeline.found ?? pipeline.indexed, changed: (pipeline.new || 0) + (pipeline.changed || 0),
       unchanged: pipeline.unchanged ?? pipeline.reused, hashed: pipeline.hashed }),
-    ' · ', pipeline.unreadable > 0
-      ? h('span', {}, h('a', { href: `#/logs?job_id=${job.id}&level=WARNING&event=FILE_UNREADABLE` }, t('job.unreadable', { count: pipeline.unreadable })),
-        ' ', h('span', { class: 'hint' }, t('progress.unreadable_help')))
-      : t('job.unreadable', { count: 0 }),
+    ...(pipeline.unreadable > 0 ? [] : [' · ', t('job.unreadable', { count: 0 })]),
   ] : null;
   const phaseMatch = String(job.phase || '').match(/^([1-5])\/5\s+(.+)$/);
   const phaseText = phaseMatch
@@ -406,6 +409,8 @@ export function jobCard(job, onChange) {
     h('div', { class: 'job-meta' }, job.kind === 'verify' && job.status === 'completed' && job.result
       ? verificationBreakdown(job.result) : pipelineResult || scanResult || [(phaseText ? phaseText + ' · ' : ''), count].join(''),
       job.updated_at ? [' · ', instant(job.updated_at)] : ''),
+    pipeline?.unreadable > 0 ? unreadableNotice(pipeline.unreadable, job.unreadable_paths,
+      `#/logs?job_id=${job.id}&level=WARNING&event=FILE_UNREADABLE`) : null,
     job.kind === 'verify' ? h('p', { class: 'verification-scope' },
       verificationScope(job.result || job.params || {})) : null,
     job.status === 'interrupted' && !['scan', 'verify', 'reconcile'].includes(job.kind) ? h('p', { class: 'context-message warn' }, t('job.needs_confirmation')) : null,
