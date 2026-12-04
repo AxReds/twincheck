@@ -85,6 +85,55 @@ def field_accessibility(page):
     assert not invalid, (page.url, invalid)
 
 
+def table_rules(page):
+    failures = page.evaluate("""() => [...document.querySelectorAll('table')].filter(table => table.getClientRects().length)
+      .flatMap(table => {
+        const failures = [];
+        for (const cell of table.querySelectorAll('th,td')) {
+          const style = getComputedStyle(cell);
+          if (style.verticalAlign !== 'middle' || style.wordBreak === 'break-all' || style.overflowWrap === 'anywhere')
+            failures.push(cell.outerHTML.slice(0,200));
+        }
+        for (const cell of table.querySelectorAll('tbody > tr > td'))
+          if (!cell.dataset.label?.trim()) failures.push('Missing mobile label: ' + cell.outerHTML.slice(0,150));
+        if (innerWidth <= 640 && getComputedStyle(table.querySelector('tbody > tr')).display !== 'block')
+          failures.push('Not stacked');
+        return failures;
+      })""")
+    assert not failures, (page.url, failures)
+    gaps = page.evaluate("""() => [...document.querySelectorAll('.table-wrap')].filter(node => node.getClientRects().length)
+      .flatMap(node => {
+        let boundary = node;
+        while (!boundary.previousElementSibling && boundary.parentElement !== document.querySelector('main') &&
+          boundary.parentElement) boundary = boundary.parentElement;
+        const previous = boundary.previousElementSibling;
+        if (!previous?.getClientRects().length || !previous.matches('.filters,.actions')) return [];
+        return [{gap:node.getBoundingClientRect().top-previous.getBoundingClientRect().bottom,
+          token:parseFloat(getComputedStyle(node).marginBlockStart)}];
+      })""")
+    assert all(item["gap"] >= item["token"] - 0.1 for item in gaps), (page.url, gaps)
+
+
+def jobs_filter_gate(page, base):
+    page.goto(base + "/#/jobs")
+    ready(page)
+    select = page.get_by_label("Show", exact=True)
+    assert select.input_value() == "all"
+    expected = page.evaluate("async () => (await (await fetch('/api/jobs?limit=1')).json()).status_counts")
+    labels = select.locator("option").evaluate_all("nodes => nodes.map(node => ({value:node.value,text:node.textContent}))")
+    for option in labels:
+        assert option["text"].endswith("(" + str(expected.get(option["value"], 0)) + ")"), (option, expected)
+    clear = page.get_by_role("button", name="Clear Filters", exact=True)
+    assert clear.is_visible() and clear.get_attribute("aria-disabled") == "true"
+    assert clear.get_attribute("title") == clear.get_attribute("aria-description") == "No filter is active"
+    select.select_option("failed")
+    page.wait_for_function("() => document.querySelector('.filters button')?.getAttribute('aria-disabled') === 'false'")
+    clear.click()
+    page.wait_for_function("() => document.querySelector('.filters select')?.value === 'all' && document.querySelector('.filters button')?.getAttribute('aria-disabled') === 'true'")
+    assert page.locator('.job-card a.primary[href^="#/plans/"]').count() == 0
+    return 1
+
+
 def signin_geometry(page):
     toast = page.locator(".toast.info").filter(has_text="Last sign-in:")
     toast.wait_for()
@@ -198,6 +247,7 @@ def users_picker_gate(page, base, suffix):
     user = page.locator('.settings-rc17-user-dialog input[autocomplete="off"]').first
     password = page.locator('.settings-rc17-user-dialog input[type="password"]')
     field_accessibility(page)
+    table_rules(page)
     for value, expected in (("pi ppo!", "Spaces are not allowed."),
                             ("ab", "At least 3 characters."), ("a" * 41, "At most 40 characters.")):
         user.fill(value)
@@ -462,6 +512,7 @@ def main():
                                     scenarios += 1
                             scenarios += history_gate(page, base)
                             scenarios += security_time_gate(page, base)
+                            scenarios += jobs_filter_gate(page, base)
                             scenarios += users_picker_gate(page, base, theme + "-" + str(width))
                             print(json.dumps({"rc19_messages": True, "theme": theme,
                                               "width": width, "passed": True}), flush=True)

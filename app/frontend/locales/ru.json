@@ -9,6 +9,8 @@
     ]
   },
   "messages": {
+    "filters.none_active": "Нет активных фильтров",
+    "common.actions": "Действия",
     "security.csv_utc": "Экспорт CSV использует метки ISO-8601 UTC (Z) в столбце time_utc.",
     "security.until": "До даты",
     "security.since": "С даты",

@@ -9,6 +9,8 @@
     ]
   },
   "messages": {
+    "filters.none_active": "لا يوجد عامل تصفية نشط",
+    "common.actions": "الإجراءات",
     "security.csv_utc": "تستخدم صادرات CSV طوابع ISO-8601 UTC ‏(Z) في عمود time_utc.",
     "security.until": "إلى تاريخ",
     "security.since": "من تاريخ",

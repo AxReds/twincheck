@@ -46,6 +46,12 @@ export function h(tag, attrs, ...children) {
   if (['input', 'select', 'textarea'].includes(tag) && !el.id && !el.name)
     el.id = 'control-' + Math.random().toString(36).slice(2);
   append(el, children);
+  if (tag === 'table') {
+    const headings = [...el.querySelectorAll('thead th')].map((cell) => cell.textContent.trim());
+    for (const row of el.querySelectorAll('tbody > tr')) [...row.children].forEach((cell, index) => {
+      cell.dataset.label = headings[index] || t('common.actions');
+    });
+  }
   return el;
 }
 
@@ -293,8 +299,9 @@ export function progress(done, total) {
 
 export function table(headKeys, rows) {
   if (!rows.length) return h('p', { class: 'empty-state muted' }, t('common.empty_list'));
+  const headings = headKeys.map((key) => t(key || 'common.actions'));
   return h('div', { class: 'table-wrap', tabindex: '0' }, h('table', {},
-    h('thead', {}, h('tr', {}, headKeys.map((k) => h('th', { scope: 'col' }, k ? t(k) : '')))),
+    h('thead', {}, h('tr', {}, headings.map((label) => h('th', { scope: 'col' }, label)))),
     h('tbody', {}, rows)));
 }
 

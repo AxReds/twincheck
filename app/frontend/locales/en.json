@@ -10,6 +10,8 @@
     "source": true
   },
   "messages": {
+    "filters.none_active": "No filter is active",
+    "common.actions": "Actions",
     "security.csv_utc": "CSV exports use ISO-8601 UTC timestamps (Z), in the time_utc column.",
     "security.until": "To Date",
     "security.since": "From Date",

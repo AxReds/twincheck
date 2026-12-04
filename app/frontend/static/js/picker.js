@@ -156,7 +156,7 @@ export function pickPath(options = 'folder') {
         });
         mount(content, h('div', { class: 'table-wrap picker-list-area' },
           h('table', {}, h('thead', {}, h('tr', {}, ['picker.name', 'picker.modified', 'picker.used_by', ''].map((key) =>
-            h('th', { scope: 'col' }, key ? t(key) : '')))),
+            h('th', { scope: 'col' }, t(key || 'common.actions'))))),
           h('tbody', { role: 'listbox', 'aria-label': t('picker.location') }, rows))),
         pager(data.total, offset, 200, (next) => { offset = next; active = 0; load(true); }));
         loading = false; updateSelection();

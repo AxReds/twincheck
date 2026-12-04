@@ -570,12 +570,12 @@ export async function jobs(main, state) {
   const jobId = /^\d+$/.test(query.get('job_id') || '') ? query.get('job_id') : '';
   const navigation = jobId ? detailNavigation(query.get('return')?.startsWith('#/report') ? 'nav.report' : 'nav.jobs', '#/jobs', '#' + jobId) : null;
   const kind = query.get('kind') || '';
-  const sel = h('select', {}, ['open', 'all', 'running', 'queued', 'paused', 'completed', 'failed', 'cancelled'].map((s) =>
+  const sel = h('select', {}, ['all', 'open', 'failed', 'completed', 'running', 'queued', 'paused', 'cancelled'].map((s) =>
     h('option', { value: s }, t(['running', 'queued', 'paused'].includes(s) ? 'job.status.' + s : 'job.filter.' + s))));
   const box = h('div', {});
   const pagingBox = h('div', {});
   const update = dataView(box);
-  const filters = filterControls({ status: sel }, () => { offset = 0; pageFilters().save({ offset: '', scroll: '' }); return load(); }, { status: kind ? 'all' : 'open' });
+  const filters = filterControls({ status: sel }, () => { offset = 0; pageFilters().save({ offset: '', scroll: '' }); return load(); }, { status: 'all' });
   page(main, 'jobs.title', 'jobs.intro', stepGuide(0, await analysisState()), navigation?.el,
     helpDetails('jobs.how', h('p', { class: 'hint job-numbering' }, t('progress.global_numbers'))),
     jobId ? null : h('div', { class: 'filters log-filters' }, field('jobs.filter', sel), filters.clear), box, pagingBox);
@@ -587,6 +587,14 @@ export async function jobs(main, state) {
     if (query.get('owner')) q.set('owner', query.get('owner'));
     if (filters.get('status') !== 'all') q.set('status', filters.get('status'));
     const d = jobId ? { items: [await get('/api/jobs/' + jobId)], total: 1 } : await get('/api/jobs?' + q);
+    if (!jobId) {
+      for (const option of sel.options) {
+        const key = ['running', 'queued', 'paused'].includes(option.value) ? 'job.status.' : 'job.filter.';
+        option.textContent = t(key + option.value) + ' (' + fmt.number(d.status_counts?.[option.value] ?? 0) + ')';
+      }
+      filters.clear.hidden = false;
+      actionAvailability(filters.clear, filters.get('status') !== 'all', t('filters.none_active'), { focusable: true });
+    }
     observeJobs(d.items);
     if (navigation && d.items[0]) navigation.el.querySelector('span').textContent = '› ' + jobLabel(d.items[0]);
     if (!box.isConnected || !await pagination.check(d.total, d.items.length)) return;

@@ -310,7 +310,7 @@ export async function runRc13Regressions(page) {
       node.matches(':focus-visible') && getComputedStyle(node).outlineStyle === 'solid'), 'keyboard select lost visible focus');
     assert(await page.locator('main').evaluate((node) => getComputedStyle(node).outlineStyle === 'none'), 'main has a navigation ring');
     const immediate = [
-      ['#/jobs', '/api/jobs', 'status', 'completed', 'open'],
+      ['#/jobs', '/api/jobs', 'status', 'completed', 'all'],
       ['#/duplicates?scope=user', '/api/duplicates', 'scope', 'all', 'all'],
       ['#/metadata', '/api/review', 'status', 'decided', 'pending'],
     ];

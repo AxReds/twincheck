@@ -9,6 +9,8 @@
     ]
   },
   "messages": {
+    "filters.none_active": "Kein Filter aktiv",
+    "common.actions": "Aktionen",
     "security.csv_utc": "CSV-Exporte verwenden ISO-8601-UTC-Zeitstempel (Z) in der Spalte time_utc.",
     "security.until": "Bis Datum",
     "security.since": "Ab Datum",

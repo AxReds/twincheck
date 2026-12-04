@@ -375,7 +375,7 @@ export function jobCard(job, onChange) {
   }
   if (!wizardJob && ['running', 'queued', 'paused', 'interrupted'].includes(job.status)) actions.push(button('job.cancel', () => act(job, 'cancel', onChange), 'danger-outline'));
   if (job.status === 'completed' && job.apply_kind && (job.kind !== 'analyze_library' || job.result?.metadata?.fills > 0))
-    actions.push(h('a', { class: 'btn primary', href: '#/plans/' + job.id }, t('job.open_plan')));
+    actions.push(h('a', { class: 'btn secondary', href: '#/plans/' + job.id }, t('job.open_plan')));
   const count = job.progress_total > 0
     ? t('job.progress_of', { done: job.progress_done, total: job.progress_total })
     : t('job.progress_items', { count: job.progress_done || 0 });

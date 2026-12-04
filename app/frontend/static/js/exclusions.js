@@ -64,7 +64,10 @@ export function excludedNames(scan, defaults) {
     const shown = rows.map((row, index) => ({ row, index })).filter(({ row }) =>
       (row.pattern + ' ' + description(row)).toLocaleLowerCase().includes(term));
     count.textContent = t('settings_rc17.exclusions_count', { count: rows.length });
-    mount(list, shown.length ? h('table', {}, h('tbody', {}, shown.map(({ row, index }) => h('tr', {},
+    mount(list, shown.length ? h('table', {},
+      h('thead', {}, h('tr', {}, ['exclusions.pattern', 'exclusions.description', 'common.actions'].map(key =>
+        h('th', { scope: 'col' }, t(key))))),
+      h('tbody', {}, shown.map(({ row, index }) => h('tr', {},
       h('td', {}, h('code', {}, row.pattern), defaults.includes(row.pattern) ? [' ', badge(t('exclusions.default'), 'muted')] : null),
       h('td', { class: 'muted' }, description(row)),
       h('td', {}, h('div', { class: 'settings-rc17-exclusion-actions' }, iconButton('admin.edit', 'pencil', row.pattern, () => edit(index)),

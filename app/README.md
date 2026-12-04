@@ -196,6 +196,15 @@ UTC `Z` values in `time_utc`, not a misleading library-timezone companion column
 The former "Trial" text was only a leftover label for vault-backed, database-
 independent security activity; there is no trial/expiry behavior behind it.
 
+All tables share compact, vertically centered cells and standard small row actions.
+At 640px and below they become labeled cards without breaking ordinary words.
+Path components may wrap at slashes; full source paths retain their tooltips.
+The shared list-gap token separates filters/actions and lists and keeps Add Source
+Folder away from its table. Jobs defaults to All, displays counts computed before
+status/paging but after ownership/type filters, and explains inactive Clear Filters.
+Job preview links are secondary outline actions. The compact Jobs-table redesign
+is deferred until after 1.0.1; rc.20 retains the current job cards.
+
 Dialog/wizard actions follow DOM and visual order: primary, Back when present,
 Cancel. Unavailable primary actions use `aria-disabled`, never HTML `disabled`,
 so Tab from the last field reaches the primary action. Enter/click/Space on an

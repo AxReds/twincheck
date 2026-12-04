@@ -7,6 +7,7 @@
   --field-error-bg: #fdecec;
   --warning-icon: #ad6500; --warning-mark: #171c24;
   --small-control-height: 36px; --small-control-font: 0.9rem;
+  --list-gap: 0.75rem;
 }
 :root[data-theme="dark"] {
   --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --card: #151b23; --line: #3d444d; --accent: #4493f8; --accent-fg: #0d1117;
@@ -171,6 +172,8 @@ input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="
 .header-note-slot .btn { font-size: var(--small-control-font); min-block-size: var(--small-control-height); }
 .actions.sticky { position: sticky; inset-block-end: 0; background: var(--bg); padding-block: 0.5rem; }
 .filters { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.filters, .actions { margin-block-end: var(--list-gap); }
+.sources-editor > button { margin-block-start: var(--list-gap); }
 .filters, .actions, .form.inline { align-items: end; }
 .filters > .field { min-inline-size: 0; max-inline-size: 100%; }
 .filters select { inline-size: fit-content; max-inline-size: 100%; }
@@ -234,9 +237,11 @@ input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="
 .panel > summary { cursor: pointer; font-weight: 600; }
 
 /* --- tables --- */
-.table-wrap { overflow: auto; max-block-size: min(65vh, 40rem); max-inline-size: 100%; min-inline-size: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.table-wrap { overflow: auto; max-block-size: min(65vh, 40rem); max-inline-size: 100%; min-inline-size: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); margin-block: var(--list-gap); }
 table { border-collapse: collapse; inline-size: 100%; }
-th, td { text-align: start; padding-block: 0.4rem; padding-inline: 0.6rem; border-block-end: 1px solid var(--line); vertical-align: top; }
+th, td { text-align: start; padding-block: 0.4rem; padding-inline: 0.6rem; border-block-end: 1px solid var(--line); vertical-align: middle; overflow-wrap: normal; word-break: normal; }
+td .actions { margin-block: 0; align-items: center; }
+td .btn:not(.icon-button) { min-block-size: var(--small-control-height); font-size: var(--small-control-font); }
 thead { position: sticky; inset-block-start: 0; z-index: 2; background: var(--card); }
 thead th { position: sticky; inset-block-start: 0; z-index: 2; background: var(--card); font-size: 0.85em; color: var(--muted); box-shadow: 0 1px var(--line); }
 .event-code, .event-code code { white-space: nowrap; overflow-wrap: normal; }
@@ -512,8 +517,13 @@ input::placeholder { font-style: italic; }
 .review-more:not([open]) .review-more-menu { display: none; }
 .duplicate-help { margin-block: 0.75rem; }
 .outside-sources { margin-block: 1.5rem; }
-@media (max-width: 600px) {
-  .library-list th, .library-list td { padding-inline: 0.4rem; overflow-wrap: anywhere; }
-  .library-list code, .library-list .path-component { overflow-wrap: anywhere; white-space: normal; }
-  .library-list .badge, .library-list .btn { max-inline-size: 100%; overflow-wrap: anywhere; white-space: normal; }
+@media (max-width: 640px) {
+  table, tbody { display: block; }
+  thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  tbody > tr { display: block; border-block-end: 1px solid var(--line); padding-block: 0.4rem; }
+  tbody > tr > :is(td, th), td.actions { display: block; border: 0; padding-block: 0.25rem; }
+  tbody > tr > [data-label]::before { content: attr(data-label) ": "; display: block; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+  td code { display: block; max-inline-size: 100%; }
+  .path-component { display: inline-block; vertical-align: bottom; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .library-list .badge, .library-list .btn { max-inline-size: 100%; overflow-wrap: normal; white-space: normal; }
 }

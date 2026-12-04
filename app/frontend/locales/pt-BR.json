@@ -9,6 +9,8 @@
     ]
   },
   "messages": {
+    "filters.none_active": "Nenhum filtro ativo",
+    "common.actions": "Ações",
     "security.csv_utc": "As exportações CSV usam datas ISO-8601 UTC (Z), na coluna time_utc.",
     "security.until": "Até a data",
     "security.since": "Desde a data",

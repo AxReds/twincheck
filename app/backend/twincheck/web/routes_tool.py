@@ -330,12 +330,6 @@ def jobs(req: Request):
     if owner:
         where.append("owner_id=?")
         args.append(owner)
-    st = req.query.get("status")
-    if st == "open":
-        where.append("status IN ('queued','running','paused','interrupted')")
-    elif st:
-        where.append("status=?")
-        args.append(st)
     if req.query.get("kind") == "maintenance":
         where.append("kind IN ('reset_analysis','remove_orphan_analysis')")
     elif req.query.get("kind") == "transfer":
@@ -343,6 +337,16 @@ def jobs(req: Request):
     elif req.query.get("kind"):
         where.append("kind=?")
         args.append(req.query["kind"])
+    status_counts = {row["status"]: int(row["n"]) for row in
+                     db.query("SELECT status,COUNT(*) AS n FROM jobs WHERE " + " AND ".join(where) + " GROUP BY status", args)}
+    status_counts["all"] = sum(status_counts.values())
+    status_counts["open"] = sum(status_counts.get(key, 0) for key in ("queued", "running", "paused", "interrupted"))
+    st = req.query.get("status")
+    if st == "open":
+        where.append("status IN ('queued','running','paused','interrupted')")
+    elif st and st != "all":
+        where.append("status=?")
+        args.append(st)
     w = " AND ".join(where)
     suffix = f" LIMIT {lim} OFFSET {off}" if lim is not None else ""
     if req.query.get("card") == "1":
@@ -353,7 +357,7 @@ def jobs(req: Request):
     if lim is None:
         rows = rows[off:]
     total = db.scalar(f"SELECT COUNT(*) AS n FROM jobs WHERE {w}", args)
-    return JSONResponse({"items": [_job_public(req, j) for j in rows], "total": int(total or 0)})
+    return JSONResponse({"items": [_job_public(req, j) for j in rows], "total": int(total or 0), "status_counts": status_counts})
 
 
 @router.get("/api/jobs/{id:int}")
