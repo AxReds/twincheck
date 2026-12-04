@@ -150,10 +150,16 @@ META="$(uapi POST /api/metadata/analyze -d '{}' | json "d['job_id']")"
 for i in $(seq 1 120); do S="$(uapi GET /api/jobs/$META | json "d['status']")"; [ "$S" = completed ] && break; sleep 1; done
 check "metadata analysis completed before the move fixture" test "$S" = completed
 # Keep the 4,000 random-byte files; seed owner-confirmed organizing dates, not file metadata.
-DB_PATH="$(curl -s -b "$CJ_SAVE" http://127.0.0.1:7777/api/admin/db | json "d['current']['path']")"
+CJ="$CJ_SAVE"
+CSRF="$(login admin "$APW" | json "d['csrf']")"
+DB_PATH="$(api GET /api/admin/db | json "d['current']['path']")"
+CJ="$UCJ"
 if docker exec -i "$PROJECT" python3 -B - "$DB_PATH" "$SID" "$BEFORE" <<'PY'
 import sqlite3, sys
-with sqlite3.connect(sys.argv[1]) as db:
+from pathlib import Path
+path = Path(sys.argv[1])
+assert path.is_absolute() and path.is_file(), path
+with sqlite3.connect(path.as_uri() + "?mode=rw", uri=True) as db:
     source, expected = sys.argv[2], int(sys.argv[3])
     ready = db.execute("SELECT COUNT(*) FROM files WHERE source_id=? AND phase_meta IN ('analysed','done')",
                        (source,)).fetchone()[0]
