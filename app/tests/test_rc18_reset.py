@@ -1,10 +1,12 @@
 """Synthetic reset, retained-history previews and password-denial regressions."""
 import csv
+import fcntl
 import io
 import ipaddress
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from helpers import STRONG, make_user
 from test_database import backends
@@ -15,6 +17,43 @@ from twincheck.services import maintenance
 
 
 class Rc18Reset(unittest.TestCase):
+    def test_denied_reset_releases_every_lock_and_the_next_request_is_served(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for params in backends(tmp):
+                with self.subTest(backend=params["type"]), instance(params) as inst:
+                    admin = inst.admin()
+                    uid, _, _ = library(inst, admin, "pippo", 18200)
+                    before = tree_hash(inst.data)
+                    preview = admin.post("/api/admin/db/reset/preview", {"owner": uid}).json()
+                    denied = admin.post("/api/admin/db/reset/confirm", {
+                        **preview["options"], "fingerprint": preview["fingerprint"],
+                        "confirm": "RESET", "password": "wrong",
+                    })
+                    self.assertEqual(denied.status, 403)
+                    self.assertIsNone(inst.core.maintenance)
+                    self.assertFalse(inst.core.jobs.blocked)
+
+                    def next_request():
+                        try:
+                            for lock in (inst.core.lock, inst.core.jobs._lock, inst.core.vault._mutex):
+                                self.assertTrue(lock.acquire(timeout=1), "Denied reset retained a lock")
+                                lock.release()
+                            with inst.core.vault.lock_path.open("rb") as handle:
+                                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                fcntl.flock(handle, fcntl.LOCK_UN)
+                            with inst.core.db.transaction(immediate=True):
+                                inst.core.db.execute("UPDATE files SET present=present WHERE owner_id=?", (uid,))
+                            self.assertEqual(admin.get("/healthz").status, 200)
+                            result = admin.post("/api/admin/db/reset/preview", {"owner": uid})
+                            self.assertEqual(result.status, 200, result.text)
+                            self.assertEqual(result.json()["fingerprint"], preview["fingerprint"])
+                        finally:
+                            inst.core.db.close_thread()
+
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        pool.submit(next_request).result(timeout=5)
+                    self.assertEqual(tree_hash(inst.data), before)
+
     def test_legacy_reset_messages_and_password_events_never_lose_the_client_ip(self):
         with tempfile.TemporaryDirectory() as tmp:
             for params in backends(tmp):
