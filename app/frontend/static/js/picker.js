@@ -28,7 +28,7 @@ export function pickPath(options = 'folder') {
     const previous = document.activeElement;
     let path = '', selected = null, result = null, offset = 0, generation = 0;
     let entries = [], busy = false, loading = true, rejectedName = '', root = purpose === 'folder' ? '/data' : '/state';
-    let currentOverlap = null, currentSelectable = false, active = 0, loaded = false;
+    let currentOverlap = null, currentSelectable = false, active = 0, loaded = false, nameRequest = 0;
     const content = h('div', { class: 'picker-content', onclick: (event) => {
       if (!event.target.closest('[role="option"], .pager, thead')) { selected = null; updateSelection(); }
     } });
@@ -57,18 +57,19 @@ export function pickPath(options = 'folder') {
       return !choice.directory ? t('picker.select_folder_first') : !choice.path ? t('picker.data_root') :
         conflictReason(choice.overlap) || (choice.selectable ? '' : t('picker.select_folder_first'));
     };
+    const validatePath = () => post('/api/picker/validate', { purpose,
+      path: creating ? path : selected?.path || path, new_name: creating ? normalizedName() : '', ...owner });
     const select = button(confirmKey, async () => {
       if (selectionError()) return;
       const snapshot = JSON.stringify([path, selected?.path, name.value]);
       busy = true; updateSelection();
       try {
-        const validated = await post('/api/picker/validate', { purpose,
-          path: creating ? path : selected?.path || path, new_name: creating ? normalizedName() : '', ...owner });
+        const validated = await validatePath();
         if (snapshot !== JSON.stringify([path, selected?.path, name.value])) return;
         result = validated; dialog.close();
       } catch (failure) {
         if (failure.code === 'already_exists') rejectedName = normalizedName();
-        if (creating) fieldError(name, failure.code === 'already_exists' ? t('picker.name_exists') : failure.message, { focus: true });
+        if (creating) fieldError(name, failure.code === 'already_exists' ? t('picker.name_exists') : failure.message, { focus: true, server: true });
         else {
           if (failure.code === 'source_overlap_other_user') {
             if (selected) selected.overlap = failure.params;
@@ -97,7 +98,22 @@ export function pickPath(options = 'folder') {
       });
     };
     bindFieldValidation(name, () => !normalizedName() ? t('validation.required') : nameError());
-    name.addEventListener('input', () => { selected = null; rejectedName = ''; mount(error); updateSelection(); });
+    name.addEventListener('input', () => { nameRequest++; selected = null; rejectedName = ''; mount(error); updateSelection(); });
+    name.addEventListener('blur', async () => {
+      if (!creating || !normalizedName() || nameError() && nameError() !== t('picker.name_exists')) return;
+      const request = ++nameRequest, revision = generation;
+      const current = () => request === nameRequest && revision === generation && dialog.isConnected;
+      try {
+        await validatePath();
+        if (!current()) return;
+        rejectedName = ''; clearFieldError(name);
+      } catch (failure) {
+        if (!current()) return;
+        if (failure.code === 'already_exists') rejectedName = normalizedName();
+        fieldError(name, failure.code === 'already_exists' ? t('picker.name_exists') : failure.message, { server: true });
+      }
+      updateSelection();
+    });
     name.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); select.click(); } });
     const navigate = (next, focusList = true) => {
       path = next; selected = null; name.value = ''; rejectedName = ''; offset = 0; active = 0;

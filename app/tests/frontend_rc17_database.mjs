@@ -218,6 +218,9 @@ export async function runRc17DatabaseRegressions() {
       rejectValidation = true; confirm.click();
       await wait(() => dialog.querySelector('.field-error')?.textContent.includes(t('picker.name_exists')));
       assert(dialog.isConnected && unavailable(confirm) && !document.querySelector('.toast.error')?.textContent.includes(t('picker.name_exists')), 'Server collision went behind dialog or stayed selectable');
+      enter('another-collision');
+      await wait(() => input.getAttribute('aria-invalid') === 'true');
+      assert(unavailable(confirm), 'Changed names are not rechecked on blur after a server collision');
       rejectValidation = false; enter('fresh-again'); confirm.click();
       assert((await selection).absolute_path === '/state/fresh-again.sqlite3', 'Default suffix was not appended');
       const request = requests.filter((request) => request.path === '/api/picker/validate').at(-1);
