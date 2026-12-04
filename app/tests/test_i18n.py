@@ -21,6 +21,14 @@ REQUIRED = ["en", "it", "es", "fr", "de", "pt-BR", "zh-Hans", "ja", "ru", "ar"]
 
 
 class Catalogue(unittest.TestCase):
+    def test_how_disclosure_titles_are_not_questions(self):
+        for code in REQUIRED:
+            messages = json.loads((LOCALES / f"{code}.json").read_text())["messages"]
+            for key in ("org.how", "report.how_undo", "report.how_verify", "jobs.how",
+                        "meta.how_completion_works", "dashboard.how"):
+                self.assertFalse(any(mark in messages[key] for mark in ("?", "¿", "؟", "？")), (code, key))
+        self.assertEqual(json.loads((LOCALES / "en.json").read_text())["messages"]["dashboard.how"],
+                         "How TwinCheck Works")
     def test_ui_uses_shared_svg_instead_of_warning_text_glyph(self):
         frontend = APP_DIR / "frontend"
         for folder in (frontend / "static", frontend / "locales"):

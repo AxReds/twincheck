@@ -186,6 +186,16 @@ without repeating them below the field. Shared warning icons are filled 16px SVG
 with theme-aware amber fill and a dark exclamation mark, not font-dependent glyphs.
 New User belongs at the right of the Users filter row, above the table.
 
+Home Scope captions identify only scope-dependent cards, not Users or System.
+Reserved header notes occupy one small-control line (two on narrow screens);
+small note/header actions share row-button metrics. Libraries Details restores
+its closed row base height. Disclosure titles are statements, not questions.
+Security Log displays browser-local times and converts local date-filter bounds
+to UTC instants (including daylight saving) for the API. CSV contains ISO-8601
+UTC `Z` values in `time_utc`, not a misleading library-timezone companion column.
+The former "Trial" text was only a leftover label for vault-backed, database-
+independent security activity; there is no trial/expiry behavior behind it.
+
 Dialog/wizard actions follow DOM and visual order: primary, Back when present,
 Cancel. Unavailable primary actions use `aria-disabled`, never HTML `disabled`,
 so Tab from the last field reaches the primary action. Enter/click/Space on an

@@ -591,13 +591,12 @@ def security_csv_response(req: Request, admin: bool = False):
     rows = _security_rows(req, admin=admin, filtered=scope == "filtered")
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["time_utc", "time_local", "event", "user", "source_ip", "actor", "message"])
-    from zoneinfo import ZoneInfo
+    writer.writerow(["time_utc", "event", "user", "source_ip", "actor", "message"])
     for row in rows:
         instant = datetime.fromisoformat(row["ts"].replace("Z", "+00:00"))
         if instant.tzinfo is None:
             instant = instant.replace(tzinfo=timezone.utc)
-        writer.writerow([row["ts"], instant.astimezone(ZoneInfo(common.app().library_timezone)).isoformat(sep=" ", timespec="seconds"),
+        writer.writerow([instant.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
                          row["event"], row["user"], row["ip"], row["actor"], row["message"]])
     return Response(buf.getvalue(), content_type="text/csv; charset=utf-8",
                     headers=csv_disposition(("audit-" if admin else "security-activity-") + scope))

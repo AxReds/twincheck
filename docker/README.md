@@ -118,6 +118,10 @@ Copy. Store it separately: it is never saved and import requires it.
 Reset Back/Cancel preserve user/options and clear confirmation secrets only;
 Done returns to Maintenance. Schema remains **6**, with no migration.
 
+Security Log times/filters follow the browser's local time zone, not container
+`TZ`. Its CSV `time_utc` column always uses ISO-8601 UTC with `Z`. Security
+activity remains in the encrypted instance vault when the database changes.
+
 ### Candidate rc.19 Feedback, Keyboard and Picker Polish
 
 Publish/deploy only `1.0.1-rc.19` and `rc`. Stable tags `latest`, `1.0.0` and `1.0`

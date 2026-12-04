@@ -139,7 +139,7 @@ export async function renderDashboard(main, state, noSources) {
       const scope = h('p', { class: 'dashboard-scope' }, t(data.scope === 'all' ? 'dashboard.all_libraries' : 'dup.scope_user'));
       const scopeQuery = '?scope=' + data.scope;
       const panel = (key, body, href = null, linkKey = 'dashboard.details') => h('section', { class: 'card dashboard-card' },
-        h('h2', {}, t(key)), scope.cloneNode(true), body, href ? h('a', { href }, t(linkKey)) : null);
+        h('h2', {}, t(key)), key === 'admin.users' ? null : scope.cloneNode(true), body, href ? h('a', { href }, t(linkKey)) : null);
       const tile = (key, value, detail, color, name, href, linkKey) => h('section', { class: 'dashboard-kpi ' + color },
         icon(name), h('div', { class: 'kpi-number' }, ready ? value : '—'), h('h2', {}, t(key)),
         scope?.cloneNode(true), h('p', {}, ready ? detail : t('dashboard.no_data')),
@@ -203,7 +203,7 @@ export async function renderDashboard(main, state, noSources) {
           panel('dashboard.libraries', libraryBody),
           panel('nav.jobs', jobBody, '#/jobs' + scopeQuery + '&status=all', 'dashboard.all_jobs'),
           isAdmin ? panel('admin.users', userBody, '#/admin/users', 'dashboard.details') : null),
-        system ? renderSystem(system, scope.textContent) : null,
+        system ? renderSystem(system) : null,
         h('details', { class: 'panel how-it-works', open: guideOpen }, h('summary', {}, t('dashboard.how')),
           h('p', { class: 'intro' }, t('home.intro')),
           h('ol', { class: 'flow' }, ['scan', 'duplicates', 'metadata', 'organize', 'report'].map((step) =>
@@ -270,6 +270,9 @@ export async function renderDashboard(main, state, noSources) {
     reload();
   });
   const resize = new ResizeObserver(() => { if (latestData && !document.hidden) draw(latestData); });
+  content.addEventListener('toggle', (event) => {
+    if (event.target.matches('.library-details, .year-chart-data') && latestData) draw(latestData);
+  }, true);
   resize.observe(content);
   await load();
   window.addEventListener('po:job-completed', reload);

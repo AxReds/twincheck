@@ -23,13 +23,16 @@ def home_geometry(page):
         }
       }
       return {groups, scopes: [...document.querySelectorAll('.dashboard-scope')].map(node => node.textContent),
-        cards: document.querySelectorAll('.dashboard-kpi, .dashboard-card, .system-card').length,
+        cards: [...document.querySelectorAll('.dashboard-kpi, .dashboard-card')].filter(card =>
+          card.querySelector('h2')?.textContent !== 'Users').length,
+        systemScopes: document.querySelectorAll('.system-card .dashboard-scope').length,
         operations: [...document.querySelectorAll('.recent-operations li')].map(node => ({
           title: node.querySelector('strong').textContent, detail: node.querySelector('.muted').textContent,
           table: !!node.closest('table')
         }))};
     }""")
     assert len(result["scopes"]) == result["cards"], result
+    assert result["systemScopes"] == 0
     expected_scope = "My Sources" if "scope=user" in page.url else "All Sources"
     assert all(scope == expected_scope for scope in result["scopes"]), result
     for group in result["groups"]:
@@ -40,8 +43,10 @@ def home_geometry(page):
         assert operation["title"].startswith("Job #") and not operation["table"], operation
         assert "file" in operation["detail"] and " · " in operation["detail"], operation
         assert "Move Duplicates" not in operation["detail"], operation
-    details = page.locator(".year-chart-data, .library-details").first
-    if details.count():
+    for selector in (".year-chart-data", ".library-details"):
+        details = page.locator(selector)
+        if not details.count():
+            continue
         before = page.locator(".dashboard-kpi, .dashboard-card, .system-card").evaluate_all(
             "cards => cards.map(card => card.getBoundingClientRect().height)")
         owner = details.evaluate("node => [...document.querySelectorAll('.dashboard-kpi, .dashboard-card, .system-card')].indexOf(node.closest('.dashboard-card'))")
@@ -53,6 +58,9 @@ def home_geometry(page):
         assert all(abs(one - two) <= 1 for index, (one, two) in enumerate(zip(before, after)) if index != owner), (before, after)
         details.locator("summary").click()
         page.wait_for_timeout(100)
+        closed = page.locator(".dashboard-kpi, .dashboard-card, .system-card").evaluate_all(
+            "cards => cards.map(card => card.getBoundingClientRect().height)")
+        assert all(abs(one - two) <= 0.1 for one, two in zip(before, closed)), (selector, before, closed)
     return [card["height"] for group in result["groups"] for card in group]
 
 
@@ -325,6 +333,10 @@ def header_note_geometry(page):
       const version = new URL(document.querySelector('script[src]').src).search;
       const {inlineNote, toast} = await import('/static/js/notifications.js' + version);
       const result = [first.getBoundingClientRect().top];
+      const row = document.querySelector('.page-header-row');
+      const maximum = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--small-control-height')) *
+        (innerWidth <= 600 ? 2 : 1);
+      if (row.getBoundingClientRect().height > maximum + 1) throw new Error('Header reserves more than one/two control lines');
       const original = [...slot.childNodes];
       slot.replaceChildren();
       result.push(first.getBoundingClientRect().top);
@@ -339,6 +351,26 @@ def header_note_geometry(page):
       return result;
     }""")
     assert max(positions) - min(positions) <= 0.1, (page.url, positions)
+
+
+def security_time_gate(page, base):
+    page.goto(base + "/#/security-activity")
+    ready(page)
+    assert "Times in your local time zone," in page.locator(".security-timezone").inner_text()
+    assert "Trial:" not in page.locator("main").inner_text()
+    assert "encrypted vault" in page.locator("main").inner_text()
+    since = page.get_by_label("From Date", exact=True)
+    with page.expect_response(lambda response: "/api/admin/audit?" in response.url and "since=" in response.url) as reply:
+        since.fill("2026-07-15")
+        since.blur()
+    from urllib.parse import parse_qs, urlparse
+    assert parse_qs(urlparse(reply.value.url).query)["since"] == ["2026-07-14T22:00:00.000Z"]
+    until = page.get_by_label("To Date", exact=True)
+    with page.expect_response(lambda response: "/api/admin/audit?" in response.url and "until=" in response.url) as reply:
+        until.fill("2026-07-15")
+        until.blur()
+    assert parse_qs(urlparse(reply.value.url).query)["until"] == ["2026-07-15T21:59:59.999Z"]
+    return 1
 
 
 def main():
@@ -378,9 +410,9 @@ def main():
                     with inst.core.vault.transaction() as data:
                         for account in data["users"].values():
                             account["theme"] = theme
-                    for width in (1600, 375):
+                    for width in (1600, 375, 400):
                         with browser.new_context(viewport={"width": width, "height": 1000},
-                                                 color_scheme=theme) as context:
+                                                 color_scheme=theme, timezone_id="Europe/Rome") as context:
                             page = context.new_page()
                             page.add_init_script("""window.cspViolations = [];
                               document.addEventListener('securitypolicyviolation', event =>
@@ -416,6 +448,12 @@ def main():
                                         home_heights = heights
                                         if scope == "user":
                                             assert page.locator(".recent-operations li").count() == 0
+                                            assert page.get_by_role("link", name="Show All Sources", exact=True).count() == 0
+                                            if width > 600:
+                                                select = page.locator(".library-scope").bounding_box()
+                                                action = page.get_by_role("link", name="Assign Source Folders", exact=True).bounding_box()
+                                                assert abs(select["height"] - action["height"]) <= 1, (select, action)
+                                                assert abs(select["y"] - action["y"]) <= 1, (select, action)
                                         else:
                                             assert page.locator(".recent-operations li").count() == 2
                                     if route in layout_routes:
@@ -423,6 +461,7 @@ def main():
                                     sticky_geometry(page)
                                     scenarios += 1
                             scenarios += history_gate(page, base)
+                            scenarios += security_time_gate(page, base)
                             scenarios += users_picker_gate(page, base, theme + "-" + str(width))
                             print(json.dumps({"rc19_messages": True, "theme": theme,
                                               "width": width, "passed": True}), flush=True)

@@ -151,6 +151,12 @@ unambiguous characters grouped by dashes; Copy uses the shared helper.
 Maintenance Back and Cancel retain the selected user and options, clearing only
 confirmation secrets. Done returns to Maintenance after a completed reset.
 
+Security Log uses the browser's local time zone for both times and date filters,
+with one zone label. CSV uses explicitly named `time_utc` ISO-8601 timestamps
+ending in `Z`. Security activity lives in the instance's encrypted vault,
+independently of the operational database; the old "Trial" wording did not
+describe a trial mode or expiry.
+
 The application shell uses `Cache-Control: no-cache`. Every JS, CSS and external
 SVG URL, including module imports and login assets, carries an opaque version
 derived from the release version. Only correctly versioned assets have a one-year

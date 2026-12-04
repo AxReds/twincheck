@@ -9,14 +9,18 @@
     ]
   },
   "messages": {
+    "security.csv_utc": "CSV导出在time_utc列使用ISO-8601 UTC时间戳（Z）。",
+    "security.until": "结束日期",
+    "security.since": "起始日期",
+    "security.local_times": "时间使用您的本地时区，{zone}",
     "common.copied": "已复制",
     "common.generate": "生成",
     "common.done": "完成",
     "transfer.encryption_help": "归档包含用户、设置和分析数据，因此始终加密。请保管好此口令：导入归档时需要使用，系统不会在任何地方保存它。",
-    "org.how": "整理如何工作？",
-    "report.how_undo": "撤销如何工作？",
-    "report.how_verify": "验证如何工作？",
-    "jobs.how": "任务如何工作？",
+    "org.how": "整理如何工作",
+    "report.how_undo": "撤销如何工作",
+    "report.how_verify": "验证如何工作",
+    "jobs.how": "任务如何工作",
     "report.verify_scope_all": "位于所有用户的源文件夹中",
     "report.verify_scope_user": "位于您的源文件夹中",
     "report.verify_no_sources": "您没有源文件夹",
@@ -1134,7 +1138,7 @@
     "security.failed_since": {
       "other": "自上次登录以来有 {count} 次登录失败。"
     },
-    "security.trial": "试用：活动在此实例中独立于数据库保存。",
+    "security.trial": "安全活动保存在此实例的加密保险库中，独立于运行数据库。",
     "review.example_date": "例如：2007-08-26 20:36:42",
     "review.example_offset": "例如：+01:00",
     "review.example_gps": "例如：45.4642, 9.1900",

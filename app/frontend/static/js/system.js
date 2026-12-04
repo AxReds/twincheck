@@ -27,9 +27,9 @@ function bar(label, data = {}) {
     data.reserved > 0 ? h('p', { class: 'hint' }, t('disk.reserved', { size: fmt.bytes(data.reserved) })) : null);
 }
 
-export function renderSystem(data, scope = null) {
+export function renderSystem(data) {
   const card = (title, body) => h('section', { class: 'card system-card' }, h('h3', {}, t(title)),
-    scope ? h('p', { class: 'dashboard-scope' }, scope) : null, body);
+    body);
   const database = data.database || {};
   const memory = data.memory || {};
   const volumes = data.volumes || {};

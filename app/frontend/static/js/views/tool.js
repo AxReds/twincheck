@@ -85,7 +85,7 @@ function card(k, v) { return h('div', { class: 'card' }, h('div', { class: 'card
 function noSources(state, tool = 'home') {
   return state.perms.manage_users
     ? inlineNote(t('admin.no_sources'), ' ',
-      tool ? h('a', { class: 'btn secondary small', href: '#/' + tool + '?scope=all' }, t('library.show_all')) : null,
+      tool && tool !== 'home' ? h('a', { class: 'btn secondary small', href: '#/' + tool + '?scope=all' }, t('library.show_all')) : null,
       h('a', { class: 'btn secondary small', href: '#/admin/users?edit=' + encodeURIComponent(state.user.id) }, t('library.assign_sources')))
     : inlineNote(t('scan.no_sources'));
 }
@@ -718,7 +718,8 @@ export async function securityActivity(main, state, admin = ['admin', 'administr
     const q = new URLSearchParams();
     for (const key of ['since', 'until']) {
       const value = filters.get(key);
-      if (value) q.set(key, value.length === 10 ? value + (key === 'until' ? 'T23:59:59.999Z' : 'T00:00:00Z') : value);
+      if (value) q.set(key, value.length === 10
+        ? new Date(value + (key === 'until' ? 'T23:59:59.999' : 'T00:00:00')).toISOString() : value);
     }
     q.set('offset', offset); q.set('limit', pagination.query());
     if (selectedEvent) q.set('event', selectedEvent); else q.delete('event');
@@ -752,8 +753,11 @@ export async function securityActivity(main, state, admin = ['admin', 'administr
   });
   page(main, 'security.activity', null,
     h('p', { class: 'hint' }, t('security.trial')),
+    h('p', { class: 'hint security-timezone' }, t('security.local_times', { zone:
+      new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(new Date()).find((part) => part.type === 'timeZoneName').value })),
     h('div', { class: 'filters log-filters' }, field('logs.event', event.el), owner ? field('admin.col_user', owner) : null,
-      field('filters.since', since), field('filters.until', until), filters.clear),
+      field('security.since', since), field('security.until', until), filters.clear),
+    h('p', { class: 'hint' }, t('security.csv_utc')),
     h('div', { class: 'actions' }, filtered, all), box);
   await load();
   return { destroy: () => event.close() };

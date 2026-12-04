@@ -9,6 +9,10 @@
     ]
   },
   "messages": {
+    "security.csv_utc": "CSVはtime_utc列にISO-8601 UTC（Z）の日時を出力します。",
+    "security.until": "終了日",
+    "security.since": "開始日",
+    "security.local_times": "時刻はローカルタイムゾーン、{zone}",
     "common.copied": "コピーしました",
     "common.generate": "生成",
     "common.done": "完了",
@@ -1134,7 +1138,7 @@
     "security.failed_since": {
       "other": "前回のサインイン以降、{count} 回のサインイン失敗。"
     },
-    "security.trial": "試用版: 活動はデータベースと独立してこのインスタンスに保存されます。",
+    "security.trial": "セキュリティ活動は運用データベースとは独立して、このインスタンスの暗号化ボールトに保存されます。",
     "review.example_date": "例：2007-08-26 20:36:42",
     "review.example_offset": "例：+01:00",
     "review.example_gps": "例：45.4642, 9.1900",
