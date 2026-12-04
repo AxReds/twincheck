@@ -122,6 +122,11 @@ Security Log times/filters follow the browser's local time zone, not container
 `TZ`. Its CSV `time_utc` column always uses ISO-8601 UTC with `Z`. Security
 activity remains in the encrypted instance vault when the database changes.
 
+Destination is the container path used by Organize, not the extra-duplicate
+location. Source labels are optional display names in Source menus and Home
+Libraries, not host paths. Folder pickers distinguish empty folders and hidden
+files and show a per-source Destination chooser without editable-looking paths.
+
 ### Candidate rc.19 Feedback, Keyboard and Picker Polish
 
 Publish/deploy only `1.0.1-rc.19` and `rc`. Stable tags `latest`, `1.0.0` and `1.0`

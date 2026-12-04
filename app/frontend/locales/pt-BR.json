@@ -9,6 +9,11 @@
     ]
   },
   "messages": {
+    "admin.destination_help": "Destino é onde Organizar cria as pastas Ano/Mês/Dia. Igual à origem = dentro da própria pasta de origem. Duplicatas sempre vão para _Duplicates_ dentro da origem.",
+    "admin.source_label_help": "Nome opcional nos menus Origem e Bibliotecas do Início.",
+    "admin.use_source": "Usar a pasta de origem",
+    "picker.empty_folder": "Esta pasta está vazia.",
+    "picker.files_hidden": {"one": "Sem subpastas · {count} arquivo oculto", "many": "Sem subpastas · {count} arquivos ocultos", "other": "Sem subpastas · {count} arquivos ocultos"},
     "meta.no_writing_preview": "Ainda não há uma prévia de gravação de metadados.",
     "progress.unreadable_files": {"one": "{count} arquivo ilegível", "many": "{count} arquivos ilegíveis", "other": "{count} arquivos ilegíveis"},
     "filters.none_active": "Nenhum filtro ativo",

@@ -9,6 +9,11 @@
     ]
   },
   "messages": {
+    "admin.destination_help": "整理先には整理ツールが年/月/日フォルダーを作成します。ソースと同じ＝ソースフォルダー内です。重複は常にソース内の_Duplicates_に移動します。",
+    "admin.source_label_help": "ソースメニューとホームのライブラリに表示する任意の名前です。",
+    "admin.use_source": "ソースフォルダーを使用",
+    "picker.empty_folder": "このフォルダーは空です。",
+    "picker.files_hidden": {"other": "サブフォルダーなし · {count}件のファイルを非表示"},
     "meta.no_writing_preview": "メタデータ書き込みのプレビューはまだありません。",
     "progress.unreadable_files": {"other": "読み取れないファイル{count}件"},
     "filters.none_active": "有効なフィルターはありません",

@@ -170,7 +170,7 @@ def organize_plan(ctx: JobContext) -> dict:
 
 @register("dedupe_plan", auto_resume=True)
 def dedupe_plan(ctx: JobContext) -> dict:
-    """Plan moving non-keepers to <destination>/Duplicates/<relative path>."""
+    """Plan moving non-keepers inside their source, independently of Destination."""
     db = ctx.db
     scope = ctx.params.get("scope", f"user:{ctx.owner_id}")
     folder = ctx.app.settings_section("organize").get("duplicates_folder", "Duplicates")

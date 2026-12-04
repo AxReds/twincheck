@@ -9,6 +9,11 @@
     ]
   },
   "messages": {
+    "admin.destination_help": "Destino indica dónde Organizar crea las carpetas Año/Mes/Día. Igual que origen = dentro de la propia carpeta de origen. Los duplicados siempre van a _Duplicates_ dentro del origen.",
+    "admin.source_label_help": "Nombre opcional en los menús Origen y Bibliotecas de Inicio.",
+    "admin.use_source": "Usar la carpeta de origen",
+    "picker.empty_folder": "Esta carpeta está vacía.",
+    "picker.files_hidden": {"one": "Sin subcarpetas · {count} archivo oculto", "many": "Sin subcarpetas · {count} archivos ocultos", "other": "Sin subcarpetas · {count} archivos ocultos"},
     "meta.no_writing_preview": "Todavía no hay una vista previa de escritura de metadatos.",
     "progress.unreadable_files": {"one": "{count} archivo ilegible", "many": "{count} archivos ilegibles", "other": "{count} archivos ilegibles"},
     "filters.none_active": "No hay filtros activos",

@@ -9,6 +9,11 @@
     ]
   },
   "messages": {
+    "admin.destination_help": "La destination reçoit les dossiers Année/Mois/Jour créés par Organiser. Identique à la source = dans le dossier source. Les doublons vont toujours dans _Duplicates_ à la racine de la source.",
+    "admin.source_label_help": "Nom facultatif affiché dans les menus Source et les bibliothèques de l’accueil.",
+    "admin.use_source": "Utiliser le dossier source",
+    "picker.empty_folder": "Ce dossier est vide.",
+    "picker.files_hidden": {"one": "Aucun sous-dossier · {count} fichier masqué", "many": "Aucun sous-dossier · {count} fichiers masqués", "other": "Aucun sous-dossier · {count} fichiers masqués"},
     "meta.no_writing_preview": "Aucun aperçu d’écriture des métadonnées n’est encore disponible.",
     "progress.unreadable_files": {"one": "{count} fichier illisible", "many": "{count} fichiers illisibles", "other": "{count} fichiers illisibles"},
     "filters.none_active": "Aucun filtre actif",

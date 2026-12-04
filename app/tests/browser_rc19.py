@@ -303,6 +303,13 @@ def users_picker_gate(page, base, suffix):
     assert contains.get_attribute("title") in dialog.locator(".rc17-picker-selected").inner_text()
     dialog.locator('[data-path="empty"]').click()
     assert choice.get_attribute("aria-disabled") == "false"
+    colours = dialog.locator('[data-path="empty"]').evaluate("""row => ({
+      foreground:getComputedStyle(row.querySelector('td')).color,
+      background:getComputedStyle(row.querySelector('td')).backgroundColor,
+      icon:getComputedStyle(row.querySelector('svg')).color,
+      unselected:getComputedStyle(row.parentElement.querySelector('[data-path="pippo"] td')).backgroundColor})""")
+    assert colours["foreground"] == colours["icon"] == "rgb(230, 237, 243)", colours
+    assert colours["background"] == "rgb(26, 95, 208)" and colours["unselected"] != colours["background"], colours
     area = dialog.locator(".picker-content").bounding_box()
     page.mouse.click(area["x"] + 3, area["y"] + area["height"] - 2)
     assert "Selected (current folder): /data" in dialog.locator(".rc17-picker-selected").inner_text()
@@ -312,9 +319,19 @@ def users_picker_gate(page, base, suffix):
     page.keyboard.press("ArrowRight")
     dialog.locator(".picker-breadcrumb strong").filter(has_text="empty").wait_for()
     assert dialog.locator('[role="option"]').count() == 0
+    assert dialog.locator(".picker-empty").inner_text() == "This folder is empty."
     assert "Selected (current folder): /data/empty" in dialog.locator(".rc17-picker-selected").inner_text()
     assert choice.get_attribute("aria-disabled") == "false"
     page.keyboard.press("Backspace")
+    dialog.locator('[data-path="empty"]').wait_for()
+    dialog.locator('[data-path="files-only"]').dblclick()
+    dialog.locator(".picker-empty").get_by_role("button", name="Show Files", exact=True).wait_for()
+    assert "No subfolders · 1 file hidden" in dialog.locator(".picker-empty").inner_text()
+    dialog.locator(".picker-empty").get_by_role("button", name="Show Files", exact=True).click()
+    dialog.locator('[data-path="files-only/hidden.jpg"]').wait_for()
+    assert dialog.get_by_label("Show Files", exact=True).is_checked()
+    page.keyboard.press("Backspace")
+    dialog.get_by_label("Show Files", exact=True).uncheck()
     dialog.locator('[data-path="empty"]').wait_for()
     dialog.locator('[role="option"]').first.focus()
     page.keyboard.press("End")
@@ -335,11 +352,19 @@ def users_picker_gate(page, base, suffix):
       const parts = [...node.children].map(part => part.getBoundingClientRect());
       return getComputedStyle(node).whiteSpace === 'nowrap' && Math.abs(parts[0].top - parts[1].top) < 1;
     }""")
-    page.locator(".sources-editor").get_by_role("button", name="Browse…", exact=True).first.click()
+    assert page.get_by_role("columnheader", name="Source Folders", exact=True).count() >= 1
+    assert page.locator('.sources-editor input[placeholder="Same as source"]').count() == 0
+    assert "Source menus and Home Libraries" in page.locator(".sources-editor thead").inner_text()
+    page.locator(".sources-editor").get_by_role("button", name="Destination", exact=True).first.click()
     dialog.locator('[data-path="pippo"]').wait_for()
     assert dialog.locator('[data-path="pippo"]').get_attribute("aria-disabled") is None
-    page.keyboard.press("Escape")
+    dialog.locator('[data-path="empty"]').click()
+    choice.click()
     dialog.wait_for(state="detached")
+    page.locator('.source-destination .source-path[title="/data/empty"]').wait_for()
+    page.locator('.source-destination button').click()
+    page.locator('.source-destination .muted').wait_for()
+    assert page.locator(".source-destination").inner_text() == "Same as source"
     page.locator(".modal > .actions").get_by_role("button", name="Cancel", exact=True).click()
     page.get_by_role("button", name="New User", exact=True).click()
     user.fill("receipt-" + suffix)
@@ -432,6 +457,7 @@ def main():
         uid, user, _ = library(inst, inst.admin(), "pippo", 3919)
         (inst.data / "pippo" / "child").mkdir()
         (inst.data / "empty").mkdir()
+        write(inst.data / "files-only" / "hidden.jpg", b"synthetic")
         (inst.data / "contains" / "assigned").mkdir(parents=True)
         write(inst.data / "loose.jpg", b"synthetic")
         make_user(inst.admin(), "other-owner", [{"path": "contains/assigned"}])

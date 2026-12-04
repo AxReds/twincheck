@@ -280,6 +280,16 @@ limited to files directly in `/state`. File modes show selectable purpose-allowe
 files; folder-mode files are always unselectable. All modes preserve traversal,
 symlink-escape, recovery-mode and role checks.
 
+rc.20 source rows show destinations as text with a dedicated Destination button
+and an X to use the source again. Users has separate Source Folders/Destination
+columns. Label is useful and stays: `access.areas` feeds it to `/api/sources`,
+the Analyze/Organize Source selectors and Home Libraries. Its heading explains
+those uses. No schema or stored-label change is made. Destination is used for
+Organize only; previously duplicate targets were also rooted there, now they are
+rooted in each source. Picker selection uses soft-white `#e6edf3` on `#1a5fd0`;
+unselected colours are unchanged. Empty folders differ from files-only folders,
+with a translated count and Show Files action.
+
 ### rc.19 Message and Confirmation Inventory
 
 | Component / page | Previous placement → current placement |

@@ -200,4 +200,4 @@ def duplicates_folder_target(area: dict, cur_path: str, folder: str) -> str:
             break
     else:
         rel = os.path.basename(cur_path)
-    return os.path.join(area["dest"], folder, rel)
+    return os.path.join(area["path"], folder, rel)

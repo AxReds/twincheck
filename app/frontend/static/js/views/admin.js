@@ -1,6 +1,6 @@
 // Administration: users, groups, sources, settings, database, audit, security.
 import { h, mount, button, field, table, modal, toast, badge, instant, actionAvailability,
-  bindFieldValidation, fieldError, clearFieldError, validateFields, warningIcon } from '../dom.js';
+  bindFieldValidation, fieldError, clearFieldError, validateFields, warningIcon, sourcePathText } from '../dom.js';
 import { t, fmt } from '../i18n.js';
 import { get, post, patch, del } from '../api.js';
 import { kv, pager, comboBox, filterControls, pageHeader, inlineNote, passwordChecklist, copyControl } from '../components.js';
@@ -142,10 +142,7 @@ async function showPassword(pw) {
 
 // --- sources editor -----------------------------------------------------------------------------
 function sourceCode(path) {
-  const split = Math.ceil(path.length / 2);
-  return h('code', { class: 'source-path', title: path, 'aria-label': path },
-    h('span', { class: 'source-path-start' }, path.slice(0, split)),
-    h('span', { class: 'source-path-end' }, h('bdi', { dir: 'ltr' }, path.slice(split))));
+  return h('code', {}, sourcePathText(path));
 }
 
 function sourcesEditor(initial, { ownerId = '' } = {}) {
@@ -175,25 +172,29 @@ function sourcesEditor(initial, { ownerId = '' } = {}) {
     }
   };
   const pickerOptions = { ownerId };
-  const render = () => mount(box,
+  const render = () => {
+    mount(box,
     list.length ? table(['admin.src_path', 'admin.src_dest', 'admin.src_label', ''], list.map((s, i) => {
-      const dest = h('input', { type: 'text', value: s.dest === s.path ? '' : (s.dest || ''), placeholder: t('admin.src_dest_same'),
-        'aria-label': t('admin.src_dest') + ' · ' + sourcePath(s.path) });
-      dest.addEventListener('input', () => { s.dest = dest.value; });
-      dest.addEventListener('blur', () => { if (dest.value.trim()) validate(s); });
+      const separate = s.dest && s.dest !== s.path;
+      const dest = h('div', { class: 'source-destination' }, separate
+        ? sourceCode(sourcePath(s.dest)) : h('span', { class: 'muted' }, t('admin.src_dest_same')),
+        separate ? iconButton('admin.use_source', 'x', sourcePath(s.path), async () => {
+          s.dest = ''; await validate(s); render();
+        }) : null);
       const label = h('input', { type: 'text', value: s.label || '', 'aria-label': t('admin.src_label') + ' · ' + sourcePath(s.path) });
       label.addEventListener('input', () => { s.label = label.value; });
-      const browseDest = button('picker.browse', async () => {
+      const browseDest = button('admin.src_dest', async () => {
         const selected = await pickPath({ ...pickerOptions, purpose: 'folder', mode: 'folder',
           titleKey: 'settings_rc17.select_destination_folder', helpKey: 'settings_rc17.source_picker_help', confirmKey: 'settings_rc17.choose_folder' });
-        if (selected) { s.dest = selected.path; dest.value = selected.path; await validate(s); }
-      });
+        if (selected) { s.dest = selected.path; await validate(s); render(); }
+      }, 'secondary small');
       const errorId = 'source-error-' + Math.random().toString(36).slice(2);
       s.errorNode = h('small', { id: errorId, class: 'field-error', role: 'alert', hidden: !s.error },
         s.error ? [warningIcon(), ' ', s.error] : null);
       dest.setAttribute('aria-describedby', errorId);
-      return h('tr', {}, h('td', {}, sourceCode(sourcePath(s.path)), s.errorNode), h('td', {}, dest, browseDest), h('td', {}, label),
-        h('td', {}, iconButton('common.remove', 'trash', s.label || s.path, () => { list.splice(i, 1); render(); }, true)));
+      return h('tr', {}, h('td', {}, sourceCode(sourcePath(s.path)), s.errorNode), h('td', {}, dest), h('td', {}, label),
+        h('td', {}, h('div', { class: 'actions' }, browseDest,
+          iconButton('common.remove', 'trash', s.label || s.path, () => { list.splice(i, 1); render(); }, true))));
     })) : h('p', { class: 'muted' }, t('admin.no_sources')),
     button('admin.add_source', async () => {
       const selected = await pickPath({ ...pickerOptions, purpose: 'folder', mode: 'folder',
@@ -204,6 +205,8 @@ function sourcesEditor(initial, { ownerId = '' } = {}) {
       }
     }),
     h('p', { class: 'hint' }, t('admin.sources_rules')));
+    box.querySelector('thead th:nth-child(3)')?.appendChild(h('small', { class: 'hint table-heading-help' }, t('admin.source_label_help')));
+  };
   render();
   return { el: box, value, validate };
 }
@@ -269,7 +272,8 @@ export async function users(main, state) {
     passwordField.appendChild(checklist.el);
     const body = h('div', { class: 'form settings-rc17-user-dialog' }, field('admin.username', username, u ? undefined : 'admin.username_rules'),
       u ? h('small', { class: 'hint' }, username.title) : null, groupField,
-      h('h3', {}, t('admin.sources')), src.el, field('admin.role', role), !u ? passwordField : null, error);
+      h('h3', {}, t('admin.sources')), h('p', { class: 'hint' }, t('admin.destination_help')), src.el,
+      field('admin.role', role), !u ? passwordField : null, error);
     let response;
     const pending = modal({ titleKey: u ? 'admin.edit_user' : 'admin.new_user', body, confirmKey: u ? 'common.save' : 'admin.create',
       onConfirm: async () => {
@@ -313,8 +317,9 @@ export async function users(main, state) {
     h('td', {}, h('strong', {}, u.username), u.fixed ? ' ' : null, u.fixed ? badge(t('admin.fixed'), 'muted') : null),
     h('td', {}, t('role.' + u.role)), h('td', {}, u.active ? badge(t('admin.active'), 'ok') : badge(t('admin.inactive'), 'warn')),
     h('td', {}, u.groups.map(groupName).join(', ')),
-    h('td', {}, u.sources.map((s) => h('div', {}, sourceCode(s.path.startsWith('/') ? s.path : '/data/' + s.path),
-      h('span', { class: 'muted' }, ' → ' + (!s.dest || s.dest === s.path ? t('admin.src_dest_same') : s.dest))))),
+    h('td', {}, u.sources.map((s) => h('div', {}, sourceCode(s.path.startsWith('/') ? s.path : '/data/' + s.path)))),
+    h('td', {}, u.sources.map((s) => h('div', {}, !s.dest || s.dest === s.path
+      ? h('span', { class: 'muted' }, t('admin.src_dest_same')) : sourceCode(s.dest.startsWith('/') ? s.dest : '/data/' + s.dest)))),
     h('td', { class: 'settings-rc17-actions-cell' }, h('div', { class: 'settings-rc17-row-actions' }, edit, remove,
       rowMenu(u.username, [{ key: 'admin.reset_password', reason: !allowed ? 'settings_rc17.admin_role_only' : null, action: async () => {
         if (!await modal({ titleKey: 'admin.reset_password', body: h('p', {}, t('admin.reset_password_confirm', { username: u.username })) })) return;
@@ -331,7 +336,7 @@ export async function users(main, state) {
   const active = h('select', {}, h('option', { value: '' }, t('review.status.all')),
     h('option', { value: '1' }, t('admin.active')), h('option', { value: '0' }, t('admin.inactive')));
   const list = h('div', { class: 'settings-rc17-table' });
-  const load = () => mount(list, table(['admin.col_user', 'admin.col_role', 'admin.col_state', 'admin.col_groups', 'admin.col_sources', ''],
+  const load = () => mount(list, table(['admin.col_user', 'admin.col_role', 'admin.col_state', 'admin.col_groups', 'admin.sources', 'admin.src_dest', ''],
     rows.filter((row, index) => {
       const u = d.users[index];
       return (!filters.get('search') || u.username.toLowerCase().includes(filters.get('search').toLowerCase())) &&

@@ -154,8 +154,16 @@ export function pickPath(options = 'folder') {
           h('td', {}, entry.overlap ? h('span', { class: 'picker-owner badge', title: reason, 'aria-label': reason },
             icon('lock'), entry.overlap.owner) : null), h('td', {}, open));
         });
+        const revealFiles = button('picker.show_files', () => {
+          showFiles.checked = true;
+          showFiles.focus();
+          showFiles.dispatchEvent(new Event('change'));
+        }, 'secondary small');
         mount(content, h('div', { class: 'table-wrap picker-list-area' },
-          h('table', {}, h('thead', {}, h('tr', {}, ['picker.name', 'picker.modified', 'picker.used_by', ''].map((key) =>
+          !rows.length ? h('p', { class: 'picker-empty context-message', role: 'status' },
+            folders && data.hidden_files > 0 && !showFiles.checked
+              ? [t('picker.files_hidden', { count: data.hidden_files }), ' (', revealFiles, ')']
+              : t('picker.empty_folder')) : h('table', {}, h('thead', {}, h('tr', {}, ['picker.name', 'picker.modified', 'picker.used_by', ''].map((key) =>
             h('th', { scope: 'col' }, t(key || 'common.actions'))))),
           h('tbody', { role: 'listbox', 'aria-label': t('picker.location') }, rows))),
         pager(data.total, offset, 200, (next) => { offset = next; active = 0; load(true); }));

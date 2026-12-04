@@ -85,6 +85,7 @@ def picker(req: Request):
     owner = _picker_owner(req, req.query.get("owner_id")) if purpose == "folder" else None
     off, limit = paging(req, 200, 500)
     rows = []
+    hidden_files = 0
     if purpose == "folder" and target == root and not is_admin(req):
         names = {area["path"] for area in access.areas(str(root), req.user)}
     else:
@@ -107,6 +108,7 @@ def picker(req: Request):
             continue
         directory = resolved.is_dir()
         if purpose == "folder" and not directory and req.query.get("show_files") != "1":
+            hidden_files += 1
             continue
         suffix = resolved.suffix.lower()
         if purpose in ("database", "database_new") and (
@@ -124,7 +126,7 @@ def picker(req: Request):
     return JSONResponse({"root": "/data" if purpose == "folder" else "/state", "path": "" if target == root else os.path.relpath(target, root),
                          "current_selectable": purpose == "folder" and target != root and not _picker_conflict(owner, target),
                          "current_overlap": _picker_conflict(owner, target) if purpose == "folder" and target != root else None,
-                         "entries": rows[off:off + limit], "total": len(rows), "offset": off})
+                         "entries": rows[off:off + limit], "total": len(rows), "offset": off, "hidden_files": hidden_files})
 
 
 @router.post("/api/picker/validate", maintenance_ok=True)

@@ -9,6 +9,11 @@
     ]
   },
   "messages": {
+    "admin.destination_help": "Das Ziel enthält die von Organisieren erstellten Jahr/Monat/Tag-Ordner. Wie Quelle = im Quellordner selbst. Duplikate landen immer in _Duplicates_ im Quellordner.",
+    "admin.source_label_help": "Optionaler Name in Quellmenüs und Bibliotheken auf der Startseite.",
+    "admin.use_source": "Quellordner verwenden",
+    "picker.empty_folder": "Dieser Ordner ist leer.",
+    "picker.files_hidden": {"one": "Keine Unterordner · {count} Datei ausgeblendet", "other": "Keine Unterordner · {count} Dateien ausgeblendet"},
     "meta.no_writing_preview": "Noch keine Vorschau zum Schreiben von Metadaten verfügbar.",
     "progress.unreadable_files": {"one": "{count} unlesbare Datei", "other": "{count} unlesbare Dateien"},
     "filters.none_active": "Kein Filter aktiv",

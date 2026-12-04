@@ -9,6 +9,11 @@
     ]
   },
   "messages": {
+    "admin.destination_help": "目标位置用于整理工具创建年/月/日文件夹。“与来源相同”表示放在源文件夹内。重复文件始终移至来源内的_Duplicates_。",
+    "admin.source_label_help": "在来源菜单和主页图库中显示的可选名称。",
+    "admin.use_source": "使用源文件夹",
+    "picker.empty_folder": "此文件夹为空。",
+    "picker.files_hidden": {"other": "无子文件夹 · 已隐藏{count}个文件"},
     "meta.no_writing_preview": "尚无元数据写入预览。",
     "progress.unreadable_files": {"other": "{count}个不可读文件"},
     "filters.none_active": "未启用筛选条件",

@@ -10,6 +10,11 @@
     "source": true
   },
   "messages": {
+    "admin.destination_help": "Destination is where Organize puts the Year/Month/Day folders. Same as source = inside the source folder itself. Duplicates always go to _Duplicates_ inside the source folder.",
+    "admin.source_label_help": "Optional name shown in Source menus and Home Libraries.",
+    "admin.use_source": "Use the source folder",
+    "picker.empty_folder": "This folder is empty.",
+    "picker.files_hidden": {"one": "No subfolders · {count} file hidden", "other": "No subfolders · {count} files hidden"},
     "meta.no_writing_preview": "No metadata-writing preview is available yet.",
     "progress.unreadable_files": {"one": "{count} unreadable file", "other": "{count} unreadable files"},
     "filters.none_active": "No filter is active",

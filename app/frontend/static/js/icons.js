@@ -3,6 +3,7 @@ import { h } from './dom.js';
 import { t } from './i18n.js';
 
 const shapes = {
+  x: ['M6 6l12 12', 'M18 6 6 18'],
   folder: ['M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'],
   lock: [['rect', { x: 5, y: 10, width: 14, height: 11, rx: 2 }], 'M8 10V6a4 4 0 0 1 8 0v4'],
   'arrow-up': ['M12 20V4', 'm5 11 7-7 7 7'],

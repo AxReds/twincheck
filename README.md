@@ -97,6 +97,12 @@ Up/Down moves focus. With no selected row, Choose This Folder chooses the curren
 folder, including an empty one. The `/data` root cannot be chosen. Server-computed
 lock/name badges explain same-folder, inside-folder and containing-folder ownership
 conflicts, and the API enforces the same rules again.
+Users shows Source Folders and Destination separately. Each source row has a
+Destination chooser; its destination is plain text, with an X to return to Same
+as source. Destination controls Organize, not the location of extra duplicate copies.
+The optional Label is retained because it names the source in Source menus and
+Home's Libraries details. An empty picker folder says so; a files-only folder
+offers Show Files with its hidden-file count.
 Creation accepts a new file name only. Traversal and symlinks escaping the root are
 rejected again on selection. Existing browser upload remains available for archives
 on the client device; folder-name settings are names, not filesystem paths.

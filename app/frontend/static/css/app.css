@@ -8,6 +8,7 @@
   --warning-icon: #ad6500; --warning-mark: #171c24;
   --small-control-height: 36px; --small-control-font: 0.9rem;
   --list-gap: 0.75rem;
+  --picker-selected-bg: #1a5fd0; --picker-selected-fg: #e6edf3;
 }
 :root[data-theme="dark"] {
   --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --card: #151b23; --line: #3d444d; --accent: #4493f8; --accent-fg: #0d1117;
@@ -165,6 +166,9 @@ input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="
 .source-path { display: inline-flex; max-inline-size: 100%; white-space: nowrap; min-inline-size: 0; }
 .source-path-start { overflow: hidden; text-overflow: ellipsis; min-inline-size: 0; }
 .source-path-end { flex: 0 0 auto; max-inline-size: 50%; overflow: hidden; direction: rtl; text-align: end; }
+.source-destination { display: flex; align-items: center; gap: var(--action-gap); min-inline-size: 0; }
+.source-destination > code { min-inline-size: 0; }
+.table-heading-help { display: block; font-weight: normal; max-inline-size: 18rem; }
 .picker-owner { color: var(--muted); }
 .actions { display: flex; flex-wrap: wrap; gap: var(--action-gap); margin-block: 0.5rem; }
 .actions > .btn { font-size: var(--small-control-font); min-block-size: var(--small-control-height); line-height: 1.45; padding-block: 0.35rem; white-space: nowrap; }
@@ -468,7 +472,8 @@ input::placeholder { font-style: italic; }
 .rc17-db-steps li { padding: 0.35rem 0.65rem; border-radius: 0.4rem; }
 .rc17-db-steps li.active { color: var(--accent); background: var(--card); outline: 2px solid currentColor; font-weight: 700; }
 .rc17-picker-row { cursor: pointer; }
-.rc17-picker-selected-row > td { background: var(--accent); color: var(--bg); }
+.rc17-picker-selected-row > td { background: var(--picker-selected-bg); color: var(--picker-selected-fg); }
+.rc17-picker-selected-row :is(svg, .picker-owner, .picker-chevron), .rc17-picker-selected-row > td::before { color: var(--picker-selected-fg); }
 .rc17-picker .rc17-picker-open { margin-inline-start: 0.75rem; }
 .rc17-picker-name { display: flex; gap: 0.5rem; align-items: center; }
 .rc17-picker-name input { min-inline-size: 0; flex: 1; }

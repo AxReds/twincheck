@@ -9,6 +9,11 @@
     ]
   },
   "messages": {
+    "admin.destination_help": "Destinazione indica dove Organizza crea le cartelle Anno/Mese/Giorno. Come la sorgente = dentro la cartella sorgente stessa. I duplicati vanno sempre in _Duplicates_ dentro la sorgente.",
+    "admin.source_label_help": "Nome facoltativo nei menu Sorgente e in Librerie della Home.",
+    "admin.use_source": "Usa la cartella sorgente",
+    "picker.empty_folder": "Questa cartella è vuota.",
+    "picker.files_hidden": {"one": "Nessuna sottocartella · {count} file nascosto", "many": "Nessuna sottocartella · {count} file nascosti", "other": "Nessuna sottocartella · {count} file nascosti"},
     "meta.no_writing_preview": "Non è ancora disponibile un’anteprima di scrittura dei metadati.",
     "progress.unreadable_files": {"one": "{count} file illeggibile", "many": "{count} file illeggibili", "other": "{count} file illeggibili"},
     "filters.none_active": "Nessun filtro attivo",
