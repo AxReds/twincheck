@@ -7,6 +7,7 @@ the few dialect-specific statements (upsert, insert-ignore, locks).
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import sqlite3
 import threading
@@ -99,20 +100,29 @@ class Database:
         path = self.params.get("path")
         if not path:
             raise DBError("bad_params", "path")
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(path, timeout=60, isolation_level=None, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout=60000")
-        mode = _sqlite_retry(lambda: conn.execute("PRAGMA journal_mode").fetchone()[0])
-        if str(mode).lower() != "wal":
-            _sqlite_retry(lambda: conn.execute("PRAGMA journal_mode=WAL").fetchone())
-        conn.execute("PRAGMA synchronous=FULL")
-        conn.execute("PRAGMA foreign_keys=OFF")
         if self.read_only:
-            conn.execute("PRAGMA query_only=1")
-        with contextlib.suppress(OSError):
-            os.chmod(path, 0o600)
-        return conn
+            target = Path(path).absolute().as_uri() + "?mode=ro"
+        else:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            target = path
+        conn = sqlite3.connect(target, uri=self.read_only, timeout=60, isolation_level=None, check_same_thread=False)
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout=60000")
+            if self.read_only:
+                conn.execute("PRAGMA query_only=1")
+                return conn
+            mode = _sqlite_retry(lambda: conn.execute("PRAGMA journal_mode").fetchone()[0])
+            if str(mode).lower() != "wal":
+                _sqlite_retry(lambda: conn.execute("PRAGMA journal_mode=WAL").fetchone())
+            conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("PRAGMA foreign_keys=OFF")
+            with contextlib.suppress(OSError):
+                os.chmod(path, 0o600)
+            return conn
+        except BaseException:
+            conn.close()
+            raise
 
     def _connect_mariadb(self, with_db: bool = True):
         pymysql = _mariadb()
@@ -266,6 +276,23 @@ class Database:
             finally:
                 self._local.depth = 0
                 c.rollback()
+
+    @contextlib.contextmanager
+    def job_submission_lock(self, owner_id: str, kind: str, params: dict) -> Iterator["Database"]:
+        """Serialize duplicate-job checks and inserts for one submission scope."""
+        material = owner_id + "\0" + kind + "\0" + repr(sorted(params.items()))
+        name = "twincheck_job_" + hashlib.sha256(material.encode("utf-8")).hexdigest()[:40]
+        if self.kind == "sqlite":
+            with self.transaction(immediate=True):
+                yield self
+            return
+        acquired = self.scalar("SELECT GET_LOCK(?, 30) AS locked", (name,))
+        if acquired != 1:
+            raise DBError("lock_timeout")
+        try:
+            yield self
+        finally:
+            self.scalar("SELECT RELEASE_LOCK(?) AS released", (name,))
 
     # -- dialect helpers ------------------------------------------------------------------
     def upsert(self, table: str, keys: list[str], data: dict) -> None:

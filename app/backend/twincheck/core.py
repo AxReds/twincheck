@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import secrets
 import threading
+import time
 
 from . import VERSION, events
 from .config import Settings, ensure_state_dirs
@@ -17,8 +18,9 @@ from .vault import Vault, audit, utcnow
 from .web.security import LoginLimiter, SessionStore
 
 # importing the services registers the job kinds
-from .services import dedupe, metadata, moves, scan, undo, verify  # noqa: F401,E402
+from .services import dedupe, metadata, moves, scan, undo, verify, maintenance  # noqa: F401,E402
 from .db import transfer  # noqa: F401,E402
+from .exif import ExifTool
 
 
 class StartupError(Exception):
@@ -38,13 +40,17 @@ class App:
         self.instance_lock: dbm.InstanceLock | None = None
         self.instance_id = dbm.new_instance_id()
         self.jobs = JobManager(self, settings.job_workers)
+        self.exiftool = ExifTool(settings.exiftool, persistent=True)
         self.sessions = SessionStore()
+        self.sessions.on_expire = lambda session: self.security_audit(
+            self.user(session["user_id"]), "SESSION_EXPIRED", ip=session.get("ip", ""))
         self.limiter = LoginLimiter()
         self.setup_token: str | None = None
         self.maintenance: str | None = None
         self.maintenance_paused: list[int] = []
         self.pending_rotation: dict | None = None
         self.lock = threading.RLock()
+        self.started_at = time.monotonic()
 
     # -- startup -------------------------------------------------------------------------
     def identity(self, name: str) -> str:
@@ -79,6 +85,10 @@ class App:
         data = self.vault.data or {}
         return (data.get("settings") or {}).get(name, {})
 
+    @property
+    def library_timezone(self) -> str:
+        return (self.vault.data or {}).get("settings", {}).get("library_timezone") or self.settings.library_timezone_default
+
     def settings_password_file(self) -> str | None:
         return os.environ.get("MARIADB_PASSWORD_FILE") or None
 
@@ -101,17 +111,40 @@ class App:
             return
         db = self.make_db(params)
         try:
+            self.check_sqlite_path(params)
+            info = dbm.inspect(db)
+            if info["database_missing"]:
+                raise DBError("database_missing")
+            expected = self.vault.data.get("database_id")
+            if expected and info["db_id"] != expected:
+                raise DBError("db_id_mismatch")
             dbm.prepare(db, allow_migrate=allow_migrate)
+            if not expected:
+                with self.vault.transaction() as data:
+                    data["database_id"] = get_meta(db, "db_id")
             self.attach(db)
         except DBError as exc:
             self.db_error = {"code": exc.code, **exc.params}
             self.db = db if exc.code in ("needs_migration",) else None
             self.db_ready = False
             events.console("DB_CONNECT_FAILED", level=30, reason=exc.code)
+            if self.db is None:
+                db.close()
         except Exception as exc:  # unreachable server etc.
             self.db_error = {"code": "unreachable"}
             self.db_ready = False
             events.console("DB_CONNECT_FAILED", level=30, reason=type(exc).__name__)
+
+    @property
+    def recovery_mode(self) -> bool:
+        return not self.db_ready and (self.db_error or {}).get("code") in (
+            "database_missing", "unreachable", "access_denied", "db_id_mismatch", "structure_absent")
+
+    @property
+    def database_namespace(self) -> str | None:
+        data = self.vault.data or {}
+        identity = data.get("database_id")
+        return f"{identity}:{data.get('database_epoch', 0)}" if identity else None
 
     def attach(self, db: Database) -> None:
         lock = dbm.InstanceLock(db, self.instance_id)
@@ -131,6 +164,7 @@ class App:
 
     def shutdown(self) -> None:
         self.jobs.stop()
+        self.exiftool.close()
         if self.db_ready:
             try:
                 dbm.log(self.db, "APP_STOPPED")
@@ -179,6 +213,13 @@ class App:
             self.end_maintenance(resume=True)
 
     # -- audit ---------------------------------------------------------------------------
+    def security_audit(self, user: dict | None, event: str, **params) -> None:
+        """Security activity belongs only to the encrypted instance audit store."""
+        with self.vault.transaction() as data:
+            audit(data, user["username"] if user else "system", event,
+                  user_id=user["id"] if user else None,
+                  username=user["username"] if user else params.pop("username", ""), **params)
+
     def audit(self, actor: str, event: str, **params) -> None:
         with self.vault.transaction() as data:
             audit(data, actor, event, **params)

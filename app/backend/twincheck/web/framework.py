@@ -79,9 +79,10 @@ class Response:
 
     async def send(self, send: Callable, head_only: bool = False) -> None:
         h = dict(self.headers)
-        h["content-length"] = str(len(self.body))
+        if self.status != 304:
+            h["content-length"] = str(len(self.body))
         await send({"type": "http.response.start", "status": self.status, "headers": self._hdrs(h)})
-        await send({"type": "http.response.body", "body": b"" if head_only else self.body})
+        await send({"type": "http.response.body", "body": b"" if head_only or self.status == 304 else self.body})
 
     def _hdrs(self, h: dict) -> list:
         out = [(k.encode("latin-1"), v.encode("latin-1")) for k, v in h.items()]

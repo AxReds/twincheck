@@ -170,6 +170,8 @@ class Instance:
 
     def setup(self, db=None, password=STRONG):
         c = self.client()
+        if db and db["type"] == "sqlite" and db.get("path") and not Path(db["path"]).is_relative_to(self.state):
+            db = {key: value for key, value in db.items() if key != "path"}
         r = c.post("/api/setup/complete", {"token": self.core.setup_token, "database": db or {"type": "sqlite"},
                                            "password": password, "password_confirm": password, "lang": "en"})
         assert r.status == 200, r.text

@@ -141,25 +141,37 @@ class JobManager:
         self._wake.set()
 
     # -- API ---------------------------------------------------------------------------
-    def submit(self, kind: str, owner_id: str, params: dict, secret: dict | None = None,
-               parent_job_id: int | None = None, force: bool = False) -> int:
+    def submit_with_status(self, kind: str, owner_id: str, params: dict, secret: dict | None = None,
+                           parent_job_id: int | None = None, force: bool = False) -> tuple[int, bool]:
         if kind not in REGISTRY:
             raise ValueError(kind)
         if self.blocked and not force:
             raise RuntimeError("maintenance")
         db = self.app.db
         now = utcnow()
-        jid = db.insert(
-            "INSERT INTO jobs (kind, owner_id, status, params, checkpoint, progress_done, progress_total, parent_job_id, "
-            "created_at, updated_at, auto_resume) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (kind, owner_id, "queued", json.dumps(params, ensure_ascii=False), "{}", 0, 0, parent_job_id, now, now,
-             1 if REGISTRY[kind].auto_resume else 0),
-        )
+        encoded = json.dumps(params, ensure_ascii=False, sort_keys=True)
+        with db.job_submission_lock(owner_id, kind, params):
+            active = db.query("SELECT id, params FROM jobs WHERE owner_id=? AND kind=? "
+                              "AND status IN ('queued','running') ORDER BY id DESC",
+                              (owner_id, kind))
+            for row in active:
+                if row["params"] and json.loads(row["params"]) == params:
+                    return row["id"], True
+            jid = db.insert(
+                "INSERT INTO jobs (kind, owner_id, status, params, checkpoint, progress_done, progress_total, parent_job_id, "
+                "created_at, updated_at, auto_resume) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (kind, owner_id, "queued", encoded, "{}", 0, 0, parent_job_id, now, now,
+                 1 if REGISTRY[kind].auto_resume else 0),
+            )
         if secret:
             self.secrets[jid] = secret
         log(db, "JOB_QUEUED", job_id=jid, owner_id=owner_id, kind=kind)
         self._wake.set()
-        return jid
+        return jid, False
+
+    def submit(self, kind: str, owner_id: str, params: dict, secret: dict | None = None,
+               parent_job_id: int | None = None, force: bool = False) -> int:
+        return self.submit_with_status(kind, owner_id, params, secret, parent_job_id, force)[0]
 
     def pause(self, job_id: int) -> None:
         db = self.app.db
@@ -249,8 +261,6 @@ class JobManager:
         db = self.app.db
         with self._lock:
             free = self.workers - len(self.running)
-            if free <= 0:
-                return
             busy_writers = set()
             for jid, t in self.running.items():
                 spec = REGISTRY.get(getattr(t, "job_kind", ""))
@@ -258,8 +268,6 @@ class JobManager:
                     busy_writers.add(getattr(t, "owner_id", None))
             rows = db.query("SELECT * FROM jobs WHERE status='queued' ORDER BY id LIMIT 50")
             for row in rows:
-                if free <= 0:
-                    break
                 spec = REGISTRY.get(row["kind"])
                 if spec is None:
                     continue
@@ -268,8 +276,12 @@ class JobManager:
                                ("secret_required", utcnow(), row["id"]))
                     continue
                 if spec.writes_files and row["owner_id"] in busy_writers:
+                    if row["message"] != "waiting_for_job":
+                        db.execute("UPDATE jobs SET message=? WHERE id=?", ("waiting_for_job", row["id"]))
                     continue
-                db.execute("UPDATE jobs SET status='running', started_at=COALESCE(started_at, ?), updated_at=? WHERE id=?",
+                if free <= 0:
+                    continue
+                db.execute("UPDATE jobs SET status='running', message=NULL, started_at=COALESCE(started_at, ?), updated_at=? WHERE id=?",
                            (utcnow(), utcnow(), row["id"]))
                 t = threading.Thread(target=self._run, args=(row,), name=f"job-{row['id']}", daemon=True)
                 t.job_kind = row["kind"]

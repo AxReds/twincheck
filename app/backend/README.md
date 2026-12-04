@@ -17,15 +17,23 @@ twincheck/
   fsutil.py       confinement, symlink refusal, hashing, mounts, statvfs
   mover.py        journalled, never-overwriting moves; crash recovery
   jobs.py         persistent jobs, checkpoints, pause/resume, scheduler
-  sysinfo.py      header metrics from /proc, /sys/fs/cgroup, statvfs
+  sysinfo.py      dashboard metrics from /proc, /sys/fs/cgroup, statvfs
   previews.py     temporary H.264/JPEG previews (ffmpeg) in /state/cache
   exif.py         ExifTool wrapper (create-only writes, -P keeps mtime)
   db/             engine (SQLite/MariaDB), versioned schema, manager (prepare, locks), transfer
-  services/       scan, dedupe, metadata, moves, undo, verify/reconcile, access (roles, sources)
+  services/       scan, dedupe, metadata, moves, undo, verify/reconcile, access, maintenance
   web/            ASGI app, security (sessions, CSRF, throttling, networks), routes
 ```
 
 ## Running without Docker (development)
+
+rc.14 adds authenticated `/api/dashboard` aggregates and fixed-admin-only
+`POST /api/admin/db/reset/preview` / `POST /api/admin/db/reset/confirm`.
+Reset requires a fresh preview fingerprint, literal `RESET` and the current admin password;
+credentials are never persisted in job parameters or returned. It blocks submissions under
+the application/job locks and deletes only transactional operational records, retaining the
+encrypted vault and file-system contents. See [maintenance and recovery](../README.md#reset-analysis-data-admin-only).
+SQLite/MariaDB remain on schema 6; no migration from rc.13 or new environment parameter.
 
 ```sh
 cd app/backend
@@ -46,9 +54,10 @@ variable exists.
 | `APP_MASTER_KEY` | Master key: 64 hex chars (32 bytes), base64 of 32 bytes, or a passphrase ≥ 20 characters; `file` = read `APP_MASTER_KEY_FILE`. Encryption key = HKDF-SHA256 (scrypt first for passphrases). | none | yes (or the file) | `3f9c…` |
 | `APP_MASTER_KEY_FILE` | File holding the key (Docker secret). | empty | no | `/run/secrets/twincheck_master_key` |
 | `APP_LANG` | Console language and initial instance language. | `en` | no | `it` |
-| `HOST_LABEL` | Host name shown in the header. | container host name | no | `nas` |
+| `TZ` | Initial IANA library timezone; the admin vault setting takes precedence. | empty (UTC) | no | `Europe/Rome` |
+| `HOST_LABEL` | Optional host label shown in the dashboard System card; when unset, use the container hostname. | empty | no | `example-nas` |
 | `ALLOWED_NETWORKS` | Allowed client CIDRs, comma-separated (loopback always allowed). | empty = all | no | `192.168.1.0/24` |
-| `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` is trusted for login throttling. | empty | no | `172.18.0.10/32` |
+| `TRUSTED_PROXIES` | Proxy CIDRs trusted for `X-Forwarded-For` audit/rate-limiting IPs and `X-Forwarded-Proto: https` for COOP; never for the network allow-list. | empty | no | `172.18.0.10/32` |
 | `DISK_WARN_FREE_PERCENT` | Warning threshold of free disk space (%). | `15` | no | `20` |
 | `DISK_CRIT_FREE_PERCENT` | Critical threshold of free disk space (%). | `5` | no | `3` |
 | `DATA_DIR` | Libraries mount point. | `/data` | no | `/srv/photos` |

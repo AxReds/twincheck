@@ -146,16 +146,45 @@ UCSRF="$(login ctuser "$NEWPW" | json "d['csrf']")"
 for i in $(seq 1 120); do S="$(uapi GET /api/jobs/$SCAN | json "d['status']")"; [ "$S" = completed ] && break; sleep 1; done
 check "scan resumed automatically after kill and completed" test "$S" = completed
 check "every file indexed exactly once" bash -c "[ \"\$(curl -s -b $UCJ 'http://127.0.0.1:7777/api/report' | python3 -c 'import sys,json; print(sum(x[\"n\"] for x in json.load(sys.stdin)[\"files\"]))')\" = $BEFORE ]"
-uapi POST /api/metadata/analyze -d '{}' >/dev/null; sleep 20
+META="$(uapi POST /api/metadata/analyze -d '{}' | json "d['job_id']")"
+for i in $(seq 1 120); do S="$(uapi GET /api/jobs/$META | json "d['status']")"; [ "$S" = completed ] && break; sleep 1; done
+check "metadata analysis completed before the move fixture" test "$S" = completed
+# Keep the 4,000 random-byte files; seed owner-confirmed organizing dates, not file metadata.
+CJ="$CJ_SAVE"
+CSRF="$(login admin "$APW" | json "d['csrf']")"
+DB_PATH="$(api GET /api/admin/db | json "d['current']['path']")"
+CJ="$UCJ"
+if docker exec -i "$PROJECT" python3 -B - "$DB_PATH" "$SID" "$BEFORE" <<'PY'
+import sqlite3, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+assert path.is_absolute() and path.is_file(), path
+with sqlite3.connect(path.as_uri() + "?mode=rw", uri=True) as db:
+    source, expected = sys.argv[2], int(sys.argv[3])
+    ready = db.execute("SELECT COUNT(*) FROM files WHERE source_id=? AND phase_meta IN ('analysed','done')",
+                       (source,)).fetchone()[0]
+    assert ready == expected, (ready, expected)
+    date = "2000-01-02 03:04:05"
+    db.execute("UPDATE files SET chosen_date=?,chosen_date_source='review' WHERE source_id=? AND chosen_date IS NULL",
+               (date, source))
+    dated = db.execute("SELECT COUNT(*) FROM files WHERE source_id=? AND chosen_date=?", (source, date)).fetchone()[0]
+    assert dated == expected, (dated, expected)
+PY
+then ok "move fixture has explicit organizing dates for every indexed file"
+else ko "move fixture has explicit organizing dates for every indexed file"; exit 1
+fi
 PLAN="$(uapi POST /api/organize/plan -d "{\"source_id\":\"$SID\"}" | json "d['job_id']")"
 for i in $(seq 1 60); do [ "$(uapi GET /api/jobs/$PLAN | json "d['status']")" = completed ] && break; sleep 1; done
+PLANNED="$(uapi GET /api/plans/$PLAN | json "sum(x['n'] for x in d['summary'] if x['status'] == 'planned')")"
+check "all fixture files have planned moves before the kill" test "$PLANNED" = "$BEFORE"
 APPLY="$(uapi POST /api/plans/$PLAN/confirm -d '{"confirm":true}' | json "d['job_id']")"
 sleep 2
 docker kill "$PROJECT" >/dev/null; dc up -d >/dev/null 2>&1; sleep 6
 UCSRF="$(login ctuser "$NEWPW" | json "d['csrf']")"
 check "move job interrupted, not resumed without confirmation" bash -c "[ \"\$(curl -s -b $UCJ http://127.0.0.1:7777/api/jobs/$APPLY | python3 -c 'import sys,json;print(json.load(sys.stdin)[\"status\"])')\" = interrupted ]"
 uapi POST /api/jobs/$APPLY/resume >/dev/null
-for i in $(seq 1 180); do [ "$(uapi GET /api/jobs/$APPLY | json "d['status']")" = completed ] && break; sleep 1; done
+for i in $(seq 1 180); do S="$(uapi GET /api/jobs/$APPLY | json "d['status']")"; [ "$S" = completed ] && break; sleep 1; done
+check "resumed move job completed" test "$S" = completed
 AFTER="$(find "$WORK/library/u" -type f | wc -l)"
 check "moves completed after kill: no file lost or duplicated ($BEFORE -> $AFTER)" test "$BEFORE" = "$AFTER"
 check "no leftover temp/partial files" bash -c "[ -z \"\$(find $WORK/library -name '.twincheck-*' | head -1)\" ]"
@@ -189,6 +218,10 @@ for i in $(seq 1 60); do docker exec "${PROJECT}-mariadb" mariadb-admin -uroot -
 MIP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${PROJECT}-mariadb")"
 docker run --rm --user "$CUID:$CGID" --read-only --tmpfs /tmp:rw,size=1g --cap-drop ALL --security-opt no-new-privileges:true \
   -v "$ROOT/app/tests:/opt/twincheck/app/tests:ro" -v "$ROOT/app/tools:/opt/twincheck/app/tools:ro" \
+  -v "$ROOT/docker/Dockerfile:/opt/twincheck/docker/Dockerfile:ro" \
+  -v "$ROOT/docker/docker-compose.yml:/opt/twincheck/docker/docker-compose.yml:ro" \
+  -v "$ROOT/docker/portainer-stack.yml:/opt/twincheck/docker/portainer-stack.yml:ro" \
+  -v "$ROOT/.env.example:/opt/twincheck/.env.example:ro" \
   -e TWINCHECK_TEST_MARIADB_HOST="$MIP" -e TWINCHECK_TEST_MARIADB_PASSWORD=test-only-password -e TWINCHECK_BIG_ROWS="${TWINCHECK_BIG_ROWS:-1000000}" \
   --entrypoint python3 "$IMG" -B -m unittest discover -s /opt/twincheck/app/tests -v > "$WORK/unittest.log" 2>&1 \
   && ok "unit/integration tests in the container (SQLite + MariaDB, real ExifTool/ffmpeg)" || { ko "unit/integration tests in the container"; tail -40 "$WORK/unittest.log"; }

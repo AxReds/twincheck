@@ -22,6 +22,15 @@ def make_database(params: dict, password_file: str | None = None) -> Database:
 
 def inspect(db: Database) -> dict:
     """Read-only description used by "Test connection" (never modifies anything)."""
+    reader = make_database(db.params, db._pw_file)
+    reader.read_only = True
+    try:
+        return _inspect(reader)
+    finally:
+        reader.close()
+
+
+def _inspect(db: Database) -> dict:
     info = {"type": db.kind, "label": db.label, "reachable": False, "structure": "absent", "db_id": None,
             "schema_version": None, "app_schema_version": CURRENT_VERSION, "files": 0, "open_jobs": 0,
             "last_update": None, "migration_in_progress": False, "compatible": True, "database_missing": False,
@@ -41,6 +50,11 @@ def inspect(db: Database) -> dict:
             return info
         raise
     info["reachable"] = True
+    if db.kind == "sqlite":
+        info["size"] = os.path.getsize(db.params["path"])
+    else:
+        info["size"] = int(db.scalar("SELECT SUM(DATA_LENGTH+INDEX_LENGTH) FROM information_schema.TABLES WHERE TABLE_SCHEMA=?",
+                                    (db.params["database"],)) or 0)
     if "schema_meta" not in tables:
         info["has_data"] = bool(tables)
         return info
@@ -48,6 +62,9 @@ def inspect(db: Database) -> dict:
     info.update(structure="present", schema_version=v, db_id=get_meta(db, "db_id"),
                 last_update=get_meta(db, "updated_at"), provenance=get_meta(db, "provenance"),
                 migration_in_progress=get_meta(db, "migration_state") is not None)
+    info["schema_change"] = get_meta(db, "schema_change")
+    if not info["schema_change"] and get_meta(db, "created_at") == info["last_update"]:
+        info["schema_change"] = {"kind": "created", "version": v}
     info["compatible"] = v is not None and v <= CURRENT_VERSION
     with_files = "files" in tables
     if with_files:
@@ -101,7 +118,7 @@ def prepare(db: Database, allow_migrate: bool = False, create: bool = True) -> d
                 if not allow_migrate:
                     raise DBError("needs_migration", version=v, supported=CURRENT_VERSION)
                 migrate(db)
-                events.console("DB_MIGRATED", from_version=v, to_version=CURRENT_VERSION)
+                log(db, "DB_MIGRATED", echo=True, from_version=v, to_version=CURRENT_VERSION)
             else:
                 events.console("DB_STRUCTURE_REUSED", schema=v)
         if get_meta(db, "migration_state") is not None:
@@ -155,13 +172,17 @@ class InstanceLock:
                 raise DBError("in_use", instance=(row or {}).get("hostname"))
             self._conn = conn
         now = utcnow()
-        with self.db.transaction():
-            if self.db.query_one("SELECT id FROM instance_lock WHERE id = 1"):
-                self.db.execute("UPDATE instance_lock SET instance_id=?, hostname=?, acquired_at=?, heartbeat_at=? WHERE id=1",
-                                (self.instance_id, self.hostname, now, now))
-            else:
-                self.db.execute("INSERT INTO instance_lock (id, instance_id, hostname, acquired_at, heartbeat_at) VALUES (1, ?, ?, ?, ?)",
-                                (self.instance_id, self.hostname, now, now))
+        try:
+            with self.db.transaction():
+                if self.db.query_one("SELECT id FROM instance_lock WHERE id = 1"):
+                    self.db.execute("UPDATE instance_lock SET instance_id=?, hostname=?, acquired_at=?, heartbeat_at=? WHERE id=1",
+                                    (self.instance_id, self.hostname, now, now))
+                else:
+                    self.db.execute("INSERT INTO instance_lock (id, instance_id, hostname, acquired_at, heartbeat_at) VALUES (1, ?, ?, ?, ?)",
+                                    (self.instance_id, self.hostname, now, now))
+        except BaseException:
+            self.release()
+            raise
         self._stop.clear()
         self._thread = threading.Thread(target=self._beat, name="db-heartbeat", daemon=True)
         self._thread.start()

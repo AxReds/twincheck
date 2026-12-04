@@ -1,20 +1,85 @@
 """Planning and execution of file moves: organisation by date, duplicates to the
-"Duplicates" folder, and undo.  Every write is preceded by a plan (dry-run)
+"_Duplicates_" folder, and undo.  Every write is preceded by a plan (dry-run)
 stored in ``plan_items`` and confirmed by the user; execution re-validates each
 item and never overwrites anything."""
 from __future__ import annotations
 
 import json
 import os
+import hashlib
+import math
 
 from ..db.manager import log
 from ..db.schema import utcnow
-from ..fsutil import path_hash
+from ..fsutil import DUPLICATES_FOLDER, PathError, path_hash, sha256_file, move_disk_info, mounts
 from ..jobs import JobContext, register
 from ..mover import MoveError, move_file
-from . import access
+from . import access, review_state
 from .companions import group_directory, renamed_companion, stem
 from .dedupe import duplicates_folder_target, group_members
+from .scan import iter_dirs
+
+
+def preview_disks(core, items: list[dict]) -> dict | None:
+    moving = [item for item in items if item["dst"] and item["kind"] in ("organize", "dup_move", "undo_move")]
+    if not moving:
+        return None
+    table = mounts()
+    sizes = {row["id"]: row["size"] for row in core.db.query(
+        "SELECT f.id,f.size FROM files f JOIN plan_items p ON p.file_id=f.id WHERE p.plan_job_id=?",
+        (moving[0]["plan_job_id"],))}
+    result = {"network": False, "different_disk": False, "files": len(moving), "bytes": 0}
+    seconds = 0
+    for item in moving:
+        info = move_disk_info(item["src"], item["dst"], table)
+        size = sizes.get(item["file_id"], 0)
+        result["bytes"] += size
+        result["network"] |= info["network"]
+        result["different_disk"] |= info["different_disk"]
+        seconds += (0.1 + 2 * size / ((20 if info["network"] else 100) * 1024 ** 2)) if info["different_disk"] else (
+            0.05 if info["network"] else 0.003)
+    return {**result, "estimate_seconds": max(1, math.ceil(seconds))}
+
+
+def indexed_snapshot(app, db, owner: str, params: dict) -> dict:
+    """Cheap stored-input fingerprint, also used by the dashboard."""
+    def digest(value):
+        return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+    user = app.user(owner)
+    root, dest = params["root"], params["dest"]
+    source_id = params["source_id"]
+    analysis = db.query_one("SELECT id FROM jobs WHERE owner_id=? AND kind='analyze_library' "
+                            "AND status='completed' ORDER BY id DESC LIMIT 1", (owner,))
+    files = db.query("SELECT id,cur_path,size,mtime_ns,sha256,present,chosen_date,status,phase_meta,phase_org "
+                     "FROM files WHERE owner_id=? AND source_id=? ORDER BY id", (owner, source_id))
+    reviews = db.query("SELECT r.id,r.status,r.decision,r.skipped_at,r.recheck_reason,r.applied "
+                       "FROM review_items r JOIN files f ON f.id=r.file_id "
+                       "WHERE f.owner_id=? AND f.source_id=? ORDER BY r.id", (owner, source_id))
+    patterns = app.settings_section("scan").get("exclude", [])
+    return {"scope": digest([root, dest, (user or {}).get("sources"), app.settings_section("organize"),
+                             app.library_timezone, patterns]),
+            "analysis": digest(analysis), "decisions": digest(reviews), "indexed_files": digest(files)}
+
+
+def organize_snapshot(app, db, owner: str, params: dict) -> dict:
+    """Fingerprint planning inputs, including disk identity before any move."""
+    snapshot = indexed_snapshot(app, db, owner, params)
+    files = db.query("SELECT id,cur_path,size,mtime_ns,sha256,present,chosen_date,status,phase_meta,phase_org "
+                     "FROM files WHERE owner_id=? AND source_id=? ORDER BY id", (owner, params["source_id"]))
+    disk = []
+    patterns = app.settings_section("scan").get("exclude", [])
+    root, dest = params["root"], params["dest"]
+    for boundary in sorted({root, dest}):
+        for _, directory, entries in iter_dirs(boundary, patterns):
+            disk.append((directory, "directory"))
+            for entry in entries:
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                    disk.append((entry.path, st.st_size, st.st_mtime_ns, st.st_ino, st.st_dev))
+                except OSError as exc:
+                    disk.append((entry.path, "unreadable", exc.errno))
+    return {**snapshot, "files": hashlib.sha256(json.dumps([files, disk], sort_keys=True, default=str).encode()).hexdigest()}
 
 
 def _candidate_names(name: str, n: int) -> str:
@@ -26,11 +91,15 @@ def _candidate_names(name: str, n: int) -> str:
     return f"{name}_{n}"
 
 
-def unique_names(dst_dir: str, name: str, companions: list[str], reserved: set[str]) -> tuple[str, dict[str, str]]:
+def unique_names(dst_dir: str, name: str, companions: list[str], reserved: set[str], *, duplicates: bool = False) -> tuple[str, dict[str, str]]:
     """Smallest numeric suffix so that the primary AND all companions are free."""
     n = 0
     while True:
-        new = _candidate_names(name, n)
+        if duplicates and n:
+            base, extension = os.path.splitext(name)
+            new = f"{base} ({n + 1}){extension}"
+        else:
+            new = _candidate_names(name, n)
         mapping = {c: renamed_companion(c, name, new) for c in companions}
         paths = [os.path.join(dst_dir, new)] + [os.path.join(dst_dir, m) for m in mapping.values()]
         if all(not os.path.lexists(p) and p not in reserved for p in paths):
@@ -53,25 +122,34 @@ def _owner_area(ctx: JobContext) -> dict:
 def organize_plan(ctx: JobContext) -> dict:
     db = ctx.db
     area = _owner_area(ctx)
-    org = ctx.app.settings_section("organize")
-    no_date = org.get("no_date_folder", "No_date")
-    dup_folder = org.get("duplicates_folder", "Duplicates")
+    ctx.params["preview_snapshot"] = organize_snapshot(ctx.app, db, ctx.owner_id, ctx.params)
+    db.execute("UPDATE jobs SET params=? WHERE id=?", (json.dumps(ctx.params), ctx.id))
     db.execute("DELETE FROM plan_items WHERE plan_job_id=?", (ctx.id,))
     reserved: set[str] = set()
     cache: dict[str, tuple] = {}
-    stats = {"planned": 0, "already": 0, "not_analysed": 0, "no_date": 0, "skipped_duplicates": 0}
+    stats = {"planned": 0, "already": 0, "not_analysed": 0, "no_date": 0, "skipped_duplicates": 0, "needs_recheck": 0, "review_skipped": 0}
     seq = 0
     last = 0
-    dup_root = os.path.join(area["dest"], dup_folder)
+    library_where, library_args = access.library_filter(ctx.app, ctx.owner_id)
     while True:
         ctx.check()
         rows = db.query("SELECT * FROM files WHERE owner_id=? AND source_id=? AND present=1 AND media_kind IN ('image','video') "
-                        "AND id>? ORDER BY id LIMIT 500", (ctx.owner_id, area["id"], last))
+                        f"AND {library_where} AND id>? ORDER BY id LIMIT 500", (ctx.owner_id, area["id"], *library_args, last))
         if not rows:
             break
         for f in rows:
             last = f["id"]
-            if f["status"] in ("dup_moved", "duplicate") or f["cur_path"].startswith(dup_root + "/"):
+            user = ctx.app.user(ctx.owner_id)
+            if not access.file_in_scope(ctx.app.settings.data_dir.as_posix(), user, f):
+                continue
+            block = review_state.organize_block(db, f["id"])
+            if block:
+                seq += 1
+                _insert_plan(db, ctx.id, ctx.owner_id, "organize", seq, f["id"], f["cur_path"], None, {},
+                             status="skipped", note=block)
+                stats[block] += 1
+                continue
+            if f["status"] == "dup_moved":
                 stats["skipped_duplicates"] += 1
                 continue
             if f["phase_meta"] not in ("analysed", "done"):
@@ -92,8 +170,11 @@ def organize_plan(ctx: JobContext) -> dict:
             if date:
                 target = os.path.join(area["dest"], date[0:4], date[5:7], date[8:10])
             else:
-                target = os.path.join(area["dest"], no_date)
                 stats["no_date"] += 1
+                seq += 1
+                _insert_plan(db, ctx.id, ctx.owner_id, "organize", seq, f["id"], f["cur_path"], None, {},
+                             status="skipped", note="no_reliable_date")
+                continue
             if d == target:
                 stats["already"] += 1
                 continue
@@ -114,17 +195,24 @@ def organize_plan(ctx: JobContext) -> dict:
 
 @register("dedupe_plan", auto_resume=True)
 def dedupe_plan(ctx: JobContext) -> dict:
-    """Plan moving non-keepers to <destination>/Duplicates/<relative path>."""
+    """Plan moving non-keepers inside their source, independently of Destination."""
     db = ctx.db
     scope = ctx.params.get("scope", f"user:{ctx.owner_id}")
-    folder = ctx.app.settings_section("organize").get("duplicates_folder", "Duplicates")
+    folder = DUPLICATES_FOLDER
     db.execute("DELETE FROM plan_items WHERE plan_job_id=?", (ctx.id,))
     reserved: set[str] = set()
     seq, recoverable = 0, 0
     users = ctx.app.vault.snapshot()["users"]
-    for g in db.query("SELECT * FROM dup_groups WHERE scope=? AND status='pending' ORDER BY id", (scope,)):
+    actor = users.get(ctx.owner_id)
+    library_where, library_args = access.library_filter(ctx.app, ctx.owner_id if scope.startswith("user:") else None)
+    library_ids = {row["id"] for row in db.query(f"SELECT id FROM files WHERE {library_where}", library_args)}
+    for g in db.query("SELECT * FROM dup_groups WHERE " + ("scope<>'global'" if scope == "all" else "scope=?") +
+                      " AND status='pending' ORDER BY id", () if scope == "all" else (scope,)):
         ctx.check()
-        for m in group_members(db, g):
+        members = [m for m in group_members(db, g, actor, ctx.app.settings.data_dir.as_posix()) if m["id"] in library_ids and m["status"] != "dup_moved"]
+        if len(members) < 2 or not any(m["id"] == g["keeper_file_id"] for m in members):
+            continue
+        for m in members:
             if m["id"] == g["keeper_file_id"] or m["status"] == "dup_moved":
                 continue
             owner = users.get(m["owner_id"])
@@ -135,8 +223,7 @@ def dedupe_plan(ctx: JobContext) -> dict:
                         area = a
                         break
             if area is None:
-                root = ctx.params.get("root") or os.path.dirname(m["cur_path"])
-                area = {"path": root, "dest": ctx.params.get("dest") or root}
+                continue
             if f"/{folder}/" in m["cur_path"]:
                 continue
             target = duplicates_folder_target(area, m["cur_path"], folder)
@@ -147,7 +234,7 @@ def dedupe_plan(ctx: JobContext) -> dict:
                 groups = {}
             name = os.path.basename(m["cur_path"])
             comps = groups.get(name, [])
-            new, mapping = unique_names(os.path.dirname(target), name, comps, reserved)
+            new, mapping = unique_names(os.path.dirname(target), name, comps, reserved, duplicates=True)
             comp_rows = [{"file_id": None, "src": os.path.join(d, c), "dst": os.path.join(os.path.dirname(target), mapping[c])} for c in comps]
             for cr in comp_rows:
                 cf = db.query_one("SELECT id FROM files WHERE owner_id=? AND cur_path_hash=?", (m["owner_id"], path_hash(cr["src"])))
@@ -160,17 +247,33 @@ def dedupe_plan(ctx: JobContext) -> dict:
     return {"planned": seq, "recoverable_bytes": recoverable}
 
 
-def _validate(db, owner_id: str, entries: list[dict]) -> str | None:
+def _validate(ctx: JobContext, owner_id: str, entries: list[dict]) -> str | None:
+    db = ctx.db
+    user = ctx.app.user(owner_id)
+    outside = ctx.params.get("outside_sources") and access.is_builtin(ctx.app.user(ctx.owner_id))
     for e in entries:
         if not os.path.lexists(e["src"]):
             return "source_missing"
         if os.path.islink(e["src"]) or not os.path.isfile(e["src"]):
             return "source_not_regular"
+        if outside:
+            try:
+                from ..fsutil import confine
+                confine(ctx.app.settings.data_dir, e["src"])
+                confine(ctx.app.settings.data_dir, e["dst"], must_exist=False)
+            except PathError:
+                return "outside_source"
+        elif not user or not all(access.can_change_file(
+                ctx.app.settings.data_dir.as_posix(), user, {"owner_id": owner_id, "cur_path": e[key]})
+                for key in ("src", "dst")):
+            return "outside_source"
         if os.path.lexists(e["dst"]):
             return "destination_exists"
         if e.get("file_id"):
-            f = db.query_one("SELECT size, cur_path FROM files WHERE id=?", (e["file_id"],))
-            if f and (f["cur_path"] != e["src"] or os.path.getsize(e["src"]) != f["size"]):
+            f = db.query_one("SELECT size, sha256, owner_id, cur_path FROM files WHERE id=?", (e["file_id"],))
+            if not f or f["owner_id"] != owner_id or not outside and not access.can_change_file(ctx.app.settings.data_dir.as_posix(), user, f):
+                return "outside_source"
+            if f["cur_path"] != e["src"] or os.path.getsize(e["src"]) != f["size"] or sha256_file(e["src"]) != f["sha256"]:
                 return "file_changed"
     return None
 
@@ -178,7 +281,7 @@ def _validate(db, owner_id: str, entries: list[dict]) -> str | None:
 def run_move_plan(ctx: JobContext) -> dict:
     db = ctx.db
     plan_id = ctx.params["plan_job_id"]
-    owner_filter = None if ctx.params.get("all_owners") else ctx.owner_id
+    owner_filter = None if ctx.params.get("all_owners") or ctx.params.get("outside_sources") else ctx.owner_id
     q = "SELECT * FROM plan_items WHERE plan_job_id=? AND status='planned'" + (" AND owner_id=?" if owner_filter else "") + " ORDER BY seq"
     args = (plan_id, owner_filter) if owner_filter else (plan_id,)
     total = int(db.scalar("SELECT COUNT(*) AS n FROM plan_items WHERE plan_job_id=?", (plan_id,)) or 0)
@@ -188,15 +291,36 @@ def run_move_plan(ctx: JobContext) -> dict:
         ctx.check()
         payload = json.loads(item["payload"] or "{}")
         entries = [{"file_id": item["file_id"], "src": item["src"], "dst": item["dst"]}] + payload.get("companions", [])
-        problem = _validate(db, item["owner_id"], entries)
+        undo_problem = None
+        if item["kind"] == "undo_move":
+            from .undo import later_dependency
+            manifest = db.query_one("SELECT * FROM manifest WHERE id=?", (payload["manifest_id"],))
+            if not manifest or manifest["undone_at"] or later_dependency(db, manifest):
+                undo_problem = "undo_dependency"
+            elif manifest["new_path"] != item["src"] or manifest["orig_path"] != item["dst"]:
+                undo_problem = "file_changed"
+            elif payload.get("expected_sha") and os.path.isfile(item["src"]) and sha256_file(item["src"]) != payload["expected_sha"]:
+                undo_problem = "file_changed"
+            if ctx.params.get("outside_sources") and not undo_problem:
+                where, args = access.library_filter(ctx.app, path_column="new_path", include_destinations=True)
+                if db.scalar(f"SELECT id FROM manifest WHERE id=? AND {where}", (manifest["id"], *args)):
+                    undo_problem = "outside_source"
+        block = next((reason for entry in entries if entry.get("file_id")
+                      if (reason := review_state.organize_block(db, entry["file_id"]))), None) if item["kind"] == "organize" else None
+        if item["kind"] == "organize" and not block:
+            file = db.query_one("SELECT chosen_date FROM files WHERE id=?", (item["file_id"],))
+            if not file or file["chosen_date"] != payload.get("date"):
+                block = "file_changed"
+        problem = undo_problem or block or _validate(ctx, item["owner_id"], entries)
         if problem:
             with db.transaction():
                 db.execute("UPDATE plan_items SET status='skipped', note=? WHERE id=?", (problem, item["id"]))
                 log(db, "MOVE_SKIPPED", level="WARNING", job_id=ctx.id, owner_id=item["owner_id"], src=item["src"], reason=problem)
-                db.execute("INSERT INTO review_items (owner_id, file_id, kind, details, proposals, status, created_at, job_id, applied) "
-                           "VALUES (?,?,?,?,?,?,?,?,?)", (item["owner_id"], item["file_id"], "move_conflict",
-                                                          json.dumps({"src": item["src"], "dst": item["dst"], "reason": problem}), "[]",
-                                                          "pending", utcnow(), ctx.id, 0))
+                if not block:
+                    db.execute("INSERT INTO review_items (owner_id, file_id, kind, details, proposals, status, created_at, job_id, applied) "
+                               "VALUES (?,?,?,?,?,?,?,?,?)", (item["owner_id"], item["file_id"], "move_conflict",
+                                                              json.dumps({"src": item["src"], "dst": item["dst"], "reason": problem}), "[]",
+                                                              "pending", utcnow(), ctx.id, 0))
             counts["skipped"] += 1
             done += 1
             ctx.progress(done=done, total=total, phase="move")
@@ -216,8 +340,8 @@ def run_move_plan(ctx: JobContext) -> dict:
                     status_sql = {"organize": "status=CASE WHEN status IN ('indexed','unique','normalized','review') THEN 'moved' ELSE status END, phase_org='done'",
                                   "dup_move": "status='dup_moved'",
                                   "undo_move": "status=CASE WHEN status='dup_moved' THEN 'duplicate' ELSE 'unique' END, phase_org='pending'"}[item["kind"]]
-                    db.execute(f"UPDATE files SET cur_path=?, cur_path_hash=?, name=?, {status_sql}, updated_at=? WHERE id=?",
-                               (e["dst"], path_hash(e["dst"]), os.path.basename(e["dst"]), utcnow(), e["file_id"]))
+                    db.execute(f"UPDATE files SET cur_path=?, cur_path_hash=?, name=?, {status_sql}, file_changed_at=?, updated_at=? WHERE id=?",
+                               (e["dst"], path_hash(e["dst"]), os.path.basename(e["dst"]), utcnow(), utcnow(), e["file_id"]))
                 if item["kind"] == "undo_move" and idx == 0 and payload.get("manifest_id"):
                     db.execute("UPDATE manifest SET undone_at=?, undo_job_id=? WHERE id=?", (utcnow(), ctx.id, payload["manifest_id"]))
                 if item["kind"] == "undo_move" and idx > 0 and e.get("manifest_id"):
@@ -242,6 +366,13 @@ def run_move_plan(ctx: JobContext) -> dict:
 
 @register("organize_apply", writes_files=True)
 def organize_apply(ctx: JobContext) -> dict:
+    plan = ctx.db.query_one("SELECT params FROM jobs WHERE id=?", (ctx.params["plan_job_id"],))
+    params = json.loads(plan["params"])
+    started = ctx.db.query_one("SELECT id FROM plan_items WHERE plan_job_id=? AND status='done' LIMIT 1",
+                               (ctx.params["plan_job_id"],))
+    if params.get("discarded_at") or not started and params.get("preview_snapshot") != organize_snapshot(
+            ctx.app, ctx.db, ctx.owner_id, params):
+        raise ValueError("preview_stale")
     return run_move_plan(ctx)
 
 

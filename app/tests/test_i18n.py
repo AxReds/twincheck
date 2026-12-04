@@ -2,6 +2,7 @@
 plurals, RTL metadata, English-only logs."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,65 @@ REQUIRED = ["en", "it", "es", "fr", "de", "pt-BR", "zh-Hans", "ja", "ru", "ar"]
 
 
 class Catalogue(unittest.TestCase):
+    def test_how_disclosure_titles_are_not_questions(self):
+        for code in REQUIRED:
+            messages = json.loads((LOCALES / f"{code}.json").read_text())["messages"]
+            for key in ("org.how", "dup.how", "report.how_undo", "report.how_verify", "jobs.how",
+                        "meta.how_completion_works", "dashboard.how"):
+                self.assertFalse(any(mark in messages[key] for mark in ("?", "¿", "؟", "？")), (code, key))
+        self.assertEqual(json.loads((LOCALES / "en.json").read_text())["messages"]["dashboard.how"],
+                         "How TwinCheck Works")
+
+    def test_library_tools_are_not_numbered_as_a_flow_in_any_locale(self):
+        for code in REQUIRED:
+            messages = json.loads((LOCALES / f"{code}.json").read_text())["messages"]
+            for key in ("analysis.step_analyze", "analysis.step_review", "analysis.step_organize", "analysis.step_report"):
+                self.assertFalse(re.match(r"^\d", messages[key]), (code, key))
+            for key in ("home.step_duplicates", "dup.intro", "org.intro"):
+                self.assertIn("_Duplicates_", messages[key], (code, key))
+        for path in (APP_DIR / "frontend").rglob("*"):
+            if path.suffix in {".js", ".json", ".html"}:
+                self.assertNotRegex(path.read_text(), r"(?<!_)Duplicates/|/Duplicates(?:/|[\"'])", str(path))
+    def test_ui_uses_shared_svg_instead_of_warning_text_glyph(self):
+        frontend = APP_DIR / "frontend"
+        for folder in (frontend / "static", frontend / "locales"):
+            for path in folder.rglob("*"):
+                if path.suffix in {".js", ".html", ".json"}:
+                    self.assertNotIn(chr(0x26A0), path.read_text(), str(path))
+
+    def test_dashboard_completed_jobs_have_no_repeated_adjacent_words(self):
+        for code in REQUIRED:
+            messages = json.loads((LOCALES / f"{code}.json").read_text())["messages"]
+            outer = messages["dashboard.completed_24h"]
+            inner = messages["dashboard.completed_24h.count"]
+            for form in check_locales.plural_categories(code):
+                with self.subTest(locale=code, form=form):
+                    text = outer[form].replace("{count}", inner[form].replace("{count}", "2"))
+                    words = re.findall(r"[^\W\d_]+", text.casefold())
+                    self.assertFalse(any(a == b for a, b in zip(words, words[1:])), text)
+
+    def test_every_count_message_has_all_required_plural_forms(self):
+        for code in REQUIRED:
+            messages = json.loads((LOCALES / f"{code}.json").read_text())["messages"]
+            required = check_locales.plural_categories(code)
+            for key, value in messages.items():
+                if "{count}" not in str(value):
+                    continue
+                with self.subTest(locale=code, key=key):
+                    self.assertIsInstance(value, dict)
+                    self.assertEqual(set(value), required)
+                    self.assertTrue(all(value.values()))
+            for key in ("meta.compact_summary", "job.library_result", "analysis.changes", "plan.summary"):
+                for placeholder in check_locales.placeholders(messages[key]) - {"count"}:
+                    self.assertIsInstance(messages[f"{key}.{placeholder}"], dict, (code, key, placeholder))
+            damaged = json.loads((LOCALES / f"{code}.json").read_text())
+            damaged["messages"]["security.failed_since"].pop(next(iter(required)))
+            with tempfile.TemporaryDirectory() as tmp:
+                file = Path(tmp) / f"{code}.json"
+                file.write_text(json.dumps(damaged))
+                result = check_locales.check_file(file, json.loads((LOCALES / "en.json").read_text())["messages"], {})
+                self.assertTrue(any("security.failed_since: plural forms" in error for error in result["errors"]))
+
     def test_checker_passes_for_repository(self):
         rep = check_locales.run()
         errors = [(l["code"], e) for l in rep["languages"] for e in l["errors"]] + rep["frontend"]

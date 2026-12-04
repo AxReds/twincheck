@@ -1,0 +1,2 @@
+#!/bin/sh
+exec python3 -B -m twincheck.tools.make_test_library "$@"

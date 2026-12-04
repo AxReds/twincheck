@@ -65,7 +65,7 @@ def check_strength(password: str, username: str = "", min_length: int = 12) -> l
 
 
 def generate_password(length: int = 20) -> str:
-    alphabet = string.ascii_letters + string.digits + "-_.!@#%+="
+    alphabet = "".join(character for character in string.ascii_letters + string.digits if character not in "0O1lI") + "-_.!@#%+="
     while True:
         pw = "".join(secrets.choice(alphabet) for _ in range(length))
         if not check_strength(pw, min_length=length):

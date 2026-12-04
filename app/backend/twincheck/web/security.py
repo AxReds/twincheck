@@ -8,9 +8,11 @@ import threading
 import time
 
 from ..config import LOOPBACK
+from .framework import Request
 
 SESSION_COOKIE = "tc_session"
 LANG_COOKIE = "tc_lang"
+THEME_COOKIE = "tc_theme"
 
 SECURITY_HEADERS = {
     "content-security-policy": ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
@@ -19,7 +21,6 @@ SECURITY_HEADERS = {
     "x-frame-options": "DENY",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
-    "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-origin",
     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 }
@@ -45,8 +46,14 @@ def network_allowed(peer_ip: str, allowed: list) -> bool:
     return ip_in(peer_ip, allowed)
 
 
+def secure_transport(req: Request, trusted: list) -> bool:
+    return req.scope.get("scheme") == "https" or (
+        ip_in(req.peer_ip, trusted) and req.headers.get("x-forwarded-proto", "").strip().lower() == "https"
+    )
+
+
 def real_client_ip(peer_ip: str, xff: str | None, trusted: list) -> str:
-    """Only used for login throttling: walk X-Forwarded-For from the right while
+    """Resolve the audit/rate-limiting client: walk X-Forwarded-For while
     the hop is a trusted proxy."""
     if not trusted or not xff or not ip_in(peer_ip, trusted):
         return peer_ip
@@ -67,16 +74,17 @@ class SessionStore:
     def __init__(self):
         self._s: dict[str, dict] = {}
         self._lock = threading.Lock()
+        self.on_expire = None
 
     @staticmethod
     def _h(token: str) -> str:
         return hashlib.sha256(token.encode()).hexdigest()
 
-    def create(self, user: dict) -> tuple[str, dict]:
+    def create(self, user: dict, ip: str = "") -> tuple[str, dict]:
         token = secrets.token_urlsafe(32)
         now = time.time()
         sess = {"user_id": user["id"], "created": now, "last": now, "epoch": user.get("session_epoch", 0),
-                "csrf": secrets.token_urlsafe(24)}
+                "csrf": secrets.token_urlsafe(24), "ip": ip}
         with self._lock:
             self._s[self._h(token)] = sess
         return token, sess
@@ -92,9 +100,12 @@ class SessionStore:
                 return None
             if now - sess["created"] > max_age or now - sess["last"] > idle:
                 self._s.pop(h, None)
-                return None
-            sess["last"] = now
-            return sess
+            else:
+                sess["last"] = now
+                return sess
+        if self.on_expire:
+            self.on_expire(sess)
+        return None
 
     def drop(self, token: str | None) -> None:
         if token:
