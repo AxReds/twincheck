@@ -324,7 +324,7 @@ export async function metadata(main, state, [view] = []) {
       h('a', { class: 'btn secondary small', href: '#/analyze' }, t('nav.scan'))) : null,
     queue,
     h('div', { class: 'automatic-fills' },
-      h('h2', {}, fills + reviewFills > 0 ? t('meta.fields_to_write', { count: fills + reviewFills }) : noWrites),
+      h(fills + reviewFills > 0 ? 'h2' : 'p', {}, fills + reviewFills > 0 ? t('meta.fields_to_write', { count: fills + reviewFills }) : noWrites),
       h('div', { class: 'actions' }, automatic, write)),
     h('details', { class: 'panel metadata-help' }, h('summary', {}, t('meta.how_completion_works')),
       h('p', { class: 'hint' }, t('review.short_date_help')), h('p', { class: 'hint' }, t('review.write_help')),
@@ -782,8 +782,7 @@ export async function securityActivity(main, state, admin = ['admin', 'administr
     q.delete('offset'); q.delete('limit'); q.set('scope', 'filtered');
     filtered.href = endpoint + '.csv?' + q;
     filtered.textContent = t('logs.export_filtered', { count: data.total });
-    filtered.setAttribute('aria-disabled', String(!data.total));
-    if (!data.total) filtered.removeAttribute('href');
+    actionAvailability(filtered, Boolean(data.total), t('logs.empty'));
     all.href = endpoint + '.csv?scope=all';
     all.textContent = t('logs.export_all', { count: data.all_total });
     mount(box, data.items.length ? table(['logs.col_time', 'admin.col_user', 'security.source_ip', 'logs.col_event', 'logs.col_message'],
@@ -832,7 +831,7 @@ export async function me(main, state) {
         window.dispatchEvent(new CustomEvent('po:password-changed'));
       } catch (err) {
         const input = { bad_current_password: cur, password_mismatch: p2, weak_password: p1 }[err.code];
-        if (input) fieldError(input, err.message, { clear: input === cur, focus: true });
+        if (input) fieldError(input, err.message, { clear: input === cur, focus: true, server: true });
         else toast(err.message, 'error');
       } finally {
         if (submit?.isConnected) actionAvailability(submit, true, '');

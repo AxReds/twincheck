@@ -19,6 +19,20 @@ from helpers import write, jpeg_bytes
 
 
 class Rc20Jobs(unittest.TestCase):
+    def test_group_name_uniqueness_is_case_insensitive_on_create_and_rename(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for params in backends(tmp):
+                with self.subTest(backend=params["type"]), instance(params) as inst:
+                    admin = inst.admin()
+                    first = admin.post("/api/admin/groups", {"name": "Photos"}).json()["id"]
+                    second = admin.post("/api/admin/groups", {"name": "Videos"}).json()["id"]
+                    for response in (admin.post("/api/admin/groups", {"name": "PHOTOS"}),
+                                     admin.patch(f"/api/admin/groups/{second}", {"name": "PHOTOS"})):
+                        self.assertEqual(response.status, 409, response.text)
+                        self.assertEqual(response.json()["error"], "name_taken")
+                    self.assertEqual(admin.patch(f"/api/admin/groups/{first}", {"name": "PHOTOS"}).status, 200)
+                    self.assertEqual(inst.core.vault.snapshot()["groups"][second]["name"], "Videos")
+
     def test_organize_is_independent_keeps_undated_and_reserved_files_and_empty_folders(self):
         with tempfile.TemporaryDirectory() as tmp:
             for params in backends(tmp):
@@ -157,6 +171,14 @@ class Rc20Jobs(unittest.TestCase):
                     self.assertGreater(preview_disk["bytes"], 0)
                     self.assertGreaterEqual(preview_disk["estimate_seconds"], 1)
                     self.assertTrue(item["dst"].endswith("pippo/_Duplicates_/" + duplicate["name"].replace(".jpg", " (3).jpg")), item)
+                    stored = inst.core.db.query_one("SELECT id,dst FROM plan_items WHERE plan_job_id=?", (plan,))
+                    before_denial = tree_hash(source)
+                    inst.core.db.execute("UPDATE plan_items SET dst=? WHERE id=?", (str(legacy / duplicate["name"]), stored["id"]))
+                    stale = user.post(f"/api/plans/{plan}/confirm", {"confirm": True})
+                    self.assertEqual(stale.status, 409, stale.text)
+                    self.assertEqual(stale.json()["error"], "preview_stale")
+                    self.assertEqual(tree_hash(source), before_denial)
+                    inst.core.db.execute("UPDATE plan_items SET dst=? WHERE id=?", (stored["dst"], stored["id"]))
                     job = user.post(f"/api/plans/{plan}/confirm", {"confirm": True}).json()["job_id"]
                     self.assertEqual(wait_job(inst.core, job)["status"], "completed")
                     self.assertEqual(tree_hash(destination), {})

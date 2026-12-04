@@ -7,6 +7,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const policy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'";
 
+function contrast(one, two) {
+  const luminance = color => color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => value / 255)
+    .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+    .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+  const [high, low] = [luminance(one), luminance(two)].sort((a, b) => b - a);
+  return (high + 0.05) / (low + 0.05);
+}
+
 export async function runRc18ValidationRegressions(page, base, theme = 'light') {
   const checks = [];
   const pageErrors = [];
@@ -204,6 +212,43 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     await page.evaluate(async () => {
       const fixture = window.rc18Validation;
       fixture.handle = await fixture.transfer.transfer(fixture.main, fixture.state);
+    });
+
+    await check('P135 Setup Back retains database type, fields and chosen new password', async () => {
+      await page.evaluate(() => {
+        const fixture = window.rc18Validation;
+        fixture.handle?.destroy();
+        fixture.setup.renderSetup(fixture.main, fixture.state);
+      });
+      const text = async key => page.evaluate(key => window.rc18Validation.i18n.t(key), key);
+      await page.locator('main input').fill('synthetic-token');
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      const typeLabel = await text('db.type');
+      await page.getByLabel(typeLabel, { exact: true }).selectOption('mariadb');
+      const values = { host: 'synthetic-db', database: 'synthetic-db-name', user: 'synthetic-user', password: 'Synthetic-DB-Only-9' };
+      for (const [key, value] of Object.entries(values)) await page.getByLabel(await text('db.' + key), { exact: true }).fill(value);
+      await page.getByLabel(typeLabel, { exact: true }).selectOption('sqlite');
+      await page.getByLabel(await text('db.filename'), { exact: true }).fill('retained.sqlite3');
+      await page.getByLabel(typeLabel, { exact: true }).selectOption('mariadb');
+      for (const [key, value] of Object.entries(values)) assert.equal(await page.getByLabel(await text('db.' + key), { exact: true }).inputValue(), value);
+      await page.getByLabel(typeLabel, { exact: true }).selectOption('sqlite');
+      assert.equal(await page.getByLabel(await text('db.filename'), { exact: true }).inputValue(), 'retained.sqlite3');
+      await page.getByRole('button', { name: await text('db.test'), exact: true }).click();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.locator('main input[type="password"]').first().fill('Synthetic-Setup-Password-9');
+      await page.locator('main input[type="password"]').last().fill('Synthetic-Setup-Password-9');
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      assert.deepEqual(await page.locator('main input[type="password"]').evaluateAll(nodes => nodes.map(node => node.value)),
+        ['Synthetic-Setup-Password-9', 'Synthetic-Setup-Password-9']);
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      assert.equal(await page.getByLabel(await text('db.filename'), { exact: true }).inputValue(), 'retained.sqlite3');
+      await page.getByRole('button', { name: 'Back', exact: true }).click();
+      assert.equal(await page.locator('main input').inputValue(), 'synthetic-token');
+      await page.evaluate(async () => {
+        const fixture = window.rc18Validation;
+        fixture.handle = await fixture.transfer.transfer(fixture.main, fixture.state);
+      });
     });
     const passwords = page.locator('main input[type="password"]');
     const previewText = await page.evaluate(() => window.rc18Validation.i18n.t('transfer.preview_btn'));
@@ -456,13 +501,6 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     assert.equal(values.border, values.invalidBorder);
     assert.equal(values.outline, values.normalOutline);
     assert.equal(values.outlineWidth, '2px');
-    const contrast = (one, two) => {
-      const luminance = (color) => color.match(/[\d.]+/g).slice(0, 3).map(Number).map((value) => value / 255)
-        .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
-        .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
-      const [high, low] = [luminance(one), luminance(two)].sort((a, b) => b - a);
-      return (high + 0.05) / (low + 0.05);
-    };
     assert.ok(contrast(values.color, values.background) >= 4.5);
     const warning = await page.locator('.field-error .warning-icon').evaluate(node => ({
       foreground: getComputedStyle(node).color,
@@ -555,6 +593,11 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     assert.equal(await password().evaluate((input) => input === document.activeElement), true);
     assert.equal(await page.locator('.settings-rc17-inline-error').isVisible(), false);
     assert.equal(await page.locator('.toast.error').count(), 0);
+    assert.equal(await page.locator('.password-checklist').isVisible(), false);
+    await password().fill('weak');
+    assert.equal(await password().getAttribute('aria-invalid'), 'true');
+    assert.equal(await page.locator('.password-checklist').isVisible(), false);
+    assert.equal(await password().locator('..').locator('.field-error').isVisible(), true);
     await page.evaluate(() => { window.rc18Validation.failPassword = false; });
     await cancel();
   });
@@ -682,7 +725,7 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
   });
 
   await check('P83 secondary List, breadcrumb and Escape return to the same list', async () => {
-    assert.equal(await page.locator('.detail-header .secondary').innerText(), '← List');
+    assert.equal(await page.locator('.detail-header .secondary').innerText(), 'List');
     assert.match(await page.locator('.detail-header').innerText(), /› 00110001.jpg/);
     await page.keyboard.press('Escape');
     assert.ok(page.url().endsWith('#/metadata/review'));
@@ -811,7 +854,10 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     assert.equal(await page.locator('.toast .toast-progress').count(), 2);
     assert.notEqual(await page.locator('.toast.ok').evaluate((node) => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
     const position = await page.locator('.toasts').boundingBox();
-    assert.ok(position.x > (await page.viewportSize()).width / 2);
+    const viewport = await page.viewportSize();
+    assert.ok(position.x >= 0 && position.x + position.width <= viewport.width);
+    assert.ok(Math.abs(position.x + position.width - viewport.width + 15) <= 1);
+    if (viewport.width >= 900) assert.ok(position.x > viewport.width / 2);
   });
 
   await check('P102 success timer lasts seven seconds and pauses on hover; errors and warnings stay until closed', async () => {
@@ -826,6 +872,13 @@ export async function runRc18ValidationRegressions(page, base, theme = 'light') 
     assert.equal(await page.locator('.toast.ok').count(), 0);
     assert.equal(await page.locator('.toast.error').count(), 1);
     await page.evaluate(() => window.rc18Validation.dom.toast('Warning fixture', 'warn'));
+    const warning = await page.locator('.toast.warn .warning-icon').evaluate(node => ({
+      foreground:getComputedStyle(node).color, background:getComputedStyle(node.closest('.toast')).backgroundColor,
+      width:node.getBoundingClientRect().width, hidden:node.getAttribute('aria-hidden'),
+    }));
+    assert.ok(contrast(warning.foreground, warning.background) >= 3, warning);
+    assert.equal(warning.width, 16);
+    assert.equal(warning.hidden, 'true');
     await page.clock.runFor(20000);
     assert.equal(await page.locator('.toast.warn').count(), 1);
     await page.locator('.toast.error .toast-close').click();
@@ -891,12 +944,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true });
     const base = 'http://127.0.0.1:' + server.address().port;
     let scenarios = 0;
-    for (const theme of ['light', 'dark']) {
-      const context = await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: theme });
+    for (const theme of ['light', 'dark']) for (const width of [1280, 400]) {
+      const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: theme });
       try {
         const result = await runRc18ValidationRegressions(await context.newPage(), base, theme);
         scenarios += result.checks;
-        console.log(JSON.stringify({ theme, ...result }));
+        console.log(JSON.stringify({ theme, width, ...result }));
       } finally { await context.close(); }
     }
     console.log(JSON.stringify({ validation_dom_scenarios: scenarios }));

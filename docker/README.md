@@ -106,7 +106,7 @@ Parameters that exist only inside the image and are set by the Dockerfile (`DATA
 `STATE_DIR=/state`, `APP_PORT=80`, `EXIFTOOL_PATH`, `FFMPEG_PATH`) are documented in
 [`app/backend/README.md`](../app/backend/README.md); do not change them in a container deployment.
 
-## Upgrading to 1.0.1-rc.13
+## Upgrading to 1.0.1-rc.20
 
 ### Candidate rc.20 Copy and Maintenance
 
@@ -200,7 +200,7 @@ ownership conflicts with lock/username badges. `/data` root selection is prohibi
 Existing database/archive modes retain their file allowlists under `/state`.
 The Temporary Password receipt offers Copy and Close only; it cannot be dismissed
 with Escape or outside clicks. On plain HTTP LAN origins without clipboard access,
-Copy selects the labeled monospace text and instructs Ctrl+C. Generated passwords
+Copy tries the textarea copy command before selecting text with Ctrl+C guidance. Generated passwords
 avoid `0/O` and `1/l/I`; an empty optional password shows neutral generation guidance.
 Verify reports the actual Scope and checked file count in the result and job card,
 with per-user counts for All Sources. My Sources without assigned folders cannot

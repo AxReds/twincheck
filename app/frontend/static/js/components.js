@@ -121,13 +121,14 @@ export function passwordChecklist(input, { username = () => '', minLength = 12, 
   input.setAttribute('aria-describedby', [input.getAttribute('aria-describedby'), checklist.id].filter(Boolean).join(' '));
   const render = () => {
     neutral.hidden = Boolean(input.value);
-    checklist.hidden = !input.value;
+    checklist.hidden = !input.value || Boolean(input.closest('.field')?.querySelector('.field-error'));
     mount(checklist, input.value ? rules().map(([key, valid]) => h('li', { class: valid ? 'ok' : 'muted' },
       h('span', { 'aria-hidden': 'true' }, valid ? '✓ ' : '✗ '),
       h('span', { class: 'sr-only' }, t(valid ? 'admin.password_check.met' : 'admin.password_check.unmet'), ' '),
       t(key, { min_length: minLength }))) : []);
   };
   input.addEventListener('input', render);
+  input.addEventListener('tc:validation', render);
   render();
   return { el: h('div', { class: 'password-guidance' }, neutral, checklist), render,
     validate: () => !input.value ? generated ? '' : t('validation.required') :

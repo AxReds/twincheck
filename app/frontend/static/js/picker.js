@@ -138,7 +138,8 @@ export function pickPath(options = 'folder') {
         actionAvailability(up, Boolean(path), t('picker.at_root'));
         if (path) up.title = t('picker.up');
         const rows = entries.map((entry, index) => {
-          const reason = conflictReason(entry.overlap);
+          const reason = conflictReason(entry.overlap) || (!entry.selectable
+            ? t(folders ? 'picker.select_folder_first' : 'picker.select_file_first') : '');
           const open = entry.directory ? h('button', { type: 'button', class: 'icon picker-chevron', tabindex: '-1',
             title: t('picker.open_folder'), 'aria-label': t('picker.open_folder') + ' · ' + entry.name,
             onclick: (event) => { event.stopPropagation(); navigate(entry.path); } }, icon('chevron-right')) : null;

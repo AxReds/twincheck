@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export async function runRc17SettingsRegressions(page, base) {
   const checks = [];
+  const initialViewport = page.viewportSize();
   const check = async (name, fn) => { await fn(); checks.push(name); };
   await page.route(base + '/tests/rc17-settings-fixture', (route) => route.fulfill({
     contentType: 'text/html',
@@ -141,7 +142,7 @@ export async function runRc17SettingsRegressions(page, base) {
     await trigger.press('ArrowDown');
     await page.locator('main h1').click();
     assert.equal(await menu.count(), 0);
-    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.setViewportSize(initialViewport);
   });
 
   await check('P35: immediate selects, Enter search, conditional Clear and URL restoration', async () => {
@@ -251,7 +252,7 @@ export async function runRc17SettingsRegressions(page, base) {
     const usersIcon = await page.locator('.subnav a[href="#/admin/users"] svg').innerHTML();
     const groupsIcon = await page.locator('.subnav a[href="#/admin/groups"] svg').innerHTML();
     assert.notEqual(groupsIcon, usersIcon);
-    await page.getByRole('button', { name: 'New User', exact: true }).click();
+    await page.locator('.settings-rc17-heading-actions').getByRole('button', { name: 'New Group', exact: true }).click();
     await page.locator('.settings-rc17-group-dialog input[type="text"]').fill('Synthetic Group');
     await page.locator('.settings-rc17-group-dialog input[type="checkbox"]').first().check();
     await page.locator('.modal > .actions').getByRole('button', { name: 'Create', exact: true }).click();
@@ -280,7 +281,9 @@ export async function runRc17SettingsRegressions(page, base) {
     assert.equal(await page.locator('.exclusions-list .badge').count(), 7);
     assert.equal(await page.locator('.settings-rc17-exclusions-toolbar [role="status"]').innerText(), '12 names');
     assert.equal(await page.locator('.settings-rc17-exclusions-scroll').evaluate((node) => node.scrollHeight > node.clientHeight), true);
-    assert.ok((await page.locator('.exclusions-list tbody tr').first().boundingBox()).height <= 45);
+    if (initialViewport.width > 640) assert.ok((await page.locator('.exclusions-list tbody tr').first().boundingBox()).height <= 45);
+    else assert.equal(await page.locator('.exclusions-list tbody tr').first().evaluate(row =>
+      getComputedStyle(row).display === 'block' && [...row.children].every(cell => cell.dataset.label?.trim())), true);
     assert.equal(await page.locator('.settings-rc17-exclusion-actions .danger-outline').first().evaluate((node) =>
       getComputedStyle(node).borderStyle === 'none' && getComputedStyle(node).color !== getComputedStyle(document.documentElement).getPropertyValue('--crit').trim()), true);
     await page.locator('.settings-rc17-exclusions-toolbar input').fill('Custom3');
@@ -292,6 +295,22 @@ export async function runRc17SettingsRegressions(page, base) {
     assert.match(await page.locator('.settings-rc17-exclusions-help').innerText(), /\.twincheck-\* files are always excluded/);
   });
 
+  await check('B82 group-name uniqueness clears on edit and rechecks on blur', async () => {
+    await render('groups');
+    await page.locator('.settings-rc17-heading-actions').getByRole('button', { name: 'New Group', exact: true }).click();
+    const name = page.locator('.settings-rc17-group-dialog input[type="text"]');
+    await name.fill('Renamed Group');
+    await name.blur();
+    await page.waitForFunction(() => document.querySelector('.settings-rc17-group-dialog input')?.getAttribute('aria-invalid') === 'true');
+    assert.match(await page.locator('.settings-rc17-group-dialog .field-error').innerText(), /already/);
+    await name.fill('Another Group');
+    assert.equal(await name.getAttribute('aria-invalid'), null);
+    await name.blur();
+    assert.equal(await name.getAttribute('aria-invalid'), null);
+    await cancel();
+    await page.evaluate(() => window.rc17Settings.exclusions());
+  });
+
   await check('P54: Add via Enter, optional description, duplicate/invalid errors inline and staged confirmation', async () => {
     const pattern = page.locator('.settings-rc17-exclusion-add input').first();
     for (const invalid of ['.*', '', '*', '[abc']) {
@@ -300,7 +319,10 @@ export async function runRc17SettingsRegressions(page, base) {
       assert.equal(await pattern.getAttribute('aria-invalid'), 'true');
       assert.equal(await page.locator('.modal-overlay').count(), 0);
     }
+    await pattern.fill('.*'); await pattern.blur();
+    await page.waitForFunction(() => document.querySelector('.settings-rc17-exclusion-add input')?.getAttribute('aria-invalid') === 'true');
     await pattern.fill('Backup');
+    assert.equal(await pattern.getAttribute('aria-invalid'), null);
     await page.locator('.settings-rc17-exclusion-add input').nth(1).fill('Synthetic backup');
     await pattern.press('Enter');
     await page.waitForFunction(() => document.querySelectorAll('.exclusions-list tbody tr').length === 13);
@@ -415,7 +437,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     browser = await chromium.launch({ executablePath: '/usr/bin/chromium', headless: true });
     const base = 'http://127.0.0.1:' + server.address().port;
     let checks = 0;
-    for (const theme of ['light', 'dark']) for (const width of [1600, 1280, 900, 375]) {
+    for (const theme of ['light', 'dark'])     for (const width of [1600, 1280, 900, 375, 400]) {
       const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: theme });
       try {
         const page = await context.newPage();

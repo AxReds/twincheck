@@ -450,7 +450,7 @@ await test('B4: scan selection survives page changes including the data root', a
     await go('#/home');
     await go('#/analyze');
     const codes = [...document.querySelectorAll('main p code')];
-    assert(codes.some((el) => el.textContent === path), 'library-relative selected folder label was lost');
+    assert(codes.some((el) => el.textContent === '/data/' + path), 'actual selected folder path was lost');
     const before = requests.length;
     [...document.querySelectorAll('main button')].find((el) => el.textContent === t('scan.analyze_library')).click();
     await new Promise((resolve) => setTimeout(resolve, 80));
@@ -470,7 +470,7 @@ await test('B4: initial selection and browser markings match the submitted sourc
     await go('#/analyze');
     const chosen = document.querySelector('main p code');
     const assigned = Boolean(selection && selection.path.startsWith('assigned'));
-    assert(chosen.textContent === (assigned ? selection.path : ''), 'initial selected label accepts an unassigned folder or loses an assigned selection');
+    assert(chosen.textContent === (assigned ? '/data/' + selection.path : ''), 'initial selected label accepts an unassigned folder or loses an assigned selection');
     assert(document.querySelectorAll('main .browser').length === 0 &&
       [...document.querySelectorAll('main button')].filter((el) => el.textContent === t('scan.change_folder')).length === 1,
       'Analyze has duplicate folder pickers');
@@ -531,12 +531,12 @@ await test('B11: base-user tree stays within sources and submits the selected su
     await new Promise((resolve) => setTimeout(resolve, 80));
     const submitted = requests.filter((r) => r.url === '/api/library/analyze').at(-1).body;
     assert(submitted.source_id === 'own' && submitted.path === 'mine/child', 'selected subfolder was not submitted with its source');
-    assert(document.querySelector('main p code').textContent === 'mine/child', 'library-relative selected label does not match subfolder');
+    assert(document.querySelector('main p code').textContent === '/data/mine/child', 'actual selected path does not match subfolder');
     const select = document.querySelector('main select');
     select.value = 'second';
     select.dispatchEvent(new Event('change'));
     await sleep();
-    assert(document.querySelector('main p code').textContent === 'second' && select.value === 'second', 'switching assigned sources did not change the selected path');
+    assert(document.querySelector('main p code').textContent === '/data/second' && select.value === 'second', 'switching assigned sources did not change the selected path');
     const before = requests.length;
     [...document.querySelectorAll('main button')].find((b) => b.textContent === t('scan.analyze_library')).click();
     await new Promise((resolve) => setTimeout(resolve, 80));
@@ -776,7 +776,7 @@ await test('U15: sub-pages have contextual back links and explain empty plans', 
     assert(!document.querySelector('main table'), 'unexplained empty table shown');
   }
   await go('#/metadata/review/1');
-  assert(document.querySelector('main .detail-header button').textContent === '← ' + t('review.list') &&
+  assert(document.querySelector('main .detail-header button').textContent === t('review.list') &&
     document.querySelector('main .detail-header button').classList.contains('secondary'), 'review List button missing');
   document.querySelector('main .detail-header button').click(); await sleep(); await sleep();
   assert(location.hash === '#/metadata/review', 'review list button does not return to Metadata');
@@ -1050,7 +1050,7 @@ await test('U28/U32/U42: consistent History & Undo and singular/plural count wor
   const { setLanguage } = await import('../frontend/static/js/i18n.js');
   for (const lang of ['en', 'it']) {
     await setLanguage(lang);
-    assert(t('report.title') === t('nav.report') && t('analysis.step_report') === '4 ' + t('nav.report'),
+    assert(t('report.title') === t('nav.report') && t('analysis.step_report') === t('nav.report'),
       'Report capitalization or translation differs between locations');
   }
   await setLanguage('en');
@@ -1277,7 +1277,7 @@ await test('U12: pipeline button and five-phase progress are available', async (
   await go('#/analyze');
   const analyze = [...document.querySelectorAll('main button')].find((b) => b.textContent === t('scan.analyze_library'));
   assert(analyze, 'Analyze library button is missing');
-  assert(document.querySelector('main p code').textContent === 'pipeline', 'Analyze does not use its assigned source');
+  assert(document.querySelector('main p code').textContent === '/data/pipeline', 'Analyze does not use its assigned source');
   const analyzeRequests = () => requests.filter((r) => r.url === '/api/library/analyze').length;
   const beforeAnalyze = analyzeRequests();
   analyze.click();
@@ -1765,7 +1765,7 @@ await test('U45: Jobs Metadata and Diagnostics filters survive route reconstruct
   await app.route(); await sleep();
   assert(document.querySelector('main select').value === 'completed', 'Jobs URL filter not restored');
   document.querySelector('.mainnav a[href="#/jobs"]').click(); await sleep(); await sleep();
-  assert(document.querySelector('main select').value === 'open', 'Jobs navigation did not reset filters');
+  assert(document.querySelector('main select').value === 'all', 'Jobs navigation did not reset filters');
   await go('#/metadata?status=decided&kind=no_date');
   assert(document.querySelector('.review-queue select').value === 'decided', 'Metadata URL status not restored');
   await go('#/logs?job_id=99&level=WARNING&event=FILE_UNREADABLE');
@@ -1928,7 +1928,7 @@ await test('P6/U49: immediate selectors are compact, clearable, URL-persistent a
   const previous = app.state.perms;
   app.state.perms = { ...previous, global_dedupe: true };
   const cases = [
-    ['#/jobs', '.filters select', 'completed', 'status', 'open'],
+    ['#/jobs', '.filters select', 'completed', 'status', 'all'],
     ['#/duplicates?scope=user', '.page-header select.library-scope', 'all', 'scope', 'all'],
     ['#/metadata', '.filters select', 'decided', 'status', 'pending'],
     ['#/plans/1', '.filters select', 'planned', 'status', ''],
@@ -1997,7 +1997,7 @@ await test('U49: Diagnostics number filter waits for Enter/Apply and immediate f
   assert(document.querySelector('.log-job-filter').value === '14', 'applied number did not survive URL reconstruction');
   await go('#/home');
 });
-await test('U49: Security searchable select, User and UTC dates apply immediately without Apply', async () => {
+await test('U49/P123: Security searchable select, User and local dates apply immediately without Apply', async () => {
   await go('#/security-activity');
   assert(!document.querySelector('.filter-apply'), 'Security Log has an unnecessary Apply');
   document.querySelector('main .combo-trigger').click();
@@ -2009,8 +2009,9 @@ await test('U49: Security searchable select, User and UTC dates apply immediatel
   const until = document.querySelectorAll('.filters input[type="date"]')[1];
   until.value = '2026-11-28'; until.dispatchEvent(new Event('change')); await sleep();
   const q = new URL(requests.filter((row) => row.url.startsWith('/api/admin/audit?')).at(-1).url, location.href).searchParams;
-  assert(q.get('event') === 'LOGIN_FAILED' && q.get('user') === 'synthetic' && q.get('since') === '2026-11-24T00:00:00Z' &&
-    q.get('until') === '2026-11-28T23:59:59.999Z', 'Security discrete filters need Apply or lose each other');
+  assert(q.get('event') === 'LOGIN_FAILED' && q.get('user') === 'synthetic' &&
+    q.get('since') === new Date('2026-11-24T00:00:00').toISOString() &&
+    q.get('until') === new Date('2026-11-28T23:59:59.999').toISOString(), 'Security discrete filters need Apply or lose each other');
   await app.route(); await sleep();
   assert(document.querySelector('.filters input[type="date"]').value === '2026-11-24', 'date did not survive URL reconstruction');
   await go('#/home');
@@ -2160,7 +2161,7 @@ await test('P9/P10: no-source notice is singular and an empty duplicate preview 
     await go('#/plans/1');
     const main = document.querySelector('main');
     assert(main.innerText.includes(t('dashboard.no_duplicates')) &&
-      main.querySelector('.detail-header button').textContent === '← ' + t('review.list'),
+      main.querySelector('.detail-header button').textContent === t('review.list'),
       'old empty duplicate preview lacks its message/list button');
     assert(!visible(main.querySelector('.filters')) && !main.innerText.includes(t('plan.execution')), 'empty preview exposes filters or Execution');
     await go('#/duplicates');
@@ -2272,7 +2273,8 @@ await test('P12/P15/P111: every Home card shows Scope and metadata flagged means
     await go('#/home?scope=all');
     const cards = [...document.querySelectorAll('.dashboard-card')];
     for (const card of cards) {
-      assert(card.querySelector('.dashboard-scope')?.textContent === t('dashboard.all_libraries'),
+      assert(card.querySelector('h2').textContent === t('admin.users') ? !card.querySelector('.dashboard-scope') :
+        card.querySelector('.dashboard-scope')?.textContent === t('dashboard.all_libraries'),
         'missing/incorrect card scope: ' + card.querySelector('h2').textContent);
     }
     assert(cards.find((card) => card.querySelector('h2').textContent === t('admin.users')).textContent.includes(t('dashboard.users_active')),
@@ -2394,7 +2396,7 @@ await test('rc.16 P17/P17b: picker, exact test invalidation and same-database re
   assert(dialog?.open && !dialog.textContent.includes('not-a-database.txt') && !dialog.textContent.includes('folder/'),
     'picker failed to open or permits unsupported files');
   assert([...dialog.querySelectorAll('th')].map((node) => node.textContent).join('|') ===
-    [t('picker.name'), t('picker.modified'), t('picker.used_by'), ''].join('|'), 'picker lacks Name/Modified/Used By/chevron columns');
+    [t('picker.name'), t('picker.modified'), t('picker.used_by'), t('common.actions')].join('|'), 'picker lacks Name/Modified/Used By/Actions columns');
   [...dialog.querySelectorAll('tbody tr')].find((node) => node.textContent.includes('synthetic.sqlite3')).click();
   [...dialog.querySelectorAll('button')].find((node) => node.textContent === t('picker.select_file')).click(); await sleep(); await sleep();
   [...panel.querySelectorAll('button')].find((node) => node.textContent === t('db.test_new')).click(); await sleep(); await sleep();

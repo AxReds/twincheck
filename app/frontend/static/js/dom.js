@@ -191,7 +191,10 @@ export function fieldError(input, message, { clear = false, focus = false, serve
     input.dispatchEvent(new Event('tc:validation', { bubbles: true }));
     return;
   }
-  if (server && input.dataset.passwordChecklist) document.getElementById(input.dataset.passwordChecklist).hidden = true;
+  if (server && input.dataset.passwordChecklist) {
+    const checklist = document.getElementById(input.dataset.passwordChecklist);
+    if (checklist) checklist.hidden = true;
+  }
   const error = h('small', { class: 'field-error', id: 'error-' + Math.random().toString(36).slice(2), role: 'alert' },
     warningIcon(), ' ', message);
   input.setAttribute('aria-invalid', 'true');

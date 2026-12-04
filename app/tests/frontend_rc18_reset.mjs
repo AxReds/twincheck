@@ -117,6 +117,12 @@ export async function runRc18ResetRegressions(page, base) {
       await wizard().locator('select').selectOption('pippo-id');
       await cancel();
       assert.equal(await wizard().locator('select').inputValue(), 'pippo-id');
+      for (const checkbox of await wizard().locator('input[type="checkbox"]').all()) await checkbox.check();
+      await cancel();
+      assert.deepEqual(await wizard().locator('input[type="checkbox"]').evaluateAll(nodes => nodes.map(node => node.checked)), [true, true, true]);
+      await wizard().locator('select').selectOption('__all__');
+      assert.deepEqual(await wizard().locator('input[type="checkbox"]').evaluateAll(nodes => nodes.map(node => node.checked)), [false, false, false]);
+      await wizard().locator('select').selectOption('pippo-id');
     });
     await check(`${theme}: P89 Cancel works from both Preview and Confirm without starting a reset`, async () => {
       const before = await page.evaluate(() => window.rc18Reset.requests.filter((r) => r.path.endsWith('/reset/confirm')).length);
@@ -168,6 +174,11 @@ export async function runRc18ResetRegressions(page, base) {
       assert.equal(await modal.locator('input').last().inputValue(), generated);
       assert.equal(await modal.locator('input').first().getAttribute('type'), 'text');
       assert.equal(await start.getAttribute('aria-disabled'), 'false');
+      const metrics = await modal.locator('.export-passphrase-fields .actions button').evaluateAll(nodes =>
+        nodes.map(node => ({height:node.getBoundingClientRect().height, font:getComputedStyle(node).fontSize})));
+      assert.equal(metrics.length, 2);
+      assert.equal(metrics[0].height, metrics[1].height);
+      assert.equal(metrics[0].font, metrics[1].font);
       await page.evaluate(() => {
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
         document.execCommand = command => { window.rc20CopyCommand = command; return true; };
@@ -279,9 +290,15 @@ export async function runRc18ResetRegressions(page, base) {
       assert.equal(await page.locator('.rc17-maintenance-section').first().locator('fieldset').isDisabled(), true);
       assert.equal(await buttons(orphan, 'Confirm').isDisabled(), true);
       assert.ok(await buttons(orphan, 'Confirm').getAttribute('title'));
+      await orphan.locator('input[type="password"]').fill('Discard-on-Back-9');
+      await buttons(orphan, 'Back').click();
+      await buttons(orphan, 'Remove Orphan Analysis Data').waitFor();
+      await buttons(orphan, 'Remove Orphan Analysis Data').click();
+      assert.equal(await orphan.locator('input[type="password"]').inputValue(), '');
       await buttons(orphan, 'Cancel').click();
       await buttons(orphan, 'Remove Orphan Analysis Data').waitFor();
       assert.equal(await page.locator('.rc17-maintenance-section').first().locator('fieldset').isDisabled(), false);
+      assert.equal(await wizard().locator('select').inputValue(), 'pippo-id');
     });
     await check(`${theme}: P97 one shared maintenance card survives orphan completion and links to filtered Jobs`, async () => {
       const orphan = page.locator('.orphan-maintenance');

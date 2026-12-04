@@ -44,6 +44,45 @@ require Git or add files/dependencies to the production image.
 
 ## Frontend regressions
 
+### rc.20 Final-Candidate Gates
+
+`test_rc20.py` covers per-source reserved duplicate trees, collision suffixes,
+legacy preservation/Undo/Verify, nested reserved-folder exclusion, independent
+Organize with undated/empty-folder preservation, mountinfo/device detection,
+server-enforced cross-device acknowledgment, exact move-estimate inputs, Jobs
+counts, named unreadable files, useful source labels and group uniqueness.
+The denied-reset regression in `test_rc18_reset.py` checks mutexes, vault flock,
+a write transaction and subsequent requests from another thread.
+
+The retained DOM gates now additionally cover the shared HTTP clipboard fallback
+and manual hint, passphrase Generate/Copy, every reset/orphan Back/Cancel path,
+Setup field retention, non-secret uniqueness versus password feedback, SVG
+contrast in fields and warning toasts, Title Case, one-line header notes, compact
+centered/labeled mobile tables, real destination controls, disk acknowledgment,
+independent-tool explanations and purpose-specific preview columns. The
+real-server page matrix includes both themes at **1600/375/400px**; reset/export
+adds 400px to its existing widths, validation runs 1280/400px, and settings keeps
+every original width plus 400px. Its temporary menu-resize test restores the
+original viewport rather than accidentally running mobile cases at desktop width.
+
+Run all retained commands below before publication. Test expectations are adapted
+only where rc.20 deliberately changes the UI: All Jobs default, browser-local
+Security dates, actual selected paths, SVG warning icons, labeled headings,
+text-only List and scoped-only Home captions. Organize safety fixtures now choose
+dates explicitly rather than depending on the obsolete No_date move behavior.
+No scenario is removed, skipped or weakened.
+
+The rc.20 local gate passes **222 unittest methods** in the SQLite run and the
+same full **222-method** run with authenticated isolated MariaDB 11.8.9 enabled
+(portable backend loops exercise both engines), with no skips. DOM/native gates
+pass **3,609 counted scenarios** plus **32 retained live matrix groups**:
+1,256 fixture, 16 restart/account, 208 native rc.17, 378 native rc.18, 330 rc.20
+real-page, 224 Home/System, 480 library, 140 settings, 344 progress,
+93 reset/export and 140 validation scenarios. Theme/viewport repetitions are
+counted as scenarios, not individual assertions. The live gate retains 30 reloads
+per matrix case, one in-flight dashboard read, stopped polling after navigation
+and health/shell responses under two seconds. Schema stays 6.
+
 rc.19 adds `test_rc19.py`: ownership-aware picker listing/selection/assignment,
 specific username rejection, strong unambiguous generated credentials, verification
 scope/owner counts and a real 50-JPEG ffmpeg/ExifTool generator gate (no fake,

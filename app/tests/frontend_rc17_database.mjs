@@ -210,7 +210,7 @@ export async function runRc17DatabaseRegressions() {
       enter('first');
       assert(unavailable(confirm) && input.getAttribute('aria-invalid') === 'true' &&
         dialog.querySelector('.field-error').textContent.includes(t('picker.name_exists')) &&
-        dialog.querySelector('.field-error-icon'), 'Existing name not caught inline');
+        dialog.querySelector('svg.warning-icon[aria-hidden="true"]'), 'Existing name not caught inline');
       for (const value of ['../escape', 'bad.txt', '.hidden', 'bad\\name']) {
         enter(value); assert(unavailable(confirm) && dialog.querySelector('[role="alert"]').textContent, 'Invalid name accepted: ' + value);
       }

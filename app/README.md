@@ -309,7 +309,7 @@ Change My Password use the same checklist without green checks on empty input.
 Temporary Password is a receipt, not a cancellable operation: Copy plus Close,
 no Cancel/Escape/outside dismissal. The labeled read-only field is monospace;
 generated credentials exclude `0`, `O`, `1`, `l`, `I`. Clipboard-unavailable/denied
-contexts select the text and explicitly instruct Ctrl+C instead of claiming a copy.
+contexts try the shared textarea fallback before selecting text with Ctrl+C guidance.
 
 All path contexts use the shared picker. Folder mode has Up/breadcrumbs, unchecked
 Show Files, Name/Modified/Used By/chevron columns, line icons and roving listbox
@@ -338,6 +338,55 @@ Organize only; previously duplicate targets were also rooted there, now they are
 rooted in each source. Picker selection uses soft-white `#e6edf3` on `#1a5fd0`;
 unselected colours are unchanged. Empty folders differ from files-only folders,
 with a translated count and Show Files action.
+
+### rc.20 Control, Copy and Wizard Inventory
+
+One canonical spacing value (`--gap`, through action/list aliases) separates
+button rows and lists. Small text actions use the same 36px minimum height and
+0.9rem font, including note/header, table, Generate and Copy controls. Icon
+geometry is unchanged. Text actions have no decorative icons; navigation and
+icon-only controls retain theirs.
+
+| Page / area | rc.20 result |
+|---|---|
+| Login, Setup, My Settings | Shared primary/secondary sizing; local password failures only in the checklist, persistent server errors without duplicate rules; Setup Back retains database fields/type and the chosen new password |
+| Home | No redundant Show All Sources; source assignment aligns with Scope; only scoped cards have Scope captions; one-line notes, standard note actions, stable Libraries close height and shared warning SVG |
+| Analyze | Source/Change Folder spacing, actual middle-ellipsized path, separate normal-size named unreadable-file line |
+| Duplicates | One primary preview action, outline CSV, standard gaps; independent-tool help, actual reserved paths and before/after tree |
+| Metadata / Review | Compact centered labeled tables; visible headings, status retained, standard row actions; final message/Open Preview/Preview Writing together, outline Open and one primary Write; text-only List |
+| Organize / move previews | Independent-tool explanation, actual Destination and disk notes; purpose-specific three-column move tables retain status/errors; one primary confirmation |
+| History & Undo | Current/outside-source tables share centered cells, row-button sizing, filters/list gaps and mobile cards; undo/CSV/Open remain secondary |
+| Jobs | All default and counted options; inactive Clear Filters explains itself; Open Preview is secondary; current cards retained (P130 deferred) |
+| Diagnostics / Security Log | Compact centered/mobile tables, outline exports and shared filter gaps; Security filters/times are browser-local, CSV is UTC |
+| Users / Edit User | New User on the filter row; separate source/destination columns, destination text/chooser/reset, retained Label help, centered row controls and a standard gap above Add Source Folder |
+| Groups / exclusions | Shared tables/gaps and unchanged pencil/trash geometry; group/pattern uniqueness clears on edit and rechecks on blur; text-only New actions |
+| Database / Maintenance | Shared tabs/tables/action sizing; reset and orphan Back/Cancel rules, retained scope/options, Done/Home completion row |
+| Export & Migration | Shared encrypted-passphrase Generate/Copy fields; consistent previews, outline secondary actions, primary Start with a reason when unavailable |
+| Security / picker | Existing security workflow retained with shared controls; picker has soft-white selected text/icons, labeled mobile rows, explicit empty/hidden-file states and explained unavailable choices |
+
+Copy actions are exhaustively: Temporary Password, Export & Migration passphrase,
+and Download Export First passphrase. All three use `components.copyControl`;
+there is no page-local clipboard implementation.
+
+Multi-step inventory:
+- Reset Analysis Data: Back keeps user/options, Cancel returns to the first step
+  with those choices, and RESET/password are discarded. A different user clears
+  optional choices; a fresh page starts empty. Done retains the selection.
+- Orphan cleanup: Back/Cancel returns to its start, discards the password, and
+  does not alter the reset wizard's selected user/options.
+- First-run Setup: Back retains token, database type/fields, migration choice and
+  the chosen new-account password. Mandatory initial setup has no Cancel exit.
+- Switch Database / reconnect: confirmation Cancel leaves the tested target,
+  form and disk-check choice in place; editing a target invalidates its test.
+- Export, Import and direct Migration: confirmation Cancel leaves the underlying
+  form/preview/mode intact. Download Export First also retains its reset preview.
+- Shared folder/file pickers: Cancel leaves the calling form/selection unchanged.
+  New/Edit User and review confirmations are dialogs, not separate wizard state.
+- Master-key rotation is an introductory confirmation followed by a security
+  receipt/final commit, with no user/scope choices; its existing behavior is unchanged.
+
+Schema remains **6**, with **no migration**. SQLite and authenticated task-owned
+MariaDB gates exercise the same portable queries and new rules.
 
 ### rc.19 Message and Confirmation Inventory
 

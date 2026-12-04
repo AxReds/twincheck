@@ -28,6 +28,7 @@ export async function runRc17HomeRegressions(page) {
       source_path: 'fixture', dest_path: 'fixture', same_volume: true,
       source_path_container: '/data/fixture', dest_path_container: '/data/fixture', same_as_source: true,
       source: disk, dest: disk, indexed_bytes: 1024,
+      network: true,
     };
     const state = {
       user: { id: 'rc17-home-fixture', role: 'admin' },
@@ -89,6 +90,10 @@ export async function runRc17HomeRegressions(page) {
         'Administrator Home must default to All Sources');
       assert(scopedLinks('all'), 'Every Home tool link must keep All Sources, including Organize');
       assert(!main.querySelector('.library-block .library-disk-usage'), 'Same-disk library details repeat storage');
+      assert(main.querySelector('.dashboard-resources .network-disk')?.textContent === t('disk.network_note'),
+        'Libraries hides the network-disk note while Details is closed');
+      assert(!main.querySelector('.dashboard-resources > .dashboard-card').textContent.includes(t('dashboard.same_disk')),
+        'Network moves are incorrectly advertised as instant');
       const details = main.querySelector('.library-block .kv');
       assert([...details.querySelectorAll('dt')].find((node) => node.textContent === t('header.source'))
         .nextElementSibling.textContent === '/data/fixture', 'Library Details must show the full container source path');

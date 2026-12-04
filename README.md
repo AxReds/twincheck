@@ -112,8 +112,9 @@ Compose first if the host folder moved.
 Usernames report specific spaces, characters and length errors below their field.
 An empty optional password shows neutral generation guidance, not failed rules.
 The Temporary Password receipt has Copy and Close, without Cancel or Escape/outside
-dismissal. Generated passwords omit `0/O` and `1/l/I`. Copy selects the text and
-explains Ctrl+C when the Clipboard API is unavailable on plain HTTP LAN addresses.
+dismissal. Generated passwords omit `0/O` and `1/l/I`. On plain HTTP LAN addresses,
+Copy uses a textarea fallback before selecting text and explaining Ctrl+C if both
+clipboard mechanisms fail.
 
 Home, Duplicates, Metadata and History use current assigned folders, not old owner
 IDs alone. Destinations and reserved duplicate folders are not analysis sources.
@@ -141,9 +142,9 @@ cleanup outside current sources. It never touches library files, retains undo/hi
 records and logs the action. Back up state/database first. Schema remains 6:
 **no migration** from rc.15; existing date decisions and container hardening are unchanged.
 
-## Candidate rc.19: Consistent Feedback and Keyboard UX
+## Candidate rc.20: Final Fixes and UX Polish
 
-### rc.20 Copy, Export and Maintenance Polish
+### Copy, Export and Maintenance Polish
 
 New extra-copy moves always use the literal `_Duplicates_` folder at the source
 root, independently of Destination. Existing names get ` (2)`, ` (3)`, etc. before

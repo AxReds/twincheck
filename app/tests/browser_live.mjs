@@ -187,7 +187,7 @@ export async function runLiveRegressions(page) {
   await page.locator('main select').first().waitFor();
   assert(await page.locator('main select').first().inputValue() === 'completed', 'F5 lost the Jobs URL filter');
   await page.locator('.mainnav a[href="#/jobs"]').click();
-  await page.waitForFunction(() => document.querySelector('main select')?.value === 'open');
+  await page.waitForFunction(() => document.querySelector('main select')?.value === 'all');
   return { previewRefreshes: refreshes, nativeSelectPreserved: true, reloads: 30, responseMilliseconds: timings, urlFilters: true };
 }
 
@@ -366,7 +366,8 @@ export async function runRc13Regressions(page) {
     assert(await page.locator('.filter-apply').count() === 0, 'unnecessary Security Apply');
     await waitQuery('/api/admin/audit', 'event', 'LOGIN_FAILED', () => choose(page.locator('main .combo-trigger'), 'LOGIN_FAILED'));
     await waitQuery('/api/admin/audit', 'user', 'pippo', () => page.locator('.filters select').selectOption('pippo'));
-    await waitQuery('/api/admin/audit', 'since', '2026-11-24T00:00:00Z', () => page.locator('.filters input[type="date"]').first().fill('2026-11-24'));
+    await waitQuery('/api/admin/audit', 'since', await page.evaluate(() => new Date('2026-11-24T00:00:00').toISOString()),
+      () => page.locator('.filters input[type="date"]').first().fill('2026-11-24'));
     await page.reload();
     await page.locator('.filters input[type="date"]').first().waitFor();
     assert(await page.locator('.filters input[type="date"]').first().inputValue() === '2026-11-24', 'F5 lost Security date');

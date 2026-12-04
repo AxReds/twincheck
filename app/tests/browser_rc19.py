@@ -4,7 +4,7 @@ import json
 from playwright.sync_api import sync_playwright
 
 from browser_rc16 import application_server, sign_in
-from browser_rc18 import ready, assert_page_invariants
+from browser_rc18 import ready, assert_page_invariants, contrast
 from helpers import Instance, STRONG, make_user, write
 from test_rc14 import library, wait_job
 
@@ -83,6 +83,25 @@ def field_accessibility(page):
           node.getAttribute('aria-labelledby'))))
       .map(node => ({tag: node.tagName, type: node.type, id: node.id, html: node.outerHTML.slice(0, 180)}))""")
     assert not invalid, (page.url, invalid)
+    disabled = page.evaluate("""() => [...document.querySelectorAll('main [disabled], main [aria-disabled="true"]')]
+      .filter(node => node.getClientRects().length && node.matches('button,input,select,textarea,a,[role=option]') &&
+        (!node.title || !(node.getAttribute('aria-description') || node.getAttribute('aria-label'))))
+      .map(node => node.outerHTML.slice(0,250))""")
+    assert not disabled, (page.url, disabled)
+
+
+def english_title_case(page):
+    from pathlib import Path
+    messages = json.loads((Path(__file__).parents[1] / "frontend/locales/en.json").read_text())["messages"]
+    values = {value for value in messages.values() if isinstance(value, str)}
+    exceptions = {"a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "nor", "of", "on", "or", "per", "the", "to", "via", "with"}
+    for text in page.locator('h1,h2,h3,summary,.btn:not(.icon):not(.icon-button),thead th,.mainnav a,.subnav a').all_text_contents():
+        if text not in values:
+            continue
+        words = text.split(" ")
+        expected = " ".join(word if index not in (0, len(words) - 1) and word in exceptions else word[:1].upper() + word[1:]
+                            for index, word in enumerate(words))
+        assert text == expected, (page.url, text, expected)
 
 
 def table_rules(page):
@@ -154,13 +173,21 @@ def signin_geometry(page):
 def button_hierarchy(page):
     invalid = page.evaluate("""() => {
       const failures = [];
-      for (const row of document.querySelectorAll('main .actions')) {
+      for (const row of document.querySelectorAll('.actions')) {
         const controls = [...row.children].filter(node => node.matches('.btn') && node.getClientRects().length);
         if (controls.length < 2) continue;
         const styles = controls.map(node => ({text:node.textContent,
           height:node.getBoundingClientRect().height, size:getComputedStyle(node).fontSize}));
         if (Math.max(...styles.map(style=>style.height)) - Math.min(...styles.map(style=>style.height)) > 1 ||
           new Set(styles.map(style=>style.size)).size > 1) failures.push(styles);
+        const bounds = controls.map(node => node.getBoundingClientRect());
+        const direction = getComputedStyle(row).direction;
+        for (let index=1; index<bounds.length; index++) {
+          const previous=bounds[index-1], current=bounds[index];
+          const gap = current.top >= previous.bottom ? current.top-previous.bottom :
+            direction === 'rtl' ? previous.left-current.right : current.left-previous.right;
+          if (gap <= 0) failures.push({touching:styles});
+        }
       }
       for (const control of document.querySelectorAll('main a.btn')) {
         if (!control.matches('.primary, .secondary, .danger, .icon')) failures.push(control.outerHTML);
@@ -249,6 +276,7 @@ def users_picker_gate(page, base, suffix):
     user = page.locator('.settings-rc17-user-dialog input[autocomplete="off"]').first
     password = page.locator('.settings-rc17-user-dialog input[type="password"]')
     field_accessibility(page)
+    english_title_case(page)
     table_rules(page)
     for value, expected in (("pi ppo!", "Spaces are not allowed."),
                             ("ab", "At least 3 characters."), ("a" * 41, "At most 40 characters.")):
@@ -310,6 +338,7 @@ def users_picker_gate(page, base, suffix):
       unselected:getComputedStyle(row.parentElement.querySelector('[data-path="pippo"] td')).backgroundColor})""")
     assert colours["foreground"] == colours["icon"] == "rgb(230, 237, 243)", colours
     assert colours["background"] == "rgb(26, 95, 208)" and colours["unselected"] != colours["background"], colours
+    assert round(contrast(colours["foreground"], colours["background"]), 2) >= 4.95, colours
     area = dialog.locator(".picker-content").bounding_box()
     page.mouse.click(area["x"] + 3, area["y"] + area["height"] - 2)
     assert "Selected (current folder): /data" in dialog.locator(".rc17-picker-selected").inner_text()
@@ -344,6 +373,12 @@ def users_picker_gate(page, base, suffix):
     choice.click()
     dialog.wait_for(state="detached")
     assert page.locator('.sources-editor .source-path[title="/data/empty"]').count() == 1
+    gap = page.locator('.sources-editor').evaluate("""editor => {
+      const add=editor.querySelector(':scope > button'), table=editor.querySelector('.table-wrap');
+      return {actual:add.getBoundingClientRect().top-table.getBoundingClientRect().bottom,
+        token:parseFloat(getComputedStyle(add).marginBlockStart)};
+    }""")
+    assert gap["actual"] >= gap["token"] - 0.1, gap
     page.locator(".modal > .actions").get_by_role("button", name="Cancel", exact=True).click()
     pippo = page.locator("tbody tr").filter(has=page.locator("strong", has_text="pippo"))
     pippo.locator(".settings-rc17-row-actions > button").first.click()
@@ -466,6 +501,14 @@ def independent_tools_gate(page, base, inst, user, sid):
     assert home.locator(".flow .badge").all_text_contents() == ["Required first", "Independent", "Independent", "Independent"]
     assert home.locator(".safety-facts > li").count() == 4
     assert "Analyze first." in home.inner_text()
+    page.goto(base + "/#/analyze")
+    ready(page)
+    assert page.locator('main p code .source-path[title="' + str(inst.data / "pippo") + '"]').count() == 1
+    selection = page.locator('.source-selection-row').evaluate("""row => {
+      const field=row.querySelector('.field').getBoundingClientRect(), button=row.querySelector('button').getBoundingClientRect();
+      return {gap:button.left-field.right, vertical:button.top-field.bottom, token:parseFloat(getComputedStyle(row).columnGap)};
+    }""")
+    assert max(selection["gap"], selection["vertical"]) >= selection["token"] - 0.1, selection
     page.goto(base + "/#/duplicates")
     ready(page)
     assert "Nothing else is moved." in page.locator(".intro").inner_text()

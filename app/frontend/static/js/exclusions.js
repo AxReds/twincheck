@@ -34,13 +34,18 @@ export function excludedNames(scan, defaults) {
       try {
         const data = await validate(proposed(), name.value);
         if (current !== generation || !result.isConnected) return;
+        clearFieldError(pattern);
         result.textContent = !name.value ? t('exclusions.test_hint') : data.matches.length
           ? t('exclusions.matches', { patterns: data.matches.join(' · ') }) : t('exclusions.no_match');
       } catch (e) {
-        if (current === generation && result.isConnected) result.textContent = e.message;
+        if (current === generation && result.isConnected) {
+          if (e.code?.startsWith('exclusion_')) fieldError(pattern, e.message, { server: true });
+          else result.textContent = e.message;
+        }
       }
     };
     pattern.addEventListener('blur', test);
+    pattern.addEventListener('input', () => { generation++; });
     name.addEventListener('input', test);
     const body = h('div', { class: 'form exclusion-dialog' }, field('exclusions.pattern', pattern),
       h('p', { class: 'hint' }, t('exclusions.pattern_hint')), field('exclusions.description', description),
@@ -99,6 +104,18 @@ export function excludedNames(scan, defaults) {
   });
   search.addEventListener('input', renderList);
   const patternField = field('exclusions.pattern', addPattern);
+  let patternRequest = 0;
+  addPattern.addEventListener('input', () => { patternRequest++; });
+  addPattern.addEventListener('blur', async () => {
+    const value = addPattern.value, request = ++patternRequest;
+    if (!value.trim()) return;
+    try {
+      await validate([...patterns(), value]);
+      if (request === patternRequest && addPattern.isConnected) clearFieldError(addPattern);
+    } catch (error) {
+      if (request === patternRequest && addPattern.isConnected) fieldError(addPattern, error.message, { server: true });
+    }
+  });
   const searchField = field('filters.search', search);
   searchField.appendChild(count);
   mount(box,

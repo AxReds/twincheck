@@ -37,6 +37,9 @@ class Catalogue(unittest.TestCase):
                 self.assertFalse(re.match(r"^\d", messages[key]), (code, key))
             for key in ("home.step_duplicates", "dup.intro", "org.intro"):
                 self.assertIn("_Duplicates_", messages[key], (code, key))
+        for path in (APP_DIR / "frontend").rglob("*"):
+            if path.suffix in {".js", ".json", ".html"}:
+                self.assertNotRegex(path.read_text(), r"(?<!_)Duplicates/|/Duplicates(?:/|[\"'])", str(path))
     def test_ui_uses_shared_svg_instead_of_warning_text_glyph(self):
         frontend = APP_DIR / "frontend"
         for folder in (frontend / "static", frontend / "locales"):

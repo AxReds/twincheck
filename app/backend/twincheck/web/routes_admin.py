@@ -275,6 +275,9 @@ def update_group(req: Request):
         if not g:
             fail(404, "not_found")
         if "name" in body and (body["name"] or "").strip():
+            if any(other["id"] != gid and other["name"].lower() == body["name"].strip().lower()
+                   for other in data.get("groups", {}).values()):
+                fail(409, "name_taken")
             g["name"] = body["name"].strip()[:60]
         if "active" in body:
             g["active"] = bool(body["active"])

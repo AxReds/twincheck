@@ -32,7 +32,7 @@ export function detailNavigation(label, fallback, item) {
   };
   document.addEventListener('keydown', escape);
   return { el: h('div', { class: 'detail-header' },
-    h('button', { type: 'button', class: 'btn secondary', title: t('review.back_to_list'), onclick: back }, '← ', t('review.list')),
+    h('button', { type: 'button', class: 'btn secondary', title: t('review.back_to_list'), onclick: back }, t('review.list')),
     h('span', {}, '› ', item)), destroy: () => document.removeEventListener('keydown', escape), href };
 }
 
@@ -155,9 +155,10 @@ export async function list(main, state, options = {}) {
       field('library.file_search', search), start, clear), box,
     options.embedded ? null : [h('h2', {}, t('review.write_title')), h('p', { class: 'hint' }, t('review.write_help'))],
     !options.embedded && flowStatus.exists && h('div', { class: 'actions' }, actionAvailability(button('review.write_plan', async (event) => {
-      event.currentTarget.disabled = true;
+      const control = event.currentTarget;
+      actionAvailability(control, false, t('validation.pending'));
       try { const r = await post('/api/review/plan'); toast(t('job.started', { id: r.job_id }), 'ok'); const j = await waitForJob(r.job_id); if (j.status === 'completed') location.hash = '#/plans/' + r.job_id; } catch (e) { toast(e.message, 'error'); }
-      finally { if (event.currentTarget?.isConnected) event.currentTarget.disabled = false; }
+      finally { if (control.isConnected) actionAvailability(control, true, ''); }
     }, 'primary'), writable && options.writableFields > 0, writable ? t('meta.nothing_to_write') : ownerReason)));
   await load();
   return { destroy: trackListScroll() };

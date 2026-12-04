@@ -152,8 +152,9 @@ export async function renderDashboard(main, state, noSources) {
         diskUsage(volume),
         volume.total ? h('progress', { max: volume.total, value: volume.used, 'aria-label': t('header.data'),
           class: volume.level === 'critical' ? 'crit' : volume.level === 'warning' ? 'warn' : '' }) : null,
-        h('p', {}, t(libraries.every((library) => library.same_volume === true) ? 'dashboard.same_disk' :
-          libraries.some((library) => library.same_volume === false) ? 'dashboard.different_disks' : 'common.na')),
+        !libraries.some((library) => library.network) || libraries.some((library) => library.same_volume === false)
+          ? h('p', {}, t(libraries.every((library) => library.same_volume === true) ? 'dashboard.same_disk' :
+            libraries.some((library) => library.same_volume === false) ? 'dashboard.different_disks' : 'common.na')) : null,
         libraries.some((library) => library.network) ? h('p', { class: 'muted network-disk' }, t('disk.network_note')) : null,
         h('details', { class: 'library-details' }, h('summary', {}, t('dashboard.details')),
           libraries.map((library) => h('section', { class: 'library-block' },

@@ -183,7 +183,9 @@ export async function runRc17LibraryRegressions(page) {
         'Missing organizing date lacks dash/tooltip');
       const tableStyle = getComputedStyle(main.querySelector('.review-queue .table-wrap'));
       assert(tableStyle.maxBlockSize === 'none' && tableStyle.overflowY === 'visible' &&
-        getComputedStyle(main.querySelector('thead th')).position === 'sticky', 'Library table still has an inner vertical scroll');
+        getComputedStyle(main.querySelector('thead th')).position === (innerWidth <= 640 ? 'static' : 'sticky'),
+        'Library table scroll or responsive heading behavior changed');
+      assert([...main.querySelectorAll('thead th')].every(node => node.textContent.trim()), 'Metadata header is empty');
       const metadataSearch = main.querySelector('.review-queue input[type="search"]');
       const searchRequests = requests.filter((r) => r.path === '/api/review').length;
       metadataSearch.value = 'changed'; metadataSearch.dispatchEvent(new Event('input')); await sleep();
@@ -203,7 +205,7 @@ export async function runRc17LibraryRegressions(page) {
         returnHash.includes('scope=user') && returnHash.includes('limit=10') &&
         new URLSearchParams(returnHash.split('?')[1]).get('scroll') === String(savedScroll), 'Detail return URL loses list filters, rows or scroll');
       await render(review.item, detailHash, ['1']);
-      assert(main.querySelector('.detail-header button')?.textContent === '← ' + t('review.list') &&
+      assert(main.querySelector('.detail-header button')?.textContent === t('review.list') &&
         main.querySelector('.detail-header').textContent.includes(file(1).name), 'Detail header lacks the list button or item name');
       assert(main.querySelectorAll('.review-actions > button').length === 2 &&
         main.querySelectorAll('.review-actions > details').length === 1 && !main.querySelector('.review-more').open,
@@ -226,7 +228,7 @@ export async function runRc17LibraryRegressions(page) {
 
       writableFields = 0; reviewFields = 0;
       await render(tool.metadata, '#/metadata?scope=user');
-      assert(main.querySelector('.automatic-fills h2').textContent === t('meta.nothing_to_write'), 'Zero writable fields implies metadata will be completed');
+      assert(main.querySelector('.automatic-fills > p').textContent === t('meta.nothing_to_write'), 'Zero writable fields implies metadata will be completed');
       assertDisabled(main.querySelector('.automatic-fills a'), t('meta.nothing_to_write'));
       assertDisabled(buttonNamed('review.write_plan'), t('meta.nothing_to_write'));
       differentOrigin = true;
@@ -287,7 +289,7 @@ export async function runRc17LibraryRegressions(page) {
       const jobHash = location.hash;
       const historyReturn = new URLSearchParams(jobHash.split('?')[1]).get('return');
       await render(tool.jobs, jobHash);
-      assert(main.querySelector('.detail-header button').textContent === '← ' + t('review.list') &&
+      assert(main.querySelector('.detail-header button').textContent === t('review.list') &&
         main.querySelector('.detail-header button').title === t('review.back_to_list'), 'History operation Open lacks its contextual list button');
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       assert(location.hash === historyReturn && location.hash.includes('status=done') && location.hash.includes('search=fixture'),

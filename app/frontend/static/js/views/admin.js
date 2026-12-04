@@ -127,9 +127,7 @@ function settingsFilters(fields, load) {
 }
 
 function newAction(labelKey, action) {
-  const control = button(labelKey, action, 'primary');
-  control.prepend(h('span', { 'aria-hidden': 'true' }, '+ '));
-  return control;
+  return button(labelKey, action, 'primary');
 }
 
 async function showPassword(pw) {
@@ -153,11 +151,12 @@ function sourcesEditor(initial, { ownerId = '' } = {}) {
     different_disk_ack: Boolean(s.different_disk_ack) }));
   const overlapMessage = (error) => error.code === 'source_overlap_other_user' && error.params?.path && error.params?.owner
     ? t('admin.source_overlap', error.params) : error.message;
+  const pathSnapshot = () => JSON.stringify(list.map((source) => [source.path, source.dest || '']));
   const validate = async (changed = null) => {
-    const snapshot = JSON.stringify(value());
+    const snapshot = pathSnapshot();
     try {
       const response = await post('/api/admin/sources/validate', { owner_id: ownerId, sources: value() });
-      if (snapshot !== JSON.stringify(value())) return false;
+      if (snapshot !== pathSnapshot()) return false;
       for (const [index, source] of list.entries()) {
         source.disk = response.disks?.[index];
         source.error = '';
@@ -165,7 +164,7 @@ function sourcesEditor(initial, { ownerId = '' } = {}) {
       }
       return true;
     } catch (error) {
-      if (snapshot !== JSON.stringify(value())) return false;
+      if (snapshot !== pathSnapshot()) return false;
       const source = changed || list.find((item) => item.path === error.params?.path || item.dest === error.params?.path) || list.at(-1);
       if (!source) throw error;
       source.error = overlapMessage(error);
@@ -275,7 +274,7 @@ export async function users(main, state) {
       h('input', { type: 'checkbox', value: g.id, checked: u?.groups?.includes(g.id) }), ' ', g.name)));
     const groupField = field('admin.groups', d.groups.length ? groups : h('div', {},
       h('span', { class: 'muted' }, t('settings_rc17.no_groups_yet')), ' · ',
-      h('a', { href: '#/admin/groups', onclick: () => dialog.querySelector('.actions > .secondary').click() }, t('admin.groups'))));
+      h('a', { href: '#/admin/groups', onclick: () => dialog.querySelector('.modal > .actions > .secondary').click() }, t('admin.groups'))));
     const updateGroups = () => { groupField.hidden = role.value !== 'user'; };
     role.addEventListener('change', updateGroups);
     updateGroups();
@@ -399,6 +398,19 @@ export async function groups(main, state) {
   const editGroup = async (g = null) => {
     let groupId = g?.id;
     const name = h('input', { type: 'text', value: g?.name || '', required: true });
+    let nameRequest = 0;
+    name.addEventListener('input', () => { nameRequest++; });
+    name.addEventListener('blur', async () => {
+      const value = name.value.trim(), request = ++nameRequest;
+      if (!value) return;
+      try {
+        const latest = await get('/api/admin/users');
+        if (request !== nameRequest || !name.isConnected || value !== name.value.trim()) return;
+        if (latest.groups.some((group) => group.id !== groupId && group.name.toLowerCase() === value.toLowerCase()))
+          fieldError(name, t('error.name_taken'), { server: true });
+        else clearFieldError(name);
+      } catch (failure) { if (name.isConnected) toast(failure.message, 'error'); }
+    });
     const members = h('div', { class: 'checks' }, baseUsers.map((u) => h('label', {},
       h('input', { type: 'checkbox', value: u.id, checked: g && u.groups.includes(g.id) }), ' ', u.username)));
     const error = h('p', { class: 'context-message error settings-rc17-inline-error', role: 'alert', hidden: true });
@@ -415,7 +427,11 @@ export async function groups(main, state) {
             if (ids.length) await patch('/api/admin/groups/' + groupId, { members: ids });
           }
           return true;
-        } catch (e) { error.textContent = e.message; error.hidden = false; return false; }
+        } catch (e) {
+          if (e.code === 'name_taken' || e.code === 'invalid_name') fieldError(name, e.message, { focus: true, server: true });
+          else { error.textContent = e.message; error.hidden = false; }
+          return false;
+        }
       } })) return;
     toast(t('common.saved'), 'ok'); await reload();
   };

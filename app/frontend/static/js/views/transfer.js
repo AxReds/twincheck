@@ -39,7 +39,7 @@ export async function transfer(main, state) {
       weak_passphrase: controls.pass, password_mismatch: controls.pass2,
       bad_passphrase_or_tampered: controls.pass,
     }[error.code];
-    if (input) fieldError(input, error.message, { clear: error.code === 'bad_passphrase_or_tampered', focus: true });
+    if (input) fieldError(input, error.message, { clear: error.code === 'bad_passphrase_or_tampered', focus: true, server: true });
     else toast(error.message, 'error');
   };
 

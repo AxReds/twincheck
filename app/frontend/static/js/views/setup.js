@@ -55,6 +55,7 @@ export function renderSetup(root, state) {
       if (k === 'filename') bindFieldValidation(inputs[k], (value) => !value.trim() ? t('validation.required') :
         /[/\\]/.test(value) || value.startsWith('.') || !/\.(sqlite3?|db)$/.test(value) ? t('error.bad_sqlite_name') : '');
       inputs[k].addEventListener('input', () => {
+        s.db[k] = inputs[k].value;
         s.test = null;
         primaryAvailability(next, false, t('db.test_first'));
       });
@@ -109,7 +110,7 @@ export function renderSetup(root, state) {
     if (s.passwordError) {
       const error = s.passwordError;
       s.passwordError = null;
-      queueMicrotask(() => fieldError(error.code === 'password_mismatch' ? p2 : p1, error.message, { focus: true }));
+      queueMicrotask(() => fieldError(error.code === 'password_mismatch' ? p2 : p1, error.message, { focus: true, server: true }));
     }
     return form;
   };
